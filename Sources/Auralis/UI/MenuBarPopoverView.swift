@@ -1,0 +1,641 @@
+import SwiftUI
+
+struct MenuBarPopoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var peqStore: PEQStore
+    @ObservedObject var dspService: NativeAudioDSPService
+    @ObservedObject var abLoop: ABLoopService
+    @ObservedObject var sleepTimer: SleepTimerService
+    @ObservedObject var focusTimer: FocusTimerService
+    @ObservedObject var launchAtLogin: LaunchAtLoginService
+
+    let isMainWindowVisible: () -> Bool
+    let onPlayPause: () -> Void
+    let onNext: () -> Void
+    let onPrevious: () -> Void
+    let onSeek: (Double) -> Void
+    let onSetVolume: (Double) -> Void
+    let onToggleMute: () -> Void
+    let onToggleLike: () -> Void
+    let onToggleMainWindow: () -> Void
+    let onToggleMiniPlayer: () -> Void
+    let onTogglePEQ: () -> Void
+    let onToggleLyrics: () -> Void
+    let onToggleCinema: () -> Void
+    let onToggleStats: () -> Void
+    let onShareCard: () -> Void
+    let onOpenPreferences: () -> Void
+    let onReload: () -> Void
+    let onQuit: () -> Void
+
+    @State private var showOptions: Bool = false
+    @State private var showSleepTimer: Bool = false
+    @State private var timerDrawerTab: String = "sleep"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header artwork & track info
+            HStack(spacing: 12) {
+                artworkView
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 3)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(playbackState.title)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+
+                    Text(playbackState.artist)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+
+                    if let notice = playbackState.skipNotice {
+                        Label(notice, systemImage: "forward.end.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(YTMTheme.redSoft)
+                            .lineLimit(1)
+                    } else if let focusLabel = focusTimer.shortLabel {
+                        Label(focusLabel, systemImage: "timer")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(YTMTheme.redSoft)
+                            .lineLimit(1)
+                    } else if let timerLabel = sleepTimer.statusLabel {
+                        Label("Sleep in \(timerLabel)", systemImage: "moon.zzz.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(YTMTheme.redSoft)
+                            .lineLimit(1)
+                    } else if !playbackState.album.isEmpty {
+                        Text(playbackState.album)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .bottomLeading)
+            .background {
+                GeometryReader { geo in
+                    ZStack {
+                        if let art = playbackState.artworkImage {
+                            Image(nsImage: AmbientBackdropCache.blurredImage(for: art, radius: 10.0))
+                                .resizable()
+                                .interpolation(.medium)
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .opacity(0.45)
+                                .clipped()
+                        } else {
+                            LinearGradient(
+                                colors: colorScheme == .dark
+                                    ? [Color(red: 0.45, green: 0.04, blue: 0.1), Color(red: 0.08, green: 0.08, blue: 0.1)]
+                                    : [YTMTheme.red, Color(red: 0.45, green: 0.04, blue: 0.12)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
+
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.28), Color.black.opacity(0.64)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                }
+            }
+            .clipped()
+            .frame(height: 112)
+
+            VStack(spacing: 12) {
+                // 3-App Source Switcher (YouTube Music | Spotify | Apple Music)
+                YTMSegmentedPill(
+                    items: MusicSource.allCases.map {
+                        YTMSegmentedItem(id: $0, label: $0.shortName, icon: nil)
+                    },
+                    selection: $settings.activeMusicSource,
+                    height: 25
+                )
+
+                // Interactive scrubber (isolated clock observer — zero parent re-render during playback)
+                YTMScrubberBar(
+                    clock: playbackState.clock,
+                    barHeight: 4,
+                    showKnobOnScrub: true,
+                    onSeek: onSeek
+                )
+
+                // Transport controls
+                HStack(spacing: 8) {
+                    Button(action: onToggleLike) {
+                        Image(systemName: playbackState.likeStatus == .like ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.system(size: 14))
+                            .foregroundStyle(playbackState.likeStatus == .like ? YTMTheme.red : .secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Like Song")
+
+                    Button(action: onPrevious) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 15))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onPlayPause) {
+                        ZStack {
+                            Circle()
+                                .fill(YTMTheme.red)
+                                .frame(width: 38, height: 38)
+                                .shadow(color: YTMTheme.red.opacity(0.32), radius: 6, x: 0, y: 2)
+                            Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .offset(x: playbackState.isPlaying ? 0 : 1)
+                        }
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onNext) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 15))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showSleepTimer.toggle()
+                            if showSleepTimer { showOptions = false }
+                        }
+                    }) {
+                        Image(systemName: (focusTimer.isActive ? "timer" : (sleepTimer.isActive ? "moon.zzz.fill" : "moon.zzz")))
+                            .font(.system(size: 14))
+                            .foregroundStyle((sleepTimer.isActive || focusTimer.isActive) ? YTMTheme.red : (showSleepTimer ? .primary : .secondary))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Sleep & Focus Pomodoro Timer")
+
+                    Button(action: {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showOptions.toggle()
+                            if showOptions { showSleepTimer = false }
+                        }
+                    }) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 14))
+                            .foregroundStyle(showOptions ? YTMTheme.red : .secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Quick Settings")
+                }
+                .foregroundStyle(.primary)
+
+                // Slim YouTube Music Volume Slider
+                HStack(spacing: 8) {
+                    Button(action: onToggleMute) {
+                        Image(systemName: volumeIcon)
+                            .font(.system(size: 12))
+                            .frame(width: 22, height: 22)
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    YTMSlimSlider(
+                        value: Binding(
+                            get: { playbackState.isMuted ? 0 : playbackState.volume },
+                            set: { onSetVolume($0) }
+                        ),
+                        range: 0...100
+                    )
+
+                    Text("\(Int(round(playbackState.isMuted ? 0 : playbackState.volume)))%")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+
+                // Quick Audio Output Device Switcher (DAC / Headphones / Speakers)
+                HStack(spacing: 6) {
+                    Menu {
+                        ForEach(dspService.availableOutputDevices) { dev in
+                            Button {
+                                _ = dspService.setDefaultOutputDevice(uid: dev.uid)
+                            } label: {
+                                if dev.uid == dspService.currentOutputDeviceUID {
+                                    Label(dev.name, systemImage: "checkmark")
+                                } else {
+                                    Text(dev.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "headphones")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(YTMTheme.red)
+                            Text(dspService.currentOutputDeviceName)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(Color.primary.opacity(0.065))
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+
+                    Button {
+                        settings.dspAudioScope = (settings.dspAudioScope == .systemWide) ? .selectedApps : .systemWide
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: settings.dspAudioScope.iconName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(settings.dspAudioScope == .systemWide ? "All Mac" : "Apps")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(settings.dspAudioScope == .systemWide ? .white : .primary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(settings.dspAudioScope == .systemWide ? YTMTheme.red : Color.primary.opacity(0.065))
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(settings.dspAudioScope == .systemWide
+                          ? "All Mac Audio DSP ON — click for Selected Apps only"
+                          : "Selected Apps DSP — click for All Mac Audio (System-Wide)")
+
+                    if let loopLabel = abLoop.statusLabel {
+                        Button {
+                            abLoop.clear()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "repeat")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text(loopLabel)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .frame(height: 24)
+                            .background(YTMTheme.red)
+                            .clipShape(Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Click to clear A-B Loop")
+                    }
+                }
+
+                // Sleep & Focus Pomodoro Timer Drawer
+                if showSleepTimer {
+                    Divider().opacity(0.45)
+                    VStack(alignment: .leading, spacing: 8) {
+                        YTMSegmentedPill(
+                            items: [
+                                YTMSegmentedItem(id: "sleep", label: "Sleep Timer", icon: "moon.zzz.fill"),
+                                YTMSegmentedItem(id: "focus", label: "Focus Pomodoro", icon: "timer")
+                            ],
+                            selection: $timerDrawerTab,
+                            height: 24
+                        )
+
+                        if timerDrawerTab == "sleep" {
+                            if let label = sleepTimer.statusLabel {
+                                HStack {
+                                    Text("Fades out & pauses in:")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(label)
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(YTMTheme.red)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach([15, 30, 45, 60], id: \.self) { mins in
+                                    TimerPresetButton(label: "\(mins)m", isActive: false) {
+                                        sleepTimer.startCountdown(minutes: mins)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                TimerPresetButton(label: "End of Track", isActive: sleepTimer.isEndOfTrack) {
+                                    sleepTimer.startEndOfTrack()
+                                }
+                                if sleepTimer.isActive {
+                                    TimerPresetButton(label: "Cancel", isActive: false, isDestructive: true) {
+                                        sleepTimer.cancel()
+                                    }
+                                }
+                            }
+                        } else {
+                            HStack {
+                                Text(focusTimer.shortLabel ?? "Pick a Focus / Break cycle:")
+                                    .font(.system(size: 11, weight: focusTimer.isActive ? .bold : .medium, design: focusTimer.isActive ? .monospaced : .default))
+                                    .foregroundStyle(focusTimer.isActive ? YTMTheme.red : .secondary)
+                                Spacer()
+                                if focusTimer.completedSessionsToday > 0 {
+                                    Text("\(focusTimer.completedSessionsToday) done")
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach(FocusPreset.allCases) { preset in
+                                    TimerPresetButton(label: preset.rawValue, isActive: false) {
+                                        focusTimer.startFocus(preset: preset)
+                                    }
+                                }
+                                if focusTimer.isActive {
+                                    TimerPresetButton(label: "Stop", isActive: false, isDestructive: true) {
+                                        focusTimer.cancel()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quick Preferences Drawer (Custom YTM Switches & Theme Pill)
+                if showOptions {
+                    Divider().opacity(0.45)
+                    VStack(spacing: 8) {
+                        YTMSegmentedPill(
+                            items: [
+                                YTMSegmentedItem(id: AppTheme.system, label: "System", icon: nil),
+                                YTMSegmentedItem(id: AppTheme.light, label: "Light", icon: nil),
+                                YTMSegmentedItem(id: AppTheme.dark, label: "Dark", icon: nil)
+                            ],
+                            selection: $settings.appTheme,
+                            height: 26
+                        )
+
+                        compactToggle("Launch at Login", isOn: Binding(
+                            get: { launchAtLogin.isEnabled },
+                            set: { launchAtLogin.setEnabled($0) }
+                        ))
+                        compactToggle("Notch Dynamic HUD", isOn: $settings.dynamicHUDEnabled)
+                        compactToggle("Audio-Only Mode", isOn: $settings.audioOnlyMode)
+                        compactToggle("Loudness Normalization", isOn: $settings.loudnessNormalizationEnabled)
+                        compactToggle("Show track in Menu Bar", isOn: $settings.showTrackInMenuBar)
+
+                        // Quick Spatial Audio Mode Switcher
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "person.spatialaudio.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(settings.spatialAudioMode == .off ? .secondary : YTMTheme.red)
+                                Text("Spatial Audio")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            YTMSegmentedPill(
+                                items: SpatialAudioMode.allCases.map {
+                                    YTMSegmentedItem(id: $0, label: $0.displayName, icon: nil)
+                                },
+                                selection: $settings.spatialAudioMode,
+                                height: 24
+                            )
+                        }
+
+                        // Quick Tone Overlay Sliders (Bass / Treble)
+                        HStack(spacing: 6) {
+                            Text("Bass")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 38, alignment: .leading)
+                            YTMSlimSlider(
+                                value: Binding(
+                                    get: { settings.toneBassDB },
+                                    set: { settings.toneBassDB = abs($0) < 0.2 ? 0 : round($0 * 2) / 2 }
+                                ),
+                                range: -6...6,
+                                bipolarCenter: 0
+                            )
+                            Text(String(format: "%+.1f", settings.toneBassDB))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(abs(settings.toneBassDB) > 0.05 ? YTMTheme.red : .secondary)
+                                .frame(width: 32, alignment: .trailing)
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("Treble")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 38, alignment: .leading)
+                            YTMSlimSlider(
+                                value: Binding(
+                                    get: { settings.toneTrebleDB },
+                                    set: { settings.toneTrebleDB = abs($0) < 0.2 ? 0 : round($0 * 2) / 2 }
+                                ),
+                                range: -6...6,
+                                bipolarCenter: 0
+                            )
+                            Text(String(format: "%+.1f", settings.toneTrebleDB))
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(abs(settings.toneTrebleDB) > 0.05 ? YTMTheme.red : .secondary)
+                                .frame(width: 32, alignment: .trailing)
+                        }
+
+                        Button(action: onOpenPreferences) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "slider.horizontal.below.rectangle")
+                                Text("Discord RPC & All Settings…")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 26)
+                            .background(Color.primary.opacity(0.08))
+                            .clipShape(Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                }
+
+                Divider().opacity(0.45)
+
+                // Quick actions Row 1 (PEQ, Lyrics, Cinema, Mini)
+                HStack(spacing: 6) {
+                    ActionPillButton(
+                        icon: "slider.horizontal.3",
+                        label: peqStore.isEnabled ? "PEQ" : "PEQ",
+                        isActive: peqStore.isEnabled,
+                        action: onTogglePEQ
+                    )
+
+                    ActionPillButton(
+                        icon: "quote.bubble",
+                        label: "Lyrics",
+                        isActive: settings.isLyricsActive,
+                        action: onToggleLyrics
+                    )
+
+                    ActionPillButton(
+                        icon: "sparkles.tv",
+                        label: "Cinema",
+                        isActive: settings.isCinemaActive,
+                        action: onToggleCinema
+                    )
+
+                    ActionPillButton(
+                        icon: "pip.enter",
+                        label: "Mini",
+                        isActive: settings.isMiniPlayerActive,
+                        action: onToggleMiniPlayer
+                    )
+                }
+
+                // Quick actions Row 2 (Window, Stats, Pin, Reload, Quit)
+                HStack(spacing: 6) {
+                    ActionPillButton(
+                        icon: isMainWindowVisible() ? "eye.slash" : "macwindow",
+                        label: isMainWindowVisible() ? "Hide" : "Open",
+                        isActive: false,
+                        action: onToggleMainWindow
+                    )
+
+                    ActionPillButton(
+                        icon: "chart.bar.fill",
+                        label: "Stats",
+                        isActive: false,
+                        action: onToggleStats
+                    )
+
+                    YTMPillIconButton(icon: "square.and.arrow.up", size: 26, help: "Share Track / Lyric Card", action: onShareCard)
+
+                    YTMPillIconButton(
+                        icon: settings.alwaysOnTop ? "pin.fill" : "pin",
+                        isActive: settings.alwaysOnTop,
+                        size: 26,
+                        help: "Always on Top"
+                    ) {
+                        settings.alwaysOnTop.toggle()
+                    }
+
+                    YTMPillIconButton(icon: "arrow.clockwise", size: 26, help: "Reload YouTube Music", action: onReload)
+
+                    YTMPillIconButton(icon: "power", isDestructive: true, size: 26, help: "Quit Auralis", action: onQuit)
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: 326)
+        .background(YTMTheme.canvas(colorScheme))
+        .tint(YTMTheme.red)
+    }
+
+    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+            Spacer()
+            YTMSwitch(isOn: isOn, compact: true)
+        }
+    }
+
+    private var volumeIcon: String {
+        if playbackState.isMuted || playbackState.volume <= 0 {
+            return "speaker.slash.fill"
+        } else if playbackState.volume < 35 {
+            return "speaker.wave.1.fill"
+        } else if playbackState.volume < 70 {
+            return "speaker.wave.2.fill"
+        } else {
+            return "speaker.wave.3.fill"
+        }
+    }
+
+    @ViewBuilder
+    private var artworkView: some View {
+        if let image = playbackState.artworkImage {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                YTMTheme.artworkPlaceholderGradient
+                Image(systemName: "music.note")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+    }
+}
+
+private struct TimerPresetButton: View {
+    let label: String
+    let isActive: Bool
+    var isDestructive: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(isDestructive ? YTMTheme.red : (isActive ? .white : .primary))
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background(isActive ? YTMTheme.red : Color.primary.opacity(0.08))
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ActionPillButton: View {
+    let icon: String
+    let label: String
+    let isActive: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundStyle(isActive ? .white : .primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(isActive ? YTMTheme.red : Color.primary.opacity(0.08))
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}

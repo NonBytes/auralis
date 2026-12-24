@@ -1,0 +1,161 @@
+import Foundation
+import AppKit
+@preconcurrency import UserNotifications
+import Combine
+
+/// Posts macOS track-change banners with album artwork when the main window is hidden.
+@MainActor
+final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate {
+    private let playbackState: PlaybackState
+    private let settings: AppSettings
+    private let isMainWindowVisible: () -> Bool
+    private let onActivateApp: () -> Void
+
+    private var lastNotifiedTrackKey: String = ""
+    private var pendingNotificationTask: Task<Void, Never>?
+    private var cancellables = Set<AnyCancellable>()
+
+    private var isRunningInBundle: Bool {
+        Bundle.main.bundleIdentifier != nil
+    }
+
+    init(
+        playbackState: PlaybackState,
+        settings: AppSettings,
+        isMainWindowVisible: @escaping () -> Bool,
+        onActivateApp: @escaping () -> Void
+    ) {
+        self.playbackState = playbackState
+        self.settings = settings
+        self.isMainWindowVisible = isMainWindowVisible
+        self.onActivateApp = onActivateApp
+        super.init()
+
+        guard isRunningInBundle else { return }
+        UNUserNotificationCenter.current().delegate = self
+
+        if settings.songNotificationsEnabled {
+            requestAuthorizationIfNeeded()
+        }
+
+        settings.$songNotificationsEnabled
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled in
+                if enabled {
+                    self?.requestAuthorizationIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+
+        Publishers.CombineLatest4(
+            playbackState.$hasTrack,
+            playbackState.$isPlaying,
+            playbackState.$title,
+            playbackState.$artist
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] hasTrack, isPlaying, title, artist in
+            self?.handleTrackUpdate(hasTrack: hasTrack, isPlaying: isPlaying, title: title, artist: artist)
+        }
+        .store(in: &cancellables)
+    }
+
+    private func requestAuthorizationIfNeeded() {
+        guard isRunningInBundle else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    private func handleTrackUpdate(hasTrack: Bool, isPlaying: Bool, title: String, artist: String) {
+        guard isRunningInBundle,
+              settings.songNotificationsEnabled,
+              hasTrack,
+              isPlaying,
+              !title.isEmpty,
+              title != "YouTube Music" else { return }
+
+        let key = "\(title)|\(artist)"
+        guard key != lastNotifiedTrackKey else { return }
+        lastNotifiedTrackKey = key
+
+        // Only notify when the main window is hidden (or app is inactive)
+        guard !isMainWindowVisible() || !NSApp.isActive else { return }
+
+        pendingNotificationTask?.cancel()
+        pendingNotificationTask = Task { [weak self] in
+            // Wait briefly so high-res artwork finishes loading before displaying the banner
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled, let self = self else { return }
+            self.deliverNotification(title: title, artist: artist, album: self.playbackState.album, artwork: self.playbackState.artworkImage)
+        }
+    }
+
+    private func deliverNotification(title: String, artist: String, album: String, artwork: NSImage?) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { [weak self] notifSettings in
+            guard notifSettings.authorizationStatus == .authorized || notifSettings.authorizationStatus == .provisional else {
+                Task { @MainActor in self?.requestAuthorizationIfNeeded() }
+                return
+            }
+
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.subtitle = artist
+            if !album.isEmpty {
+                content.body = album
+            }
+
+            if let artwork = artwork, let fileURL = Self.writeTempArtwork(artwork) {
+                if let attachment = try? UNNotificationAttachment(identifier: "artwork", url: fileURL, options: nil) {
+                    content.attachments = [attachment]
+                }
+            }
+
+            // Use fixed identifier so new songs replace the previous banner cleanly
+            let request = UNNotificationRequest(
+                identifier: "auralis-now-playing",
+                content: content,
+                trigger: nil
+            )
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+
+    nonisolated private static func writeTempArtwork(_ image: NSImage) -> URL? {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+        // Reuse a single fixed temp file so repeated notifications never accumulate orphan PNGs
+        let url = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("auralis-now-playing-artwork.png")
+        do {
+            try pngData.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - UNUserNotificationCenterDelegate
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        Task { @MainActor in
+            self.onActivateApp()
+        }
+        completionHandler()
+    }
+}

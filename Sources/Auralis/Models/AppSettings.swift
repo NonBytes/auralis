@@ -1,0 +1,447 @@
+import Foundation
+import AppKit
+import Combine
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+@MainActor
+final class AppSettings: ObservableObject {
+    private enum Keys {
+        static let appTheme = "appTheme"
+        static let activeMusicSource = "activeMusicSource"
+        static let dspAudioScope = "dspAudioScope"
+        static let customAudioApps = "customAudioApps"
+        static let excludedSystemAudioApps = "excludedSystemAudioApps"
+        static let alwaysOnTop = "alwaysOnTop"
+        static let miniPlayerOnAllSpaces = "miniPlayerOnAllSpaces"
+        static let confirmQuitWhenPlaying = "confirmQuitWhenPlaying"
+        static let showTrackInMenuBar = "showTrackInMenuBar"
+        static let startHiddenInMenuBar = "startHiddenInMenuBar"
+        static let globalShortcutsEnabled = "globalShortcutsEnabled"
+        static let songNotificationsEnabled = "songNotificationsEnabled"
+        static let sponsorBlockEnabled = "sponsorBlockEnabled"
+        static let autoSwitchPEQByDevice = "autoSwitchPEQByDevice"
+        static let autoPauseOnLock = "autoPauseOnLock"
+        static let autoPauseOnDeviceChange = "autoPauseOnDeviceChange"
+        static let dynamicHUDEnabled = "dynamicHUDEnabled"
+        static let loudnessNormalizationEnabled = "loudnessNormalizationEnabled"
+        static let crossfeedMode = "crossfeedMode"
+        static let stereoBalance = "stereoBalance"
+        static let monoAudioEnabled = "monoAudioEnabled"
+        static let channelSwapEnabled = "channelSwapEnabled"
+        static let stereoWidth = "stereoWidth"
+        static let tubeWarmth = "tubeWarmth"
+        static let spatialAudioMode = "spatialAudioMode"
+        static let spatialAudioDepth = "spatialAudioDepth"
+        static let spatialRoomSize = "spatialRoomSize"
+        static let spatialWidth = "spatialWidth"
+        static let spatialDecay = "spatialDecay"
+        static let spatialBrightness = "spatialBrightness"
+        static let spatialVocalFocus = "spatialVocalFocus"
+        static let toneBassDB = "toneBassDB"
+        static let toneTrebleDB = "toneTrebleDB"
+        static let showSpectrumAnalyzer = "showSpectrumAnalyzer"
+        static let showABGhostCurve = "showABGhostCurve"
+        static let smoothFadeEnabled = "smoothFadeEnabled"
+        static let localAPIEnabled = "localAPIEnabled"
+        static let localAPIPort = "localAPIPort"
+        static let perDeviceVolumeEnabled = "perDeviceVolumeEnabled"
+        static let savedDeviceVolumes = "savedDeviceVolumes"
+        static let skipSilenceEnabled = "skipSilenceEnabled"
+        static let globalHotKeyMap = "globalHotKeyMap"
+        static let audioOnlyMode = "audioOnlyMode"
+        static let playbackRate = "playbackRate"
+        static let preservesPitch = "preservesPitch"
+        static let discordRPCEnabled = "discordRPCEnabled"
+        static let discordClientID = "discordClientID"
+        static let lyricsAlwaysOnTop = "lyricsAlwaysOnTop"
+        static let lyricsFontSize = "lyricsFontSize"
+        static let lyricsShowRomanization = "lyricsShowRomanization"
+        static let mainWindowFrame = "mainWindowFrame"
+        static let miniPlayerOrigin = "miniPlayerOrigin"
+        static let audioCapturePermissionFingerprint = "audioCapturePermissionFingerprint"
+        static let autoCheckUpdates = "autoCheckUpdates"
+        static let skippedUpdateVersion = "skippedUpdateVersion"
+        static let lastUpdateCheckAt = "lastUpdateCheckAt"
+    }
+
+    private let defaults = UserDefaults.standard
+    private let jsonEncoder = JSONEncoder()
+    private let jsonDecoder = JSONDecoder()
+
+    @Published var appTheme: AppTheme { didSet { defaults.set(appTheme.rawValue, forKey: Keys.appTheme) } }
+    @Published var activeMusicSource: MusicSource { didSet { defaults.set(activeMusicSource.rawValue, forKey: Keys.activeMusicSource) } }
+    @Published var dspAudioScope: DSPAudioScope { didSet { defaults.set(dspAudioScope.rawValue, forKey: Keys.dspAudioScope) } }
+    @Published var customAudioApps: [CustomAudioApp] { didSet { saveCustomAudioApps() } }
+    @Published var excludedSystemAudioApps: [CustomAudioApp] { didSet { saveExcludedSystemAudioApps() } }
+    @Published var isEffectiveDarkMode: Bool = true
+    @Published var alwaysOnTop: Bool { didSet { defaults.set(alwaysOnTop, forKey: Keys.alwaysOnTop) } }
+    @Published var miniPlayerOnAllSpaces: Bool { didSet { defaults.set(miniPlayerOnAllSpaces, forKey: Keys.miniPlayerOnAllSpaces) } }
+    @Published var confirmQuitWhenPlaying: Bool { didSet { defaults.set(confirmQuitWhenPlaying, forKey: Keys.confirmQuitWhenPlaying) } }
+    @Published var showTrackInMenuBar: Bool { didSet { defaults.set(showTrackInMenuBar, forKey: Keys.showTrackInMenuBar) } }
+    @Published var startHiddenInMenuBar: Bool { didSet { defaults.set(startHiddenInMenuBar, forKey: Keys.startHiddenInMenuBar) } }
+    @Published var globalShortcutsEnabled: Bool { didSet { defaults.set(globalShortcutsEnabled, forKey: Keys.globalShortcutsEnabled) } }
+    @Published var songNotificationsEnabled: Bool { didSet { defaults.set(songNotificationsEnabled, forKey: Keys.songNotificationsEnabled) } }
+    @Published var sponsorBlockEnabled: Bool { didSet { defaults.set(sponsorBlockEnabled, forKey: Keys.sponsorBlockEnabled) } }
+    @Published var autoSwitchPEQByDevice: Bool { didSet { defaults.set(autoSwitchPEQByDevice, forKey: Keys.autoSwitchPEQByDevice) } }
+    @Published var autoPauseOnLock: Bool { didSet { defaults.set(autoPauseOnLock, forKey: Keys.autoPauseOnLock) } }
+    @Published var autoPauseOnDeviceChange: Bool { didSet { defaults.set(autoPauseOnDeviceChange, forKey: Keys.autoPauseOnDeviceChange) } }
+    @Published var dynamicHUDEnabled: Bool { didSet { defaults.set(dynamicHUDEnabled, forKey: Keys.dynamicHUDEnabled) } }
+
+    // Audio & Playback
+    @Published var loudnessNormalizationEnabled: Bool { didSet { defaults.set(loudnessNormalizationEnabled, forKey: Keys.loudnessNormalizationEnabled) } }
+    @Published var crossfeedMode: CrossfeedMode { didSet { defaults.set(crossfeedMode.rawValue, forKey: Keys.crossfeedMode) } }
+    @Published var stereoBalance: Double { didSet { defaults.set(stereoBalance, forKey: Keys.stereoBalance) } }
+    @Published var monoAudioEnabled: Bool { didSet { defaults.set(monoAudioEnabled, forKey: Keys.monoAudioEnabled) } }
+    @Published var channelSwapEnabled: Bool { didSet { defaults.set(channelSwapEnabled, forKey: Keys.channelSwapEnabled) } }
+    @Published var stereoWidth: Double { didSet { defaults.set(stereoWidth, forKey: Keys.stereoWidth) } }
+    @Published var tubeWarmth: Double { didSet { defaults.set(tubeWarmth, forKey: Keys.tubeWarmth) } }
+    @Published var spatialAudioMode: SpatialAudioMode { didSet { defaults.set(spatialAudioMode.rawValue, forKey: Keys.spatialAudioMode) } }
+    @Published var spatialAudioDepth: Double { didSet { defaults.set(spatialAudioDepth, forKey: Keys.spatialAudioDepth) } }
+    @Published var spatialRoomSize: Double { didSet { defaults.set(spatialRoomSize, forKey: Keys.spatialRoomSize) } }
+    @Published var spatialWidth: Double { didSet { defaults.set(spatialWidth, forKey: Keys.spatialWidth) } }
+    @Published var spatialDecay: Double { didSet { defaults.set(spatialDecay, forKey: Keys.spatialDecay) } }
+    @Published var spatialBrightness: Double { didSet { defaults.set(spatialBrightness, forKey: Keys.spatialBrightness) } }
+    @Published var spatialVocalFocus: Double { didSet { defaults.set(spatialVocalFocus, forKey: Keys.spatialVocalFocus) } }
+    @Published var toneBassDB: Double { didSet { defaults.set(toneBassDB, forKey: Keys.toneBassDB) } }
+    @Published var toneTrebleDB: Double { didSet { defaults.set(toneTrebleDB, forKey: Keys.toneTrebleDB) } }
+    @Published var showSpectrumAnalyzer: Bool { didSet { defaults.set(showSpectrumAnalyzer, forKey: Keys.showSpectrumAnalyzer) } }
+    @Published var showABGhostCurve: Bool { didSet { defaults.set(showABGhostCurve, forKey: Keys.showABGhostCurve) } }
+    @Published var smoothFadeEnabled: Bool { didSet { defaults.set(smoothFadeEnabled, forKey: Keys.smoothFadeEnabled) } }
+    @Published var localAPIEnabled: Bool { didSet { defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled) } }
+    @Published var localAPIPort: Int { didSet { defaults.set(localAPIPort, forKey: Keys.localAPIPort) } }
+    @Published var perDeviceVolumeEnabled: Bool { didSet { defaults.set(perDeviceVolumeEnabled, forKey: Keys.perDeviceVolumeEnabled) } }
+    @Published var savedDeviceVolumes: [String: Double] { didSet { saveDeviceVolumes() } }
+    @Published var skipSilenceEnabled: Bool { didSet { defaults.set(skipSilenceEnabled, forKey: Keys.skipSilenceEnabled) } }
+    @Published var globalHotKeys: GlobalHotKeyMap { didSet { saveHotKeys() } }
+    @Published var audioOnlyMode: Bool { didSet { defaults.set(audioOnlyMode, forKey: Keys.audioOnlyMode) } }
+    @Published var playbackRate: Double { didSet { defaults.set(playbackRate, forKey: Keys.playbackRate) } }
+    @Published var preservesPitch: Bool { didSet { defaults.set(preservesPitch, forKey: Keys.preservesPitch) } }
+
+    // Lyrics
+    @Published var lyricsAlwaysOnTop: Bool { didSet { defaults.set(lyricsAlwaysOnTop, forKey: Keys.lyricsAlwaysOnTop) } }
+    @Published var lyricsFontSize: Double { didSet { defaults.set(lyricsFontSize, forKey: Keys.lyricsFontSize) } }
+    @Published var lyricsShowRomanization: Bool { didSet { defaults.set(lyricsShowRomanization, forKey: Keys.lyricsShowRomanization) } }
+
+    // Discord RPC
+    @Published var discordRPCEnabled: Bool { didSet { defaults.set(discordRPCEnabled, forKey: Keys.discordRPCEnabled) } }
+    @Published var discordClientID: String { didSet { defaults.set(discordClientID, forKey: Keys.discordClientID) } }
+
+    @Published var isMiniPlayerActive: Bool = false
+    @Published var isLyricsActive: Bool = false
+    @Published var isCinemaActive: Bool = false
+    /// Stable fingerprint of the current app binary (version + executable mtime + size).
+    /// Because ad-hoc signed macOS builds get a new CDHash on rebuild/brew-upgrade, keying permission
+    /// confirmation to the binary fingerprint guarantees our Permissions explanation screen always
+    /// appears BEFORE macOS re-prompts for System Audio Recording access, while staying silent on normal relaunches.
+    static let currentBinaryFingerprint: String = {
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        guard let execURL = Bundle.main.executableURL,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: execURL.path) else {
+            return ver
+        }
+        let mtime = Int((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        return "\(ver)|\(mtime)|\(size)"
+    }()
+
+    @Published var audioCapturePermissionFingerprint: String {
+        didSet { defaults.set(audioCapturePermissionFingerprint, forKey: Keys.audioCapturePermissionFingerprint) }
+    }
+
+    var audioCapturePermissionConfirmed: Bool {
+        get { audioCapturePermissionFingerprint == Self.currentBinaryFingerprint }
+        set { audioCapturePermissionFingerprint = newValue ? Self.currentBinaryFingerprint : "" }
+    }
+
+    var hadPreviouslyConfirmedAudioPermission: Bool {
+        !audioCapturePermissionFingerprint.isEmpty && !audioCapturePermissionConfirmed
+    }
+    @Published var autoCheckUpdates: Bool {
+        didSet { defaults.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates) }
+    }
+    var skippedUpdateVersion: String {
+        get { defaults.string(forKey: Keys.skippedUpdateVersion) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.skippedUpdateVersion) }
+    }
+    var lastUpdateCheckAt: Date? {
+        get {
+            let t = defaults.double(forKey: Keys.lastUpdateCheckAt)
+            return t > 0 ? Date(timeIntervalSince1970: t) : nil
+        }
+        set {
+            defaults.set(newValue?.timeIntervalSince1970 ?? 0, forKey: Keys.lastUpdateCheckAt)
+        }
+    }
+
+    init() {
+        defaults.register(defaults: [
+            Keys.appTheme: AppTheme.system.rawValue,
+            Keys.activeMusicSource: MusicSource.youtubeMusic.rawValue,
+            Keys.dspAudioScope: DSPAudioScope.selectedApps.rawValue,
+            Keys.alwaysOnTop: false,
+            Keys.miniPlayerOnAllSpaces: true,
+            Keys.confirmQuitWhenPlaying: true,
+            Keys.showTrackInMenuBar: false,
+            Keys.startHiddenInMenuBar: false,
+            Keys.globalShortcutsEnabled: true,
+            Keys.songNotificationsEnabled: true,
+            Keys.sponsorBlockEnabled: true,
+            Keys.autoSwitchPEQByDevice: true,
+            Keys.autoPauseOnLock: true,
+            Keys.autoPauseOnDeviceChange: true,
+            Keys.dynamicHUDEnabled: true,
+            Keys.loudnessNormalizationEnabled: false,
+            Keys.crossfeedMode: CrossfeedMode.off.rawValue,
+            Keys.stereoBalance: 0.0,
+            Keys.monoAudioEnabled: false,
+            Keys.channelSwapEnabled: false,
+            Keys.stereoWidth: 1.0,
+            Keys.tubeWarmth: 0.0,
+            Keys.spatialAudioMode: SpatialAudioMode.off.rawValue,
+            Keys.spatialAudioDepth: 0.65,
+            Keys.spatialRoomSize: 1.0,
+            Keys.spatialWidth: 0.65,
+            Keys.spatialDecay: 0.55,
+            Keys.spatialBrightness: 0.55,
+            Keys.spatialVocalFocus: 0.50,
+            Keys.toneBassDB: 0.0,
+            Keys.toneTrebleDB: 0.0,
+            Keys.showSpectrumAnalyzer: true,
+            Keys.showABGhostCurve: true,
+            Keys.smoothFadeEnabled: true,
+            Keys.localAPIEnabled: false,
+            Keys.localAPIPort: 26538,
+            Keys.perDeviceVolumeEnabled: true,
+            Keys.skipSilenceEnabled: false,
+            Keys.audioOnlyMode: false,
+            Keys.playbackRate: 1.0,
+            Keys.preservesPitch: true,
+            Keys.lyricsAlwaysOnTop: true,
+            Keys.lyricsFontSize: 18.0,
+            Keys.lyricsShowRomanization: false,
+            Keys.discordRPCEnabled: false,
+            Keys.discordClientID: "463151177836658699",
+            Keys.audioCapturePermissionFingerprint: "",
+            Keys.autoCheckUpdates: true
+        ])
+
+        let themeRaw = defaults.string(forKey: Keys.appTheme) ?? AppTheme.system.rawValue
+        self.appTheme = AppTheme(rawValue: themeRaw) ?? .system
+        let srcRaw = defaults.string(forKey: Keys.activeMusicSource) ?? MusicSource.youtubeMusic.rawValue
+        self.activeMusicSource = MusicSource(rawValue: srcRaw) ?? .youtubeMusic
+        let scopeRaw = defaults.string(forKey: Keys.dspAudioScope) ?? DSPAudioScope.selectedApps.rawValue
+        self.dspAudioScope = DSPAudioScope(rawValue: scopeRaw) ?? .selectedApps
+        if let customData = defaults.data(forKey: Keys.customAudioApps),
+           let decoded = try? jsonDecoder.decode([CustomAudioApp].self, from: customData) {
+            self.customAudioApps = decoded
+        } else {
+            self.customAudioApps = []
+        }
+        if let exclData = defaults.data(forKey: Keys.excludedSystemAudioApps),
+           let decoded = try? jsonDecoder.decode([CustomAudioApp].self, from: exclData) {
+            self.excludedSystemAudioApps = decoded
+        } else {
+            self.excludedSystemAudioApps = []
+        }
+        self.alwaysOnTop = defaults.bool(forKey: Keys.alwaysOnTop)
+        self.miniPlayerOnAllSpaces = defaults.bool(forKey: Keys.miniPlayerOnAllSpaces)
+        self.confirmQuitWhenPlaying = defaults.bool(forKey: Keys.confirmQuitWhenPlaying)
+        self.showTrackInMenuBar = defaults.bool(forKey: Keys.showTrackInMenuBar)
+        self.startHiddenInMenuBar = defaults.bool(forKey: Keys.startHiddenInMenuBar)
+        self.globalShortcutsEnabled = defaults.bool(forKey: Keys.globalShortcutsEnabled)
+        self.songNotificationsEnabled = defaults.bool(forKey: Keys.songNotificationsEnabled)
+        self.sponsorBlockEnabled = defaults.bool(forKey: Keys.sponsorBlockEnabled)
+        self.autoSwitchPEQByDevice = defaults.bool(forKey: Keys.autoSwitchPEQByDevice)
+        self.autoPauseOnLock = defaults.bool(forKey: Keys.autoPauseOnLock)
+        self.autoPauseOnDeviceChange = defaults.bool(forKey: Keys.autoPauseOnDeviceChange)
+        self.dynamicHUDEnabled = defaults.bool(forKey: Keys.dynamicHUDEnabled)
+        self.loudnessNormalizationEnabled = defaults.bool(forKey: Keys.loudnessNormalizationEnabled)
+        self.crossfeedMode = CrossfeedMode(rawValue: defaults.string(forKey: Keys.crossfeedMode) ?? "off") ?? .off
+        self.stereoBalance = min(max(defaults.double(forKey: Keys.stereoBalance), -1.0), 1.0)
+        self.monoAudioEnabled = defaults.bool(forKey: Keys.monoAudioEnabled)
+        self.channelSwapEnabled = defaults.bool(forKey: Keys.channelSwapEnabled)
+        let w = defaults.double(forKey: Keys.stereoWidth)
+        self.stereoWidth = (w >= 0.5 && w <= 1.5) ? w : 1.0
+        self.tubeWarmth = min(max(defaults.double(forKey: Keys.tubeWarmth), 0.0), 1.0)
+        self.spatialAudioMode = SpatialAudioMode(rawValue: defaults.string(forKey: Keys.spatialAudioMode) ?? "off") ?? .off
+        let spDepth = defaults.double(forKey: Keys.spatialAudioDepth)
+        self.spatialAudioDepth = (spDepth >= 0.0 && spDepth <= 1.0) ? spDepth : 0.65
+        let spRoom = defaults.double(forKey: Keys.spatialRoomSize)
+        self.spatialRoomSize = (spRoom >= 0.5 && spRoom <= 2.0) ? spRoom : 1.0
+        let spW = defaults.double(forKey: Keys.spatialWidth)
+        self.spatialWidth = (spW >= 0.0 && spW <= 1.0) ? spW : 0.65
+        let spDec = defaults.double(forKey: Keys.spatialDecay)
+        self.spatialDecay = (spDec >= 0.0 && spDec <= 1.0) ? spDec : 0.55
+        let spBr = defaults.double(forKey: Keys.spatialBrightness)
+        self.spatialBrightness = (spBr >= 0.0 && spBr <= 1.0) ? spBr : 0.55
+        let spVoc = defaults.double(forKey: Keys.spatialVocalFocus)
+        self.spatialVocalFocus = (spVoc >= 0.0 && spVoc <= 1.0) ? spVoc : 0.50
+        self.toneBassDB = min(max(defaults.double(forKey: Keys.toneBassDB), -6.0), 6.0)
+        self.toneTrebleDB = min(max(defaults.double(forKey: Keys.toneTrebleDB), -6.0), 6.0)
+        self.showSpectrumAnalyzer = defaults.bool(forKey: Keys.showSpectrumAnalyzer)
+        self.showABGhostCurve = defaults.bool(forKey: Keys.showABGhostCurve)
+        self.smoothFadeEnabled = defaults.bool(forKey: Keys.smoothFadeEnabled)
+        self.localAPIEnabled = defaults.bool(forKey: Keys.localAPIEnabled)
+        let p = defaults.integer(forKey: Keys.localAPIPort)
+        self.localAPIPort = (p >= 1024 && p <= 65535) ? p : 26538
+        self.perDeviceVolumeEnabled = defaults.bool(forKey: Keys.perDeviceVolumeEnabled)
+        if let volData = defaults.data(forKey: Keys.savedDeviceVolumes),
+           let decodedVols = try? jsonDecoder.decode([String: Double].self, from: volData) {
+            self.savedDeviceVolumes = decodedVols
+        } else {
+            self.savedDeviceVolumes = [:]
+        }
+        self.skipSilenceEnabled = defaults.bool(forKey: Keys.skipSilenceEnabled)
+        if let hkData = defaults.data(forKey: Keys.globalHotKeyMap),
+           let decoded = try? jsonDecoder.decode(GlobalHotKeyMap.self, from: hkData) {
+            self.globalHotKeys = decoded
+        } else {
+            self.globalHotKeys = .defaults
+        }
+        self.audioOnlyMode = defaults.bool(forKey: Keys.audioOnlyMode)
+        let rate = defaults.double(forKey: Keys.playbackRate)
+        self.playbackRate = (rate >= 0.5 && rate <= 2.0) ? rate : 1.0
+        self.preservesPitch = defaults.bool(forKey: Keys.preservesPitch)
+        self.lyricsAlwaysOnTop = defaults.bool(forKey: Keys.lyricsAlwaysOnTop)
+        let fSize = defaults.double(forKey: Keys.lyricsFontSize)
+        self.lyricsFontSize = (fSize >= 12 && fSize <= 32) ? fSize : 18.0
+        self.lyricsShowRomanization = defaults.bool(forKey: Keys.lyricsShowRomanization)
+        self.discordRPCEnabled = defaults.bool(forKey: Keys.discordRPCEnabled)
+        let storedClientID = defaults.string(forKey: Keys.discordClientID) ?? "463151177836658699"
+        if storedClientID == "1177081016455200848" || storedClientID == "886578863147192350" || storedClientID.isEmpty {
+            self.discordClientID = "463151177836658699"
+            defaults.set("463151177836658699", forKey: Keys.discordClientID)
+        } else {
+            self.discordClientID = storedClientID
+        }
+        self.audioCapturePermissionFingerprint = defaults.string(forKey: Keys.audioCapturePermissionFingerprint) ?? ""
+        self.autoCheckUpdates = defaults.bool(forKey: Keys.autoCheckUpdates)
+    }
+
+    func resetSpatialTuning() {
+        spatialRoomSize = 1.0
+        spatialWidth = 0.65
+        spatialDecay = 0.55
+        spatialBrightness = 0.55
+        spatialVocalFocus = 0.50
+    }
+
+    var isSpatialTuningCustomized: Bool {
+        abs(spatialRoomSize - 1.0) > 0.02
+            || abs(spatialWidth - 0.65) > 0.02
+            || abs(spatialDecay - 0.55) > 0.02
+            || abs(spatialBrightness - 0.55) > 0.02
+            || abs(spatialVocalFocus - 0.50) > 0.02
+    }
+
+    private func saveHotKeys() {
+        if let data = try? jsonEncoder.encode(globalHotKeys) {
+            defaults.set(data, forKey: Keys.globalHotKeyMap)
+        }
+    }
+
+    private func saveCustomAudioApps() {
+        if let data = try? jsonEncoder.encode(customAudioApps) {
+            defaults.set(data, forKey: Keys.customAudioApps)
+        }
+    }
+
+    private func saveExcludedSystemAudioApps() {
+        if let data = try? jsonEncoder.encode(excludedSystemAudioApps) {
+            defaults.set(data, forKey: Keys.excludedSystemAudioApps)
+        }
+    }
+
+    func isCustomAudioApp(_ bundleID: String) -> Bool {
+        customAudioApps.contains { $0.bundleID == bundleID }
+    }
+
+    func toggleCustomAudioApp(bundleID: String, name: String) {
+        if let idx = customAudioApps.firstIndex(where: { $0.bundleID == bundleID }) {
+            customAudioApps.remove(at: idx)
+        } else {
+            customAudioApps.append(CustomAudioApp(bundleID: bundleID, name: name))
+            customAudioApps.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    func isExcludedSystemApp(_ bundleID: String) -> Bool {
+        excludedSystemAudioApps.contains { $0.bundleID == bundleID }
+    }
+
+    func toggleExcludedSystemApp(bundleID: String, name: String) {
+        if let idx = excludedSystemAudioApps.firstIndex(where: { $0.bundleID == bundleID }) {
+            excludedSystemAudioApps.remove(at: idx)
+        } else {
+            excludedSystemAudioApps.append(CustomAudioApp(bundleID: bundleID, name: name))
+            excludedSystemAudioApps.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    private func saveDeviceVolumes() {
+        if let data = try? jsonEncoder.encode(savedDeviceVolumes) {
+            defaults.set(data, forKey: Keys.savedDeviceVolumes)
+        }
+    }
+
+    func saveVolume(_ volume: Double, forDeviceUID uid: String) {
+        guard !uid.isEmpty, volume.isFinite else { return }
+        let clamped = round(min(max(volume, 0), 100))
+        if savedDeviceVolumes[uid] != clamped {
+            savedDeviceVolumes[uid] = clamped
+        }
+    }
+
+    func savedVolume(forDeviceUID uid: String) -> Double? {
+        guard !uid.isEmpty else { return nil }
+        return savedDeviceVolumes[uid]
+    }
+
+    var savedMainWindowFrame: NSRect? {
+        get {
+            guard let str = defaults.string(forKey: Keys.mainWindowFrame) else { return nil }
+            let rect = NSRectFromString(str)
+            return rect.width > 200 && rect.height > 200 ? rect : nil
+        }
+        set {
+            if let rect = newValue {
+                defaults.set(NSStringFromRect(rect), forKey: Keys.mainWindowFrame)
+            }
+        }
+    }
+
+    var savedMiniPlayerOrigin: NSPoint? {
+        get {
+            guard let str = defaults.string(forKey: Keys.miniPlayerOrigin) else { return nil }
+            return NSPointFromString(str)
+        }
+        set {
+            if let pt = newValue {
+                defaults.set(NSStringFromPoint(pt), forKey: Keys.miniPlayerOrigin)
+            }
+        }
+    }
+}

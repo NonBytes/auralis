@@ -1,0 +1,82 @@
+name: Release Auralis
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Package Auralis (arm64)
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          chmod +x scripts/build-app.sh scripts/release.sh
+          ./scripts/release.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Verify Cask formula syntax
+        run: |
+          ruby -c Casks/auralis.rb
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          gh release create "$TAG" \
+            "dist/Auralis-${VER}-arm64.zip" \
+            "dist/Auralis-${VER}-arm64.dmg" \
+            "dist/SHA256SUMS.txt" \
+            --title "Auralis v${VER}" \
+            --generate-notes || \
+          gh release upload "$TAG" \
+            "dist/Auralis-${VER}-arm64.zip" \
+            "dist/Auralis-${VER}-arm64.dmg" \
+            "dist/SHA256SUMS.txt" \
+            --clobber
+
+      - name: Update Casks/auralis.rb on main
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          ZIP_SHA="$(awk '/\.zip$/ {print $1}' dist/SHA256SUMS.txt)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -- Casks/auralis.rb
+          git fetch origin main
+          git checkout main
+          echo "$VER" > VERSION
+          sed -i '' -E "s/^  version \".*\"/  version \"${VER}\"/" Casks/auralis.rb
+          sed -i '' -E "s/^  sha256 .*/  sha256 \"${ZIP_SHA}\"/" Casks/auralis.rb
+          if ! git diff --quiet VERSION Casks/auralis.rb; then
+            git add VERSION Casks/auralis.rb
+            git commit -m "chore(cask): bump Auralis to v${VER}"
+            git push origin main
+          fi

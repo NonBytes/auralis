@@ -1,0 +1,189 @@
+<p align="center">
+  <img src="Resources/AppIcon-Master.png" alt="Auralis App Icon" width="128" height="128" />
+</p>
+
+<h1 align="center">Auralis</h1>
+
+<p align="center">
+  <strong>Native macOS 64-bit Hi-Fi Music Hub &amp; System-Wide Audio DSP Studio</strong>
+</p>
+
+<p align="center">
+  <img alt="macOS 14.2+" src="https://img.shields.io/badge/macOS-14.2%2B-black?logo=apple&logoColor=white" />
+  <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-arm64-FF0033" />
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-Native%20AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white" />
+  <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero-28C864" />
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue" /></a>
+</p>
+
+---
+
+**Auralis** is a lightweight, 100% native macOS music hub and real-time 64-bit CoreAudio DSP studio built with Swift, AppKit, SwiftUI, Swift Charts, CoreAudio Process Taps, Accelerate, and `WKWebView` — with **no Electron** and **zero third-party package dependencies**.
+
+Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesive desktop experience while routing your music — or **all macOS audio** — through a studio-grade 64-bit Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
+
+## Features
+
+### 3-App Unified Music Hub (`⌥⌘1` / `⌥⌘2` / `⌥⌘3`)
+- **YouTube Music, Spotify & Apple Music**: Instant source switcher with zero-flicker deck transitions, in-app Apple Music library/catalog search, and unified toolbar live transport controls (`● App · Track | ⏮ ⏸ ⏭ | 🔊`) that always control whichever app is playing across tabs.
+- **Smart Exclusive Playback & Auto-Follow**: Pressing play in any of the 3 apps automatically pauses the other two (never launching closed apps) and syncs Lyrics, Notch HUD, Mini Player, Media Keys, Listening Stats, and Discord RPC.
+
+### 64-bit CoreAudio Process Tap DSP Studio (`⇧⌘E`)
+- **Flexible Audio Routing**:
+  - **Selected Apps Mode**: Routes YouTube Music, Spotify, Apple Music, plus any custom macOS apps you pick (Safari, Chrome, Arc, TIDAL, Qobuz, VLC, IINA, Discord, etc.).
+  - **All Mac Audio (System-Wide DSP)**: Processes all macOS audio globally with optional per-app exclusions and automatic self-exclusion to guarantee zero feedback loops.
+- **Parametric EQ Studio**:
+  - Real-time 20 Hz – 20 kHz interactive frequency response curve with draggable nodes, Slot A/B comparison & Ghost Curve (`⌘B`), Auto-Preamp headroom protection, and quick Bass/Treble overlay shelves.
+  - **AutoEQ Cloud Browser**: Instant search & 1-click import across 8,850+ headphone/IEM correction profiles, plus batch folder `.txt` PEQ import.
+  - **Per-Device Auto-PEQ & Output Switcher**: Automatically applies your preferred EQ profile and saved volume whenever you switch headphones, DACs, or speakers.
+- **64-bit Binaural Spatial Audio**: `Off | Studio | Cinema | Concert` modes with `Depth` plus 5 fine-tuning parameters (`Room Size`, `Stage Width`, `Decay / Air`, `Wall Damping`, `Vocal Focus`).
+- **Audiophile Toolkit**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator, and Double-Blind ABX Listening Test.
+
+### Immersive Playback, Analytics & Productivity
+- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, and Recently Played.
+- **Synced Lyrics (`⇧⌘K`) & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with per-track sync offset and optional Romaji transliteration; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
+- **Notch / Top-Bar Dynamic HUD & Mini Player (`⇧⌘M`)**: Sleek floating artwork/track HUD, borderless PiP Mini Player, and Menu Bar Popover controller.
+- **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer, sleep timer with smooth 4.5s fade-out, and section A-B looping.
+- **Power User Essentials**: Spotlight-style Command Palette (`⌘K`), SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, Full JSON Backup & Restore, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
+
+---
+
+## Installation
+
+### Requirements
+- **macOS 14.2 (Sonoma) or newer**
+- **Apple Silicon (`arm64`)** *(Intel Macs can build from source)*
+
+### Option 1: Homebrew (Recommended)
+
+```bash
+brew tap NonBytes/auralis https://github.com/NonBytes/auralis
+brew install --cask auralis
+```
+
+To upgrade to the latest release:
+
+```bash
+brew upgrade --cask auralis
+```
+
+To completely uninstall (including local settings and caches):
+
+```bash
+brew uninstall --zap --cask auralis
+```
+
+### Option 2: Direct Download (GitHub Releases)
+
+1. Download the latest `Auralis-<version>-arm64.dmg` (or `.zip`) from [GitHub Releases](https://github.com/NonBytes/auralis/releases).
+2. *(Optional)* Verify integrity against `SHA256SUMS.txt`:
+   ```bash
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   ```
+3. Drag **Auralis.app** to `/Applications`.
+4. Because Auralis is currently ad-hoc signed without paid Apple Developer ID notarization, if macOS Gatekeeper blocks first launch, run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Auralis.app
+   ```
+
+### Option 3: Build from Source
+
+Requires Xcode Command Line Tools (`swift`).
+
+```bash
+git clone https://github.com/NonBytes/auralis.git
+cd auralis
+
+# Build release bundle at dist/Auralis.app
+./scripts/build-app.sh
+
+# Or build, install to /Applications/Auralis.app, and launch
+./scripts/build-app.sh --install --open
+```
+
+---
+
+## Permissions & Privacy
+
+On first launch (and after app updates), Auralis presents a **Permissions & Audio Access** guide before triggering any macOS system dialog:
+
+- **System Audio Recording** *(required for 64-bit DSP)*: Used exclusively by macOS CoreAudio Process Taps to run real-time in-memory EQ, Spatial Audio, and metering. **Auralis never records, saves, or uploads audio.**
+- **App Automation** *(optional)*: Requested only if you control Spotify or Apple Music from Auralis.
+- **No Accessibility Permission Required**: System-wide hotkeys use native Carbon `RegisterEventHotKey`.
+
+For a complete breakdown of every network endpoint, permission, and local data path, see [SECURITY.md](SECURITY.md).
+
+---
+
+## Localhost HTTP API
+
+Enable in **Settings → General → Local Remote API** (disabled by default; binds strictly to `127.0.0.1`, default port `26538`). Designed for Raycast, Apple Shortcuts, Stream Deck, and personal scripts.
+
+```bash
+curl -s http://127.0.0.1:26538/api/status
+```
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /api/status` | Full JSON status (track, source, DSP, PEQ, Spatial, timers) |
+| `GET /api/play` \| `/api/pause` \| `/api/playpause` | Playback transport control |
+| `GET /api/next` \| `/api/previous` \| `/api/like` \| `/api/mute` | Track navigation, like, and mute toggle |
+| `GET /api/volume?value=0..100` | Set active source volume |
+| `GET /api/source?app=youtubeMusic\|spotify\|appleMusic` | Switch active music app |
+| `GET /api/peq/toggle` \| `/api/peq/slot?slot=A\|B` | Toggle PEQ or switch comparison slot |
+| `GET /api/peq/profile?name=<query>` \| `/api/profiles` | Activate or list PEQ profiles |
+| `GET /api/spatial?mode=off\|studio\|cinema\|concert` | Set Binaural Spatial Audio mode |
+| `GET /api/dsp/scope?mode=selectedApps\|systemWide` | Switch DSP audio routing scope |
+
+---
+
+## Keyboard Shortcuts
+
+### In-App Shortcuts
+| Action | Shortcut |
+| --- | --- |
+| Command Palette | `⌘K` |
+| Switch YouTube Music / Spotify / Apple Music | `⌥⌘1` / `⌥⌘2` / `⌥⌘3` |
+| Audio & PEQ Studio | `⇧⌘E` |
+| Swap PEQ Compare Slot (A ↔ B) | `⌘B` |
+| Toggle Synced Lyrics | `⇧⌘K` |
+| Now Playing Cinema Mode | `⇧⌘N` |
+| Listening Stats (Wrapped & Charts) | `⇧⌘S` |
+| Toggle Mini Player | `⇧⌘M` |
+| Toggle Audio-Only Mode | `⇧⌘A` |
+| Toggle Always on Top | `⇧⌘T` |
+| A-B Section Loop | `⌥⌘L` |
+| Copy Clean Song Link | `⇧⌘C` |
+| Close Secondary Windows / Popups | `Esc` |
+| Hide to Menu Bar (keep playing) | `⌘W` |
+| Settings | `⌘,` |
+
+### Global Shortcuts (customizable in Settings)
+| Action | Default Shortcut |
+| --- | --- |
+| Play / Pause | `⌃⌥Space` |
+| Next / Previous Track | `⌃⌥→` / `⌃⌥←` |
+| Toggle Mini Player | `⌃⌥M` |
+| Show / Hide Main Window | `⌃⌥Y` |
+
+---
+
+## Releasing a New Version
+
+1. Bump the version in [`VERSION`](VERSION) (for example `1.1.0`).
+2. Push a matching Git tag to trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) — it automatically builds `Auralis.app` on Apple Silicon, uploads `.zip`, `.dmg`, and `SHA256SUMS.txt` to GitHub Releases, and updates [`Casks/auralis.rb`](Casks/auralis.rb):
+   ```bash
+   git add VERSION && git commit -m "Release v1.1.0"
+   git tag v1.1.0 && git push origin main --tags
+   ```
+3. Or package locally with:
+   ```bash
+   ./scripts/release.sh 1.1.0
+   ```
+
+---
+
+## Security & License
+
+- **Security & Privacy Policy**: See [SECURITY.md](SECURITY.md)
+- **License**: Released under the [MIT License](LICENSE)
