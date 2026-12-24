@@ -30,6 +30,12 @@ struct ExternalSourceDeckView: View {
         ZStack {
             ExternalDeckAmbientBackdrop(artwork: playbackState.artworkImage, colorScheme: colorScheme)
 
+            ExternalDeckSpectrumVisualizer(meter: dspService.meter)
+                .frame(height: 220)
+                .padding(.bottom, 86)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(false)
+
             VStack(spacing: 18) {
                 // Top Source Header & Isolated Quick Search Bar
                 HStack(spacing: 10) {
@@ -507,6 +513,46 @@ private struct ExternalDeckAmbientBackdrop: View {
                 }
             }
         }
+    }
+}
+
+/// Large ambient bar visualizer filling the empty space below the Now Playing card, driven by the
+/// same 64-bit CoreAudio spectrum analyzer that powers PEQ Studio's live graph.
+private struct ExternalDeckSpectrumVisualizer: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var meter: DSPMeterState
+
+    var body: some View {
+        Canvas { context, size in
+            let bins = meter.spectrumBins
+            let count = bins.count
+            guard count >= 2, size.width > 0, size.height > 0 else { return }
+
+            let barSpacing: CGFloat = 4
+            let totalSpacing = barSpacing * CGFloat(count - 1)
+            let barWidth = max(1.5, (size.width - totalSpacing) / CGFloat(count))
+            let maxBarHeight = size.height * 0.92
+            let cornerRadius = min(2, barWidth / 2)
+            let barColor = YTMTheme.red.opacity(colorScheme == .dark ? 0.24 : 0.16)
+
+            // Merge every bar into one Path so the frame costs a single fill call, not N.
+            var bars = Path()
+            for i in 0..<count {
+                let level = CGFloat(min(max(bins[i], 0), 1))
+                let barHeight = max(2, level * maxBarHeight)
+                let x = CGFloat(i) * (barWidth + barSpacing)
+                let rect = CGRect(x: x, y: size.height - barHeight, width: barWidth, height: barHeight)
+                bars.addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
+            }
+            context.fill(bars, with: .color(barColor))
+        }
+        .mask(
+            LinearGradient(
+                colors: [.black.opacity(0), .black],
+                startPoint: .top,
+                endPoint: .init(x: 0.5, y: 0.35)
+            )
+        )
     }
 }
 

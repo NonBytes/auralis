@@ -244,6 +244,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             // Keep HitSafeHostingView permanently mounted (zero addSubview/removeFromSuperview lag
             // on rapid tab switches) while its hitTest override guarantees nil when hidden.
             externalDeckView?.isHidden = true
+            dspService.isExternalDeckSpectrumVisible = false
             let bounds = rootContainerView.bounds
             let barHeight = ytmDSPBarHeight
             let expectedBarFrame = NSRect(x: 0, y: 0, width: bounds.width, height: barHeight)
@@ -274,6 +275,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
                 }
                 deck.isHidden = false
             }
+            dspService.isExternalDeckSpectrumVisible = true
         }
     }
 

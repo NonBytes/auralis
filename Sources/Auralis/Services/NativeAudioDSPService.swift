@@ -1122,8 +1122,17 @@ final class NativeAudioDSPService: ObservableObject {
         }
     }
 
+    /// Set by the Spotify/Apple Music deck's ambient spectrum visualizer while it's on screen.
+    var isExternalDeckSpectrumVisible: Bool = false {
+        didSet {
+            guard isExternalDeckSpectrumVisible != oldValue else { return }
+            syncFFTCaptureFlag()
+            updateMeterTimerSchedule()
+        }
+    }
+
     private var anyVisualizerVisible: Bool {
-        isMeteringVisible || isCinemaSpectrumVisible
+        isMeteringVisible || isCinemaSpectrumVisible || isExternalDeckSpectrumVisible
     }
 
     private let peqStore: PEQStore
@@ -1176,6 +1185,7 @@ final class NativeAudioDSPService: ObservableObject {
             || abs(settings.toneTrebleDB) > 0.05
             || settings.skipSilenceEnabled
             || isCinemaSpectrumVisible
+            || isExternalDeckSpectrumVisible
     }
 
     init(peqStore: PEQStore, settings: AppSettings, playbackState: PlaybackState) {
@@ -1340,7 +1350,7 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func syncFFTCaptureFlag() {
-        let shouldCapture = (isCinemaSpectrumVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
+        let shouldCapture = (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
             && (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
         kernel.setFFTCaptureEnabled(shouldCapture)
         if !shouldCapture {
@@ -2172,7 +2182,7 @@ final class NativeAudioDSPService: ObservableObject {
                 meter.isClipping = false
             }
 
-            if (isCinemaSpectrumVisible || settings.showSpectrumAnalyzer),
+            if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || settings.showSpectrumAnalyzer),
                kernel.snapshotFFTSamples(into: &fftScratchBuffer) {
                 let bands = spectrumAnalyzer.computeBands(samples: fftScratchBuffer, sampleRate: currentSampleRate)
                 // Avoid publishing all-zero spectrum frames at 22-30 Hz while paused/silent
