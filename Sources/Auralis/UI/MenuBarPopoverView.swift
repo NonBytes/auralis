@@ -151,6 +151,7 @@ struct MenuBarPopoverView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Previous Track")
 
                     Button(action: onPlayPause) {
                         ZStack {
@@ -166,6 +167,7 @@ struct MenuBarPopoverView: View {
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
 
                     Button(action: onNext) {
                         Image(systemName: "forward.fill")
@@ -174,6 +176,7 @@ struct MenuBarPopoverView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Next Track")
 
                     Button(action: {
                         withAnimation(.easeInOut(duration: 0.15)) {
@@ -217,6 +220,7 @@ struct MenuBarPopoverView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(playbackState.isMuted ? "Unmute" : "Mute")
 
                     YTMSlimSlider(
                         value: Binding(

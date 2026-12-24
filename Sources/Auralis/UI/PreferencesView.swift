@@ -15,6 +15,7 @@ struct PreferencesView: View {
     @ObservedObject var discordRPC: DiscordRPCService
     @ObservedObject var localAPI: LocalAPIServer
     @ObservedObject var cloudSync: CloudSyncService
+    @ObservedObject var scrobbleService: ScrobbleService
     @ObservedObject var updateService: UpdateCheckService
     let onOpenPermissions: () -> Void
     let onCheckForUpdates: () -> Void
@@ -394,6 +395,61 @@ struct PreferencesView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                YTMSectionLabel(text: "Scrobbling (ListenBrainz & Last.fm)")
+                YTMCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        YTMSettingToggleRow(
+                            icon: "music.note.house.fill",
+                            title: "ListenBrainz Scrobbling",
+                            subtitle: "Paste your ListenBrainz user token to log plays across all 3 apps",
+                            isOn: $settings.listenBrainzEnabled
+                        )
+                        if settings.listenBrainzEnabled {
+                            SecureField("ListenBrainz User Token", text: $settings.listenBrainzToken)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11.5, design: .monospaced))
+                        }
+
+                        rowDivider
+
+                        YTMSettingToggleRow(
+                            icon: "radio.fill",
+                            title: "Last.fm Scrobbling",
+                            subtitle: "Requires Last.fm API Key, Secret & Session Key",
+                            isOn: $settings.lastFmEnabled
+                        )
+                        if settings.lastFmEnabled {
+                            HStack(spacing: 6) {
+                                TextField("API Key", text: $settings.lastFmApiKey)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 11, design: .monospaced))
+                                SecureField("API Secret", text: $settings.lastFmApiSecret)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 11, design: .monospaced))
+                            }
+                            SecureField("Session Key (sk)", text: $settings.lastFmSessionKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11, design: .monospaced))
+                        }
+
+                        if settings.listenBrainzEnabled || settings.lastFmEnabled {
+                            HStack {
+                                Text("Status: \(scrobbleService.lastStatus)")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                if scrobbleService.scrobbledCount > 0 {
+                                    Text("\(scrobbleService.scrobbledCount) sent")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(YTMTheme.green)
+                                }
                             }
                         }
                     }

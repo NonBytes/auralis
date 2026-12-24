@@ -62,7 +62,9 @@ Auralis contains **zero analytics, zero telemetry, zero crash reporters, and zer
 | --- | --- | --- |
 | `https://music.youtube.com` | When using the embedded YouTube Music `WKWebView` | Standard browser session handled by WebKit |
 | `https://lrclib.net/api/*` | Only when Lyrics or Cinema Mode is open and a track plays | Track title, artist, album, duration |
-| `https://translate.googleapis.com/translate_a/single` | Only when **Romaji** toggle is explicitly enabled in Lyrics / Cinema | Lyric lines of the active non-Latin track |
+| `https://translate.googleapis.com/translate_a/single` | Only when **Romaji** or **Translate** is explicitly enabled in Lyrics / Cinema | Lyric lines of the active track |
+| `https://api.listenbrainz.org/1/submit-listens` | Only when **ListenBrainz Scrobbling** is enabled with your token | Track title, artist, album, timestamp, source app |
+| `https://ws.audioscrobbler.com/2.0/` | Only when **Last.fm Scrobbling** is enabled with your API key, secret & session key | Track title, artist, album, timestamp, MD5 `api_sig` |
 | `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/*` | Only when you open the AutoEQ Cloud Browser / download a profile | Public GitHub raw file GET request |
 | `https://sponsor.ajay.app/api/skipSegments/<prefix>` | Only when **SponsorBlock** is enabled on a YouTube Music track | Privacy-preserving first 4 hex chars of `SHA-256(videoId)` |
 | `https://itunes.apple.com/search` | Only when searching Apple Music catalog or fetching Apple Music artwork | Search query / track & artist name |
@@ -84,9 +86,12 @@ Auralis contains **zero analytics, zero telemetry, zero crash reporters, and zer
 All personal data remains on your Mac:
 
 - **Listening History**: `~/Library/Application Support/Auralis/listening-history-v1.json`
+- **Offline Lyrics Cache**: `~/Library/Caches/com.nonbytes.auralis/lyrics-cache-v1.json` (up to 500 tracks)
 - **Preferences, PEQ Profiles & Device Bindings**: macOS `UserDefaults` (`~/Library/Preferences/com.nonbytes.auralis.plist`)
+- **Cloud Sync (Optional)**: `auralis-sync-v1.json` inside your chosen iCloud Drive or sync folder (profiles, bindings, and listening stats only — **never** auth tokens or cookies)
 - **YouTube Music Web Session**: Standard WebKit storage (`~/Library/WebKit/com.nonbytes.auralis`)
 - **JSON Backup & Restore**: Exports PEQ profiles, bindings, shortcuts, settings, lyrics offsets, and listening history only — **never exports login cookies, passwords, or auth tokens**.
+- **Scrobbling Tokens**: If you enable ListenBrainz or Last.fm scrobbling, tokens/keys are stored locally in macOS `UserDefaults` and sent strictly to their respective official APIs over HTTPS.
 
 To erase all local data cleanly, run:
 ```bash

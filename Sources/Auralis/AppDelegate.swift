@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var focusTimerService: FocusTimerService!
     private var localAPIServer: LocalAPIServer!
     private var cloudSyncService: CloudSyncService!
+    private var scrobbleService: ScrobbleService!
     private var globalHotKeyService: GlobalHotKeyService!
     private var songNotificationService: SongNotificationService!
     private var sponsorBlockService: SponsorBlockService!
@@ -196,12 +197,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statsService: listeningStatsService
         )
 
+        scrobbleService = ScrobbleService(settings: settings)
+        listeningStatsService.onQualifiedPlay = { [weak self] event in
+            self?.scrobbleService.scrobble(event)
+        }
+
         preferencesWindowController = PreferencesWindowController(
             settings: settings,
             launchAtLogin: launchAtLogin,
             discordRPC: discordRPCService,
             localAPI: localAPIServer,
             cloudSync: cloudSyncService,
+            scrobbleService: scrobbleService,
             updateService: updateCheckService,
             onOpenPermissions: { [weak self] in self?.openPermissions() },
             onCheckForUpdates: { [weak self] in self?.checkForUpdates() },
@@ -859,6 +866,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keywords: "loudness normalize compressor volume level",
             run: { [weak self] in self?.settings.loudnessNormalizationEnabled.toggle() }
         ))
+        // Recently Played across all 3 apps (YouTube Music / Spotify / Apple Music)
+        for ev in listeningStatsService.recentUniqueTracks(limit: 10) {
+            let srcRaw = ev.source ?? MusicSource.youtubeMusic.rawValue
+            let srcName = MusicSource(rawValue: srcRaw)?.displayName ?? "YouTube Music"
+            let vid = ev.videoId
+            let queryStr = "\(ev.title) \(ev.artist)"
+            all.append(PaletteCommand(
+                id: "recent.\(ev.id.uuidString)",
+                icon: "clock.arrow.circlepath",
+                title: ev.title,
+                subtitle: "\(ev.artist) • \(srcName)",
+                category: "Recent",
+                shortcutHint: nil,
+                keywords: "recent history replay \(ev.title) \(ev.artist) \(srcName)",
+                run: { [weak self] in
+                    guard let self = self else { return }
+                    if srcRaw == MusicSource.spotify.rawValue, vid.contains("spotify:track:"),
+                       let url = URL(string: vid) {
+                        self.settings.activeMusicSource = .spotify
+                        NSWorkspace.shared.open(url)
+                    } else if srcRaw == MusicSource.appleMusic.rawValue {
+                        self.settings.activeMusicSource = .appleMusic
+                        self.externalPlayerBridge.searchInTargetApp(queryStr)
+                    } else {
+                        self.settings.activeMusicSource = .youtubeMusic
+                        self.webViewController.openTrack(videoId: vid, fallbackSearch: queryStr)
+                    }
+                    self.expandFromMiniPlayer()
+                }
+            ))
+        }
+
         all.append(PaletteCommand(
             id: "dsp.audioonly",
             icon: "ear",

@@ -90,6 +90,14 @@ final class AppSettings: ObservableObject {
         static let lyricsAlwaysOnTop = "lyricsAlwaysOnTop"
         static let lyricsFontSize = "lyricsFontSize"
         static let lyricsShowRomanization = "lyricsShowRomanization"
+        static let lyricsShowTranslation = "lyricsShowTranslation"
+        static let lyricsTranslationLang = "lyricsTranslationLang"
+        static let listenBrainzEnabled = "listenBrainzEnabled"
+        static let listenBrainzToken = "listenBrainzToken"
+        static let lastFmEnabled = "lastFmEnabled"
+        static let lastFmApiKey = "lastFmApiKey"
+        static let lastFmApiSecret = "lastFmApiSecret"
+        static let lastFmSessionKey = "lastFmSessionKey"
         static let mainWindowFrame = "mainWindowFrame"
         static let miniPlayerOrigin = "miniPlayerOrigin"
         static let audioCapturePermissionFingerprint = "audioCapturePermissionFingerprint"
@@ -169,6 +177,16 @@ final class AppSettings: ObservableObject {
     @Published var lyricsAlwaysOnTop: Bool { didSet { defaults.set(lyricsAlwaysOnTop, forKey: Keys.lyricsAlwaysOnTop) } }
     @Published var lyricsFontSize: Double { didSet { defaults.set(lyricsFontSize, forKey: Keys.lyricsFontSize) } }
     @Published var lyricsShowRomanization: Bool { didSet { defaults.set(lyricsShowRomanization, forKey: Keys.lyricsShowRomanization) } }
+    @Published var lyricsShowTranslation: Bool { didSet { defaults.set(lyricsShowTranslation, forKey: Keys.lyricsShowTranslation) } }
+    @Published var lyricsTranslationLang: String { didSet { defaults.set(lyricsTranslationLang, forKey: Keys.lyricsTranslationLang) } }
+
+    // Scrobbling (ListenBrainz & Last.fm)
+    @Published var listenBrainzEnabled: Bool { didSet { defaults.set(listenBrainzEnabled, forKey: Keys.listenBrainzEnabled) } }
+    @Published var listenBrainzToken: String { didSet { defaults.set(listenBrainzToken, forKey: Keys.listenBrainzToken) } }
+    @Published var lastFmEnabled: Bool { didSet { defaults.set(lastFmEnabled, forKey: Keys.lastFmEnabled) } }
+    @Published var lastFmApiKey: String { didSet { defaults.set(lastFmApiKey, forKey: Keys.lastFmApiKey) } }
+    @Published var lastFmApiSecret: String { didSet { defaults.set(lastFmApiSecret, forKey: Keys.lastFmApiSecret) } }
+    @Published var lastFmSessionKey: String { didSet { defaults.set(lastFmSessionKey, forKey: Keys.lastFmSessionKey) } }
 
     // Discord RPC
     @Published var discordRPCEnabled: Bool { didSet { defaults.set(discordRPCEnabled, forKey: Keys.discordRPCEnabled) } }
@@ -277,6 +295,14 @@ final class AppSettings: ObservableObject {
             Keys.lyricsAlwaysOnTop: true,
             Keys.lyricsFontSize: 18.0,
             Keys.lyricsShowRomanization: false,
+            Keys.lyricsShowTranslation: false,
+            Keys.lyricsTranslationLang: "th",
+            Keys.listenBrainzEnabled: false,
+            Keys.listenBrainzToken: "",
+            Keys.lastFmEnabled: false,
+            Keys.lastFmApiKey: "",
+            Keys.lastFmApiSecret: "",
+            Keys.lastFmSessionKey: "",
             Keys.discordRPCEnabled: false,
             Keys.discordClientID: "463151177836658699",
             Keys.audioCapturePermissionFingerprint: "",
@@ -375,6 +401,14 @@ final class AppSettings: ObservableObject {
         let fSize = defaults.double(forKey: Keys.lyricsFontSize)
         self.lyricsFontSize = (fSize >= 12 && fSize <= 32) ? fSize : 18.0
         self.lyricsShowRomanization = defaults.bool(forKey: Keys.lyricsShowRomanization)
+        self.lyricsShowTranslation = defaults.bool(forKey: Keys.lyricsShowTranslation)
+        self.lyricsTranslationLang = defaults.string(forKey: Keys.lyricsTranslationLang) ?? "th"
+        self.listenBrainzEnabled = defaults.bool(forKey: Keys.listenBrainzEnabled)
+        self.listenBrainzToken = defaults.string(forKey: Keys.listenBrainzToken) ?? ""
+        self.lastFmEnabled = defaults.bool(forKey: Keys.lastFmEnabled)
+        self.lastFmApiKey = defaults.string(forKey: Keys.lastFmApiKey) ?? ""
+        self.lastFmApiSecret = defaults.string(forKey: Keys.lastFmApiSecret) ?? ""
+        self.lastFmSessionKey = defaults.string(forKey: Keys.lastFmSessionKey) ?? ""
         self.discordRPCEnabled = defaults.bool(forKey: Keys.discordRPCEnabled)
         let storedClientID = defaults.string(forKey: Keys.discordClientID) ?? "463151177836658699"
         if storedClientID == "1177081016455200848" || storedClientID == "886578863147192350" || storedClientID.isEmpty {

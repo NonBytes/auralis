@@ -187,4 +187,40 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertEqual(merged.appBindings.count, 1)
         XCTAssertEqual(merged.listeningEvents.count, 2) // ev1 + ev2 (evDup deduped)
     }
+
+    func testLyricsContentCodableRoundTrip() throws {
+        let original: LyricsContent = .synced([
+            LyricLine(id: 0, time: 1.25, text: "Hello, world"),
+            LyricLine(id: 1, time: 5.5, text: "Second line")
+        ])
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(LyricsContent.self, from: data)
+        XCTAssertEqual(original, decoded)
+    }
+
+    func testLastFmSignatureDeterminism() {
+        let sig1 = ScrobbleService.lastFmSignature(
+            params: ["method": "track.scrobble", "artist": "Test", "track": "Song", "api_key": "KEY", "format": "json"],
+            secret: "SECRET"
+        )
+        let sig2 = ScrobbleService.lastFmSignature(
+            params: ["track": "Song", "api_key": "KEY", "artist": "Test", "method": "track.scrobble"],
+            secret: "SECRET"
+        )
+        XCTAssertEqual(sig1, sig2)
+        XCTAssertEqual(sig1.count, 32)
+    }
+
+    func testStatsCSVExportAndRecentUniqueTracks() {
+        let now = Date()
+        let sampleEvents = [
+            ListeningPlayEvent(videoId: "1", title: "Hello, \"World\"", artist: "Artist A", album: "Alb", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: now, source: "spotify"),
+            ListeningPlayEvent(videoId: "1", title: "Hello, \"World\"", artist: "Artist A", album: "Alb", artworkURL: "", durationSeconds: 200, listenedSeconds: 190, playedAt: now.addingTimeInterval(-300), source: "spotify"),
+            ListeningPlayEvent(videoId: "2", title: "Second", artist: "Artist B", album: "Alb", artworkURL: "", durationSeconds: 150, listenedSeconds: 150, playedAt: now.addingTimeInterval(-600), source: "appleMusic")
+        ]
+        XCTAssertEqual(ListeningStatsService.recentUniqueTracks(from: sampleEvents, limit: 5).count, 2)
+        let csv = ListeningStatsService.exportCSV(events: sampleEvents)
+        XCTAssertTrue(csv.contains("\"Hello, \"\"World\"\"\""))
+        XCTAssertTrue(csv.contains("appleMusic"))
+    }
 }

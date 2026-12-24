@@ -206,6 +206,7 @@ struct ExternalSourceDeckView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Previous Track")
 
                 Button(action: onPlayPause) {
                     ZStack {
@@ -221,6 +222,7 @@ struct ExternalSourceDeckView: View {
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(playbackState.isPlaying ? "Pause" : "Play")
 
                 Button(action: onNext) {
                     Image(systemName: "forward.fill")
@@ -229,6 +231,7 @@ struct ExternalSourceDeckView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Next Track")
 
                 Divider().frame(height: 20)
 
@@ -241,6 +244,7 @@ struct ExternalSourceDeckView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(playbackState.isMuted ? "Unmute" : "Mute")
 
                     YTMSlimSlider(
                         value: Binding(

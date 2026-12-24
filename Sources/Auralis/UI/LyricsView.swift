@@ -39,9 +39,16 @@ struct LyricsView: View {
         .tint(YTMTheme.red)
         .onAppear {
             lyricsService.setRomanizationEnabled(settings.lyricsShowRomanization)
+            lyricsService.setTranslation(enabled: settings.lyricsShowTranslation, targetLang: settings.lyricsTranslationLang)
         }
         .onChange(of: settings.lyricsShowRomanization) { _, val in
             lyricsService.setRomanizationEnabled(val)
+        }
+        .onChange(of: settings.lyricsShowTranslation) { _, val in
+            lyricsService.setTranslation(enabled: val, targetLang: settings.lyricsTranslationLang)
+        }
+        .onChange(of: settings.lyricsTranslationLang) { _, lang in
+            lyricsService.setTranslation(enabled: settings.lyricsShowTranslation, targetLang: lang)
         }
     }
 
@@ -147,6 +154,35 @@ struct LyricsView: View {
         HStack(spacing: 6) {
             YTMToggleChip(title: "Romaji", icon: "character.textbox", isOn: $settings.lyricsShowRomanization)
 
+            YTMToggleChip(title: "Translate", icon: "globe", isOn: $settings.lyricsShowTranslation)
+
+            if settings.lyricsShowTranslation {
+                Menu {
+                    ForEach([("th", "ไทย (TH)"), ("en", "English (EN)"), ("ja", "日本語 (JA)"), ("ko", "한국어 (KO)"), ("zh-CN", "中文 (ZH)")], id: \.0) { code, label in
+                        Button {
+                            settings.lyricsTranslationLang = code
+                        } label: {
+                            if settings.lyricsTranslationLang == code {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    Text(settings.lyricsTranslationLang.prefix(2).uppercased())
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .background(Color.primary.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .accessibilityLabel("Translation Language")
+            }
+
             if lyricsService.isTranslating {
                 ProgressView()
                     .controlSize(.mini)
@@ -243,6 +279,7 @@ struct LyricsView: View {
                 lyricsService: lyricsService,
                 fontSize: settings.lyricsFontSize,
                 showRomanization: settings.lyricsShowRomanization,
+                showTranslation: settings.lyricsShowTranslation,
                 onSeek: onSeek
             )
         }
@@ -270,6 +307,7 @@ private struct SyncedLyricsScrollView: View {
     @ObservedObject var lyricsService: LyricsService
     let fontSize: Double
     let showRomanization: Bool
+    let showTranslation: Bool
     let onSeek: (Double) -> Void
 
     var body: some View {
@@ -283,6 +321,7 @@ private struct SyncedLyricsScrollView: View {
                         let isActive = (idx == activeIndex)
                         let isPast = (activeIndex != nil && idx < activeIndex!)
                         let romText = showRomanization ? lyricsService.romanizedLines[idx] : nil
+                        let transText = showTranslation ? lyricsService.translatedLines[idx] : nil
 
                         Button {
                             onSeek(line.time)
@@ -306,6 +345,16 @@ private struct SyncedLyricsScrollView: View {
                                             isActive
                                                 ? YTMTheme.redSoft.opacity(0.88)
                                                 : Color.primary.opacity(isPast ? 0.26 : 0.48)
+                                        )
+                                }
+
+                                if let tr = transText, !tr.isEmpty {
+                                    Text(tr)
+                                        .font(.system(size: max(11, fontSize - 3.5), weight: .medium))
+                                        .foregroundStyle(
+                                            isActive
+                                                ? Color.primary.opacity(0.88)
+                                                : Color.primary.opacity(isPast ? 0.28 : 0.50)
                                         )
                                 }
                             }

@@ -119,6 +119,8 @@ final class ListeningStatsService: ObservableObject {
 
     // Live track session accumulator
     private var activeTrackKey: String = ""
+    var onQualifiedPlay: ((ListeningPlayEvent) -> Void)?
+
     private var activeTrackVideoId: String = ""
     private var activeTrackTitle: String = ""
     private var activeTrackArtist: String = ""
@@ -751,6 +753,7 @@ final class ListeningStatsService: ObservableObject {
         }
         invalidateAnalyticsCache()
         scheduleSave()
+        onQualifiedPlay?(ev)
     }
 
     private func updateLatestEventDuration(force: Bool) {
@@ -805,6 +808,68 @@ final class ListeningStatsService: ObservableObject {
                 try? data.write(to: url, options: .atomic)
             }
         }
+    }
+
+    // MARK: - Recently Played (Unique across all 3 apps) & Export
+
+    func recentUniqueTracks(limit: Int = 12) -> [ListeningPlayEvent] {
+        Self.recentUniqueTracks(from: events, limit: limit)
+    }
+
+    nonisolated static func recentUniqueTracks(from events: [ListeningPlayEvent], limit: Int = 12) -> [ListeningPlayEvent] {
+        var seen = Set<String>()
+        var result: [ListeningPlayEvent] = []
+        result.reserveCapacity(limit)
+        for ev in events {
+            let key = "\(ev.title.lowercased())|\(ev.artist.lowercased())"
+            if seen.insert(key).inserted {
+                result.append(ev)
+                if result.count >= limit { break }
+            }
+        }
+        return result
+    }
+
+    func exportCSV() -> String {
+        Self.exportCSV(events: events)
+    }
+
+    nonisolated static func exportCSV(events: [ListeningPlayEvent]) -> String {
+        let iso = ISO8601DateFormatter()
+        var lines: [String] = ["played_at,source,title,artist,album,video_id,duration_seconds,listened_seconds"]
+        lines.reserveCapacity(events.count + 1)
+        for ev in events {
+            let row = [
+                csvEscape(iso.string(from: ev.playedAt)),
+                csvEscape(ev.source ?? "youtubeMusic"),
+                csvEscape(ev.title),
+                csvEscape(ev.artist),
+                csvEscape(ev.album),
+                csvEscape(ev.videoId),
+                String(format: "%.1f", ev.durationSeconds),
+                String(format: "%.1f", ev.listenedSeconds)
+            ].joined(separator: ",")
+            lines.append(row)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func exportJSON() -> Data? {
+        Self.exportJSON(events: events)
+    }
+
+    nonisolated static func exportJSON(events: [ListeningPlayEvent]) -> Data? {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        return try? enc.encode(events)
+    }
+
+    nonisolated private static func csvEscape(_ value: String) -> String {
+        if value.contains(",") || value.contains("\"") || value.contains("\n") {
+            return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        return value
     }
 
     static func formatDurationLong(_ seconds: Double) -> String {

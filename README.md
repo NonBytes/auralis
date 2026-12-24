@@ -13,6 +13,7 @@
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-arm64-FF0033" />
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-Native%20AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero-28C864" />
+  <a href="https://github.com/NonBytes/auralis/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/NonBytes/auralis/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue" /></a>
 </p>
 
@@ -46,11 +47,11 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
 - **Zero-Lag Controls**: Instant 0 ms optimistic Volume & Seek updates with precompiled AppleScript subroutines on a dedicated `userInteractive` queue for Spotify & Apple Music, plus throttled media-first JS updates for YouTube Music.
 
 ### Immersive Playback, Analytics & Productivity
-- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, and Recently Played.
-- **Synced Lyrics (`⇧⌘K`) & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with per-track sync offset and optional Romaji transliteration; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
+- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all 3 apps via **Command Palette `⌘K`**).
+- **Synced Lyrics (`⇧⌘K`) & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with **persistent offline disk cache** (up to 500 tracks), per-track sync offset, **Romaji transliteration**, and **bilingual translation (`TH / EN / JA / KO / ZH`)**; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
 - **Notch / Top-Bar Dynamic HUD & Mini Player (`⇧⌘M`)**: Sleek floating artwork/track HUD, borderless PiP Mini Player, and Menu Bar Popover controller.
 - **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer, sleep timer with smooth 4.5s fade-out, and section A-B looping.
-- **Power User Essentials**: Spotlight-style Command Palette (`⌘K`), SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, **iCloud Drive / Folder Sync** (conflict-free cross-Mac sync for PEQ profiles, bindings & stats — no paid Developer ID required), Full JSON Backup & Restore, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
+- **Power User Essentials**: Spotlight-style Command Palette (`⌘K`), **ListenBrainz & Last.fm scrobbling** across all 3 apps, SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, **iCloud Drive / Folder Sync** (conflict-free cross-Mac sync for PEQ profiles, bindings & stats — no paid Developer ID required), Full JSON Backup & Restore, VoiceOver accessibility labels, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
 
 ---
 

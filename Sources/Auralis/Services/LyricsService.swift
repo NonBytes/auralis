@@ -1,19 +1,51 @@
 import Foundation
 import Combine
 
-struct LyricLine: Identifiable, Equatable {
+struct LyricLine: Codable, Identifiable, Equatable {
     let id: Int
     let time: Double
     let text: String
 }
 
-enum LyricsContent: Equatable {
+enum LyricsContent: Codable, Equatable {
     case idle
     case loading
     case synced([LyricLine])
     case plain(String)
     case instrumental
     case notFound
+
+    private enum CodingKeys: String, CodingKey { case kind, lines, text }
+    private enum Kind: String, Codable { case idle, loading, synced, plain, instrumental, notFound }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(Kind.self, forKey: .kind) {
+        case .synced: self = .synced(try c.decode([LyricLine].self, forKey: .lines))
+        case .plain: self = .plain(try c.decode(String.self, forKey: .text))
+        case .instrumental: self = .instrumental
+        case .notFound: self = .notFound
+        case .loading: self = .loading
+        case .idle: self = .idle
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .synced(let lines): try c.encode(Kind.synced, forKey: .kind); try c.encode(lines, forKey: .lines)
+        case .plain(let text): try c.encode(Kind.plain, forKey: .kind); try c.encode(text, forKey: .text)
+        case .instrumental: try c.encode(Kind.instrumental, forKey: .kind)
+        case .notFound: try c.encode(Kind.notFound, forKey: .kind)
+        case .loading: try c.encode(Kind.loading, forKey: .kind)
+        case .idle: try c.encode(Kind.idle, forKey: .kind)
+        }
+    }
+}
+
+private struct DiskLyricEntry: Codable {
+    var content: LyricsContent
+    var savedAt: Date
 }
 
 @MainActor
@@ -23,9 +55,17 @@ final class LyricsService: ObservableObject {
     @Published private(set) var currentTrackArtist: String = ""
     @Published private(set) var currentOffset: Double = 0.0
     @Published private(set) var romanizedLines: [Int: String] = [:]
+    @Published private(set) var translatedLines: [Int: String] = [:]
     @Published private(set) var isTranslating: Bool = false
 
     private static let offsetsDefaultsKey = "lyrics.trackOffsets"
+    nonisolated private static let maxDiskCacheEntries = 500
+    nonisolated private static let diskCacheURL: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("com.nonbytes.auralis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("lyrics-cache-v1.json")
+    }()
 
     nonisolated private static let cleanTitleRegexes: [NSRegularExpression] = [
         #"\s*\((?:Official\s+)?(?:Music\s+)?(?:Video|Audio|Lyric\s+Video|MV|HD|4K|Visualizer|Remastered[^)]*)\)"#,
@@ -40,14 +80,20 @@ final class LyricsService: ObservableObject {
     private let playbackState: PlaybackState
     private let jsonEncoder = JSONEncoder()
     private var cache: [String: LyricsContent] = [:]
+    private var diskCache: [String: DiskLyricEntry] = [:]
+    private var diskSaveTask: Task<Void, Never>?
     private var romanCache: [String: [Int: String]] = [:]
+    private var transCache: [String: [Int: String]] = [:]
     private var trackOffsets: [String: Double] = [:]
     private let maxCacheEntries = 80
     private var activeTask: Task<Void, Never>?
     private var translationTask: Task<Void, Never>?
+    private var bilingualTask: Task<Void, Never>?
     private var lastQueriedKey: String = ""
     private var activeConsumerCount: Int = 0
     private var wantRomanization: Bool = false
+    private var wantTranslation: Bool = false
+    private var translationLang: String = "th"
     private var cancellables = Set<AnyCancellable>()
 
     init(playbackState: PlaybackState) {
@@ -56,6 +102,18 @@ final class LyricsService: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.offsetsDefaultsKey),
            let decoded = try? JSONDecoder().decode([String: Double].self, from: data) {
             self.trackOffsets = decoded
+        }
+
+        // Load persistent offline lyrics cache lazily off the main thread
+        if let url = Self.diskCacheURL {
+            Task.detached(priority: .utility) { [weak self] in
+                guard let data = try? Data(contentsOf: url),
+                      let decoded = try? JSONDecoder().decode([String: DiskLyricEntry].self, from: data) else { return }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.diskCache = decoded
+                }
+            }
         }
 
         Publishers.CombineLatest3(
@@ -71,6 +129,7 @@ final class LyricsService: ObservableObject {
                 self.lastQueriedKey = ""
                 self.currentOffset = 0.0
                 self.romanizedLines = [:]
+                self.translatedLines = [:]
                 return
             }
             guard self.activeConsumerCount > 0 else { return }
@@ -93,6 +152,8 @@ final class LyricsService: ObservableObject {
                 activeTask = nil
                 translationTask?.cancel()
                 translationTask = nil
+                bilingualTask?.cancel()
+                bilingualTask = nil
             }
         }
     }
@@ -102,6 +163,18 @@ final class LyricsService: ObservableObject {
         wantRomanization = enabled
         if changed {
             prepareLanguageOverlaysIfNeeded()
+        }
+    }
+
+    func setTranslation(enabled: Bool, targetLang: String) {
+        let changed = (wantTranslation != enabled || translationLang != targetLang)
+        wantTranslation = enabled
+        translationLang = targetLang
+        if !enabled {
+            bilingualTask?.cancel()
+            translatedLines = [:]
+        } else if changed {
+            prepareBilingualTranslationIfNeeded()
         }
     }
 
@@ -161,6 +234,7 @@ final class LyricsService: ObservableObject {
         let key = "\(title)|\(artist)"
         guard key != lastQueriedKey else {
             prepareLanguageOverlaysIfNeeded()
+            prepareBilingualTranslationIfNeeded()
             return
         }
         lastQueriedKey = key
@@ -168,6 +242,7 @@ final class LyricsService: ObservableObject {
         currentTrackArtist = artist
         currentOffset = trackOffsets[key] ?? 0.0
         romanizedLines = romanCache[key] ?? [:]
+        translatedLines = transCache["\(key)::\(translationLang)"] ?? [:]
         fetchLyrics(title: title, artist: artist, album: playbackState.album, duration: playbackState.duration, key: key)
     }
 
@@ -197,6 +272,7 @@ final class LyricsService: ObservableObject {
         guard playbackState.hasTrack, !title.isEmpty, title != "YouTube Music" else { return }
         let key = "\(title)|\(artist)"
         cache.removeValue(forKey: key)
+        diskCache.removeValue(forKey: key)
         fetchLyrics(title: title, artist: artist, album: playbackState.album, duration: playbackState.duration, key: key)
     }
 
@@ -205,19 +281,57 @@ final class LyricsService: ObservableObject {
             cache.removeAll(keepingCapacity: true)
         }
         cache[key] = value
+
+        // Persist valid lyrics (synced/plain/instrumental) to offline disk cache
+        switch value {
+        case .synced, .plain, .instrumental:
+            diskCache[key] = DiskLyricEntry(content: value, savedAt: Date())
+            if diskCache.count > Self.maxDiskCacheEntries {
+                let oldestKeys = diskCache.sorted { $0.value.savedAt < $1.value.savedAt }
+                    .prefix(diskCache.count - Self.maxDiskCacheEntries)
+                    .map(\.key)
+                for k in oldestKeys { diskCache.removeValue(forKey: k) }
+            }
+            scheduleDiskCacheSave()
+        case .idle, .loading, .notFound:
+            break
+        }
+    }
+
+    private func scheduleDiskCacheSave() {
+        diskSaveTask?.cancel()
+        guard let url = Self.diskCacheURL else { return }
+        let snapshot = diskCache
+        diskSaveTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
     }
 
     private func fetchLyrics(title: String, artist: String, album: String, duration: Double, key: String) {
         if let cached = cache[key] {
             content = cached
             prepareLanguageOverlaysIfNeeded()
+            prepareBilingualTranslationIfNeeded()
+            return
+        }
+        if let diskHit = diskCache[key] {
+            cache[key] = diskHit.content
+            content = diskHit.content
+            prepareLanguageOverlaysIfNeeded()
+            prepareBilingualTranslationIfNeeded()
             return
         }
 
         activeTask?.cancel()
         translationTask?.cancel()
+        bilingualTask?.cancel()
         content = .loading
         romanizedLines = [:]
+        translatedLines = [:]
 
         let cleanTitle = Self.cleanTrackTitle(title)
         let cleanArtist = artist.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? artist
@@ -228,6 +342,7 @@ final class LyricsService: ObservableObject {
                 self?.storeInCache(result, forKey: key)
                 self?.content = result
                 self?.prepareLanguageOverlaysIfNeeded()
+                self?.prepareBilingualTranslationIfNeeded()
                 return
             }
 
@@ -236,6 +351,7 @@ final class LyricsService: ObservableObject {
                 self?.storeInCache(result, forKey: key)
                 self?.content = result
                 self?.prepareLanguageOverlaysIfNeeded()
+                self?.prepareBilingualTranslationIfNeeded()
                 return
             }
 
@@ -243,6 +359,100 @@ final class LyricsService: ObservableObject {
             self?.storeInCache(.notFound, forKey: key)
             self?.content = .notFound
         }
+    }
+
+    // MARK: - Bilingual Translation (Cloud, Batched, Cached)
+
+    private func prepareBilingualTranslationIfNeeded() {
+        guard wantTranslation else { return }
+        let key = lastQueriedKey
+        let lang = translationLang
+        guard !key.isEmpty, !lang.isEmpty else { return }
+        guard case let .synced(lines) = content, !lines.isEmpty else { return }
+
+        let cacheKey = "\(key)::\(lang)"
+        if let cached = transCache[cacheKey] {
+            translatedLines = cached
+            return
+        }
+
+        bilingualTask?.cancel()
+        isTranslating = true
+        let linePairs = lines.map { ($0.id, $0.text) }
+        bilingualTask = Task { [weak self] in
+            let transResult = await Self.fetchBatchTranslation(lines: linePairs, targetLang: lang)
+            guard !Task.isCancelled, let self = self else { return }
+            self.isTranslating = false
+            if !transResult.isEmpty {
+                if self.transCache.count >= self.maxCacheEntries { self.transCache.removeAll(keepingCapacity: true) }
+                self.transCache[cacheKey] = transResult
+                if self.lastQueriedKey == key && self.translationLang == lang {
+                    self.translatedLines = transResult
+                }
+            }
+        }
+    }
+
+    nonisolated private static func buildTranslateChunks(from lines: [(id: Int, text: String)]) -> [[(id: Int, text: String)]] {
+        let valid = lines.filter { !$0.text.isEmpty && $0.text != "♪" }
+        var chunks: [[(id: Int, text: String)]] = []
+        var curChunk: [(id: Int, text: String)] = []
+        var curLen = 0
+        for item in valid {
+            if !curChunk.isEmpty && (curLen + item.text.count > 900 || curChunk.count >= 25) {
+                chunks.append(curChunk)
+                curChunk = []
+                curLen = 0
+            }
+            curChunk.append(item)
+            curLen += item.text.count + 1
+        }
+        if !curChunk.isEmpty { chunks.append(curChunk) }
+        return chunks
+    }
+
+    nonisolated private static func fetchBatchTranslation(
+        lines: [(id: Int, text: String)],
+        targetLang: String
+    ) async -> [Int: String] {
+        var out: [Int: String] = [:]
+        for chunk in buildTranslateChunks(from: lines) {
+            guard !Task.isCancelled else { break }
+            let joined = chunk.map(\.text).joined(separator: "\n")
+            guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { continue }
+            comps.queryItems = [
+                URLQueryItem(name: "client", value: "gtx"),
+                URLQueryItem(name: "sl", value: "auto"),
+                URLQueryItem(name: "tl", value: targetLang),
+                URLQueryItem(name: "dt", value: "t"),
+                URLQueryItem(name: "q", value: joined)
+            ]
+            guard let url = comps.url else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 10
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  http.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                  let segments = root.first as? [[Any]] else { continue }
+
+            var translatedJoined = ""
+            for seg in segments {
+                if let piece = seg.first as? String {
+                    translatedJoined += piece
+                }
+            }
+            let transLines = translatedJoined.components(separatedBy: "\n")
+            for (idx, item) in chunk.enumerated() where idx < transLines.count {
+                let t = transLines[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty && t.caseInsensitiveCompare(item.text) != .orderedSame {
+                    out[item.id] = t
+                }
+            }
+        }
+        return out
     }
 
     // MARK: - Romanization (Instant Offline Hangul/Kana + Cloud Kanji)
@@ -295,24 +505,7 @@ final class LyricsService: ObservableObject {
         lines: [(id: Int, text: String)]
     ) async -> [Int: String] {
         var romanOut: [Int: String] = [:]
-
-        // Filter non-empty musical lines and batch into ~900-char chunks
-        let valid = lines.filter { !$0.text.isEmpty && $0.text != "♪" }
-        var chunks: [[(id: Int, text: String)]] = []
-        var curChunk: [(id: Int, text: String)] = []
-        var curLen = 0
-        for item in valid {
-            if !curChunk.isEmpty && (curLen + item.text.count > 900 || curChunk.count >= 25) {
-                chunks.append(curChunk)
-                curChunk = []
-                curLen = 0
-            }
-            curChunk.append(item)
-            curLen += item.text.count + 1
-        }
-        if !curChunk.isEmpty { chunks.append(curChunk) }
-
-        for chunk in chunks {
+        for chunk in buildTranslateChunks(from: lines) {
             guard !Task.isCancelled else { break }
             let joined = chunk.map(\.text).joined(separator: "\n")
             guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { continue }

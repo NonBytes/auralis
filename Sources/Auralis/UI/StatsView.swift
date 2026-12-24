@@ -1,5 +1,7 @@
 import SwiftUI
 import Charts
+import AppKit
+import UniformTypeIdentifiers
 
 private enum ActivityMetric: String, CaseIterable, Identifiable {
     case minutes = "Minutes"
@@ -22,6 +24,7 @@ struct StatsView: View {
     @State private var activityMetric: ActivityMetric = .minutes
     @State private var activityStyle: ActivityChartStyle = .bar
     @State private var showClearConfirm: Bool = false
+    @State private var showWrappedSheet: Bool = false
 
     private static let relativeDateFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -62,6 +65,43 @@ struct StatsView: View {
                     height: 28
                 )
                 .frame(width: 290)
+
+                YTMPillButton(title: "Wrapped", icon: "sparkles.rectangle.stack", isAccent: true, height: 28) {
+                    showWrappedSheet = true
+                }
+                .disabled(snap.playCount == 0)
+                .opacity(snap.playCount == 0 ? 0.45 : 1.0)
+                .help("Export shareable Wrapped summary card (PNG)")
+
+                Menu {
+                    Button {
+                        exportStatsCSV()
+                    } label: {
+                        Label("Export CSV…", systemImage: "tablecells")
+                    }
+                    Button {
+                        exportStatsJSON()
+                    } label: {
+                        Label("Export JSON…", systemImage: "curlybraces")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Export")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Color.primary.opacity(0.07))
+                    .clipShape(Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .disabled(statsService.events.isEmpty)
+                .opacity(statsService.events.isEmpty ? 0.45 : 1.0)
+                .accessibilityLabel("Export Listening Stats")
 
                 YTMPillButton(title: "Reset Stats", icon: "trash", height: 28) {
                     showClearConfirm = true
@@ -286,6 +326,37 @@ struct StatsView: View {
             }
         } message: {
             Text("This permanently resets all listening time, charts, top tracks, top artists, daily streak, and play history.")
+        }
+        .sheet(isPresented: $showWrappedSheet) {
+            WrappedCardSheetView(
+                periodLabel: selectedPeriod.rawValue,
+                totalTime: ListeningStatsService.formatDurationLong(snap.totalSeconds),
+                playCount: snap.playCount,
+                uniqueArtists: snap.uniqueArtists,
+                streakDays: snap.streakDays,
+                topTracks: snap.topTracks,
+                topArtists: snap.topArtists,
+                onClose: { showWrappedSheet = false }
+            )
+        }
+    }
+
+    private func exportStatsCSV() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "Auralis-Listening-Stats.csv"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? statsService.exportCSV().write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func exportStatsJSON() {
+        guard let data = statsService.exportJSON() else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Auralis-Listening-Stats.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? data.write(to: url, options: .atomic)
         }
     }
 
