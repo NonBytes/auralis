@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Carbon
 import Combine
 
 struct ExternalSearchResult: Identifiable, Hashable {
@@ -36,6 +37,7 @@ final class ExternalPlayerBridge: ObservableObject {
 
     private let playbackState: PlaybackState
     private let scriptQueue = DispatchQueue(label: "com.nonbytes.auralis.external-player", qos: .userInitiated)
+    private let volumeQueue = DispatchQueue(label: "com.nonbytes.auralis.external-volume", qos: .userInteractive)
     /// Accessed exclusively on `scriptQueue`: caches pre-compiled NSAppleScript objects so repeated polls
     /// and transport commands skip AppleScript parsing/sdef compilation overhead.
     private final class CompiledScriptStore: @unchecked Sendable {
@@ -60,8 +62,69 @@ final class ExternalPlayerBridge: ObservableObject {
             }
             return script?.executeAndReturnError(&err).stringValue
         }
+
+        /// Executes a precompiled single-argument AppleScript subroutine (`setVol(v)` or `seekTo(pos)`)
+        /// via AppleEvent, skipping parsing/sdef compilation completely.
+        private var handlerScripts: [String: NSAppleScript] = [:]
+
+        func callHandler(appName: String, handlerName: String, scriptBody: String, arg: NSAppleEventDescriptor) {
+            let key = "\(appName)::\(handlerName)"
+            let script: NSAppleScript
+            if let cached = handlerScripts[key] {
+                script = cached
+            } else {
+                let src = """
+                on \(handlerName)(v)
+                    \(scriptBody)
+                end \(handlerName)
+                """
+                guard let compiled = NSAppleScript(source: src) else { return }
+                var compileErr: NSDictionary?
+                guard compiled.compileAndReturnError(&compileErr) else { return }
+                handlerScripts[key] = compiled
+                script = compiled
+            }
+
+            let params = NSAppleEventDescriptor.list()
+            params.insert(arg, at: 1)
+
+            let event = NSAppleEventDescriptor.appleEvent(
+                withEventClass: AEEventClass(kASAppleScriptSuite),
+                eventID: AEEventID(kASSubroutineEvent),
+                targetDescriptor: NSAppleEventDescriptor.null(),
+                returnID: AEReturnID(kAutoGenerateReturnID),
+                transactionID: AETransactionID(kAnyTransactionID)
+            )
+            event.setParam(NSAppleEventDescriptor(string: handlerName), forKeyword: AEKeyword(keyASSubroutineName))
+            event.setParam(params, forKeyword: AEKeyword(keyDirectObject))
+
+            var err: NSDictionary?
+            script.executeAppleEvent(event, error: &err)
+        }
+
+        func setVolume(appName: String, value: Int) {
+            callHandler(
+                appName: appName,
+                handlerName: "setVol",
+                scriptBody: "tell application \"\(appName)\" to set sound volume to v",
+                arg: NSAppleEventDescriptor(int32: Int32(value))
+            )
+        }
+
+        func seek(appName: String, seconds: Double) {
+            callHandler(
+                appName: appName,
+                handlerName: "seekTo",
+                scriptBody: "tell application \"\(appName)\" to set player position to v",
+                arg: NSAppleEventDescriptor(double: seconds)
+            )
+        }
     }
     private let scriptStore = CompiledScriptStore()
+    private var pendingVolumeBySource: [MusicSource: Int] = [:]
+    private var volumeDispatchInFlight: Set<MusicSource> = []
+    private var lastLocalVolumeSetAt: [MusicSource: Date] = [:]
+    private var lastLocalSeekAt: [MusicSource: Date] = [:]
     private var pollTimer: Timer?
     private var pollIntervalCurrent: TimeInterval = 0
     private var distributedObservers: [NSObjectProtocol] = []
@@ -543,37 +606,80 @@ final class ExternalPlayerBridge: ObservableObject {
 
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
-        let clamped = max(0, seconds)
-        switch activeSource {
-        case .spotify:
-            runScript("tell application \"Spotify\" to set player position to \(clamped)")
-        case .appleMusic:
-            runScript("tell application \"Music\" to set player position to \(clamped)")
-        case .youtubeMusic:
-            break
+        let target = activeSource
+        guard target == .spotify || target == .appleMusic else { return }
+        let maxDur = playbackState.duration
+        let clamped = maxDur > 0 ? max(0, min(seconds, maxDur)) : max(0, seconds)
+        lastLocalSeekAt[target] = Date()
+
+        // 0 ms optimistic UI update so seek bar never snaps back
+        playbackState.clock.currentTime = clamped
+        if var cached = cachedSnapshotBySource[target] {
+            cached["currentTime"] = clamped
+            cachedSnapshotBySource[target] = cached
         }
-        scheduleQuickRefresh()
+
+        let appName = (target == .spotify) ? "Spotify" : "Music"
+        let store = scriptStore
+        volumeQueue.async {
+            store.seek(appName: appName, seconds: clamped)
+        }
     }
 
     func setVolume(_ percent: Double, for source: MusicSource? = nil) {
         let target = source ?? activeSource
+        guard target == .spotify || target == .appleMusic else { return }
         let clamped = Int(round(min(max(percent, 0), 100)))
+        let isMutedNow = clamped <= 0
+        lastLocalVolumeSetAt[target] = Date()
+
         if clamped > 0 {
             mutedBySource[target] = false
             preMuteVolumeBySource[target] = Double(clamped)
         } else {
             mutedBySource[target] = true
         }
-        switch target {
-        case .spotify:
-            runScript("tell application \"Spotify\" to set sound volume to \(clamped)")
-        case .appleMusic:
-            runScript("tell application \"Music\" to set sound volume to \(clamped)")
-        case .youtubeMusic:
-            break
+
+        // 0 ms optimistic UI update so slider & % label track the finger with zero lag
+        if target == activeSource {
+            if abs(playbackState.volume - Double(clamped)) >= 0.5 {
+                playbackState.volume = Double(clamped)
+            }
+            if playbackState.isMuted != isMutedNow {
+                playbackState.isMuted = isMutedNow
+            }
         }
+        if var cached = cachedSnapshotBySource[target] {
+            cached["volume"] = Double(clamped)
+            cached["isMuted"] = isMutedNow
+            cachedSnapshotBySource[target] = cached
+        }
+
+        // Latest-wins coalescing on dedicated volumeQueue with precompiled subroutine
+        pendingVolumeBySource[target] = clamped
+        dispatchNextVolumeIfNeeded(for: target)
         onAnySourceStateChanged?()
-        if target == activeSource { scheduleQuickRefresh() }
+    }
+
+    private func dispatchNextVolumeIfNeeded(for target: MusicSource) {
+        guard !volumeDispatchInFlight.contains(target),
+              let nextVol = pendingVolumeBySource.removeValue(forKey: target) else {
+            return
+        }
+        let appName = (target == .spotify) ? "Spotify" : "Music"
+        volumeDispatchInFlight.insert(target)
+        let store = scriptStore
+        volumeQueue.async { [weak self] in
+            store.setVolume(appName: appName, value: nextVol)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.volumeDispatchInFlight.remove(target)
+                // Immediately flush the latest target if user moved slider while IPC was in flight
+                if self.pendingVolumeBySource[target] != nil {
+                    self.dispatchNextVolumeIfNeeded(for: target)
+                }
+            }
+        }
     }
 
     func toggleMute(for source: MusicSource? = nil) {
@@ -923,7 +1029,10 @@ final class ExternalPlayerBridge: ObservableObject {
         if fields[0].uppercased() == "STOPPED" {
             if source == .spotify { lastSpotifyIsPlaying = false }
             if source == .appleMusic { lastAppleMusicIsPlaying = false }
-            let vol = fields.count > 1 ? (Double(fields[1]) ?? playbackState.volume) : playbackState.volume
+            let ignoreStaleVol = Date().timeIntervalSince(lastLocalVolumeSetAt[source] ?? .distantPast) < 0.9
+            let vol = ignoreStaleVol
+                ? playbackState.volume
+                : (fields.count > 1 ? (Double(fields[1]) ?? playbackState.volume) : playbackState.volume)
             playbackState.update(from: [
                 "hasTrack": false,
                 "videoId": "",
@@ -961,10 +1070,16 @@ final class ExternalPlayerBridge: ObservableObject {
         let artist = fields[2]
         let album = fields[3]
         let duration = Double(fields[4].replacingOccurrences(of: ",", with: ".")) ?? 0
-        let position = Double(fields[5].replacingOccurrences(of: ",", with: ".")) ?? 0
-        let volume = Double(fields[6].replacingOccurrences(of: ",", with: ".")) ?? 100
-        mutedBySource[source] = volume <= 0.5
-        if volume > 1 { preMuteVolumeBySource[source] = volume }
+        let polledPos = Double(fields[5].replacingOccurrences(of: ",", with: ".")) ?? 0
+        let ignoreStaleSeek = Date().timeIntervalSince(lastLocalSeekAt[source] ?? .distantPast) < 0.9
+        let position = ignoreStaleSeek ? playbackState.clock.currentTime : polledPos
+        let ignoreStaleVol = Date().timeIntervalSince(lastLocalVolumeSetAt[source] ?? .distantPast) < 0.9
+        let polledVol = Double(fields[6].replacingOccurrences(of: ",", with: ".")) ?? 100
+        let volume = ignoreStaleVol ? playbackState.volume : polledVol
+        if !ignoreStaleVol {
+            mutedBySource[source] = volume <= 0.5
+            if volume > 1 { preMuteVolumeBySource[source] = volume }
+        }
         var artworkURL = fields[7]
         let rawId = fields[8]
 

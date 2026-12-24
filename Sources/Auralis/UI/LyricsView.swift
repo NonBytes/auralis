@@ -344,34 +344,15 @@ private struct LyricsFooterControlBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.12))
-                        .frame(height: 3.5)
-                    Capsule()
-                        .fill(YTMTheme.red)
-                        .frame(width: max(0, geo.size.width * clock.progress), height: 3.5)
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { value in
-                            guard clock.duration > 0 else { return }
-                            let r = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
-                            onSeek(r * clock.duration)
-                        }
-                )
-            }
-            .frame(height: 8)
+            YTMScrubberBar(
+                clock: clock,
+                barHeight: 3.5,
+                trackColor: Color.primary.opacity(0.12),
+                showKnobOnScrub: true,
+                onSeek: onSeek
+            )
 
             HStack {
-                Text(PlaybackState.formatTime(clock.currentTime))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 42, alignment: .leading)
-
                 Spacer()
 
                 HStack(spacing: 10) {
@@ -408,11 +389,6 @@ private struct LyricsFooterControlBar: View {
                 .foregroundStyle(.primary)
 
                 Spacer()
-
-                Text(PlaybackState.formatTime(clock.duration))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 42, alignment: .trailing)
             }
         }
         .padding(.horizontal, 16)

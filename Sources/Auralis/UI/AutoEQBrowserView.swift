@@ -4,6 +4,7 @@ struct AutoEQBrowserView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var cloudService: AutoEQCloudService
     let peqStore: PEQStore
+    let sampleRate: Double
 
     let onClose: () -> Void
     let onImported: (String) -> Void
@@ -11,6 +12,8 @@ struct AutoEQBrowserView: View {
     @State private var query: String = ""
     @State private var sourceFilter: String = "All"
     @State private var cachedMatches: [AutoEQEntry] = []
+    @State private var previewProfile: PEQProfile? = nil
+    @State private var previewEntryID: String? = nil
     private let sourceFilters = ["All", "oratory1990", "crinacle", "Rtings", "HypetheSonics"]
 
     private func recomputeMatches() {
@@ -115,6 +118,38 @@ struct AutoEQBrowserView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            // Optional mini frequency response preview card before applying
+            if let pv = previewProfile {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("PREVIEW • \(pv.name)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "Preamp %+.1f dB • %d bands", pv.preamp, pv.bands.count))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(YTMTheme.redSoft)
+                        Button {
+                            previewProfile = nil
+                            previewEntryID = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    AutoEQMiniCurveView(profile: pv, sampleRate: sampleRate)
+                        .frame(height: 82)
+                }
+                .padding(10)
+                .background(YTMTheme.card(colorScheme))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(YTMTheme.red.opacity(0.35), lineWidth: 1))
+            }
+
             // Results list
             if cloudService.isLoadingIndex {
                 VStack(spacing: 10) {
@@ -143,7 +178,7 @@ struct AutoEQBrowserView: View {
             }
         }
         .padding(16)
-        .frame(width: 580, height: 500)
+        .frame(width: 620, height: 560)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
         .onAppear {
@@ -181,6 +216,14 @@ struct AutoEQBrowserView: View {
                     .controlSize(.small)
                     .frame(width: 60)
             } else {
+                YTMPillButton(
+                    title: "Preview",
+                    icon: previewEntryID == entry.id ? "eye.fill" : "waveform.path.ecg",
+                    isAccent: previewEntryID == entry.id,
+                    height: 24
+                ) {
+                    previewEntry(entry)
+                }
                 YTMPillButton(title: "Slot A", icon: nil, height: 24) {
                     importEntry(entry, into: .a)
                 }
@@ -202,15 +245,78 @@ struct AutoEQBrowserView: View {
         )
     }
 
-    private func importEntry(_ entry: AutoEQEntry, into slot: PEQSlot?) {
+    private func previewEntry(_ entry: AutoEQEntry) {
         Task {
             guard let profile = await cloudService.downloadProfile(for: entry) else { return }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                previewProfile = profile
+                previewEntryID = entry.id
+            }
+        }
+    }
+
+    private func importEntry(_ entry: AutoEQEntry, into slot: PEQSlot?) {
+        Task {
+            let profile: PEQProfile
+            if previewEntryID == entry.id, let cached = previewProfile {
+                profile = cached
+            } else if let fetched = await cloudService.downloadProfile(for: entry) {
+                profile = fetched
+            } else {
+                return
+            }
             if let targetSlot = slot {
                 peqStore.switchSlot(targetSlot)
             }
             peqStore.upsertAndActivateImportedProfile(profile)
             let slotLabel = slot.map { " [Slot \($0.rawValue)]" } ?? ""
             onImported("Loaded \(entry.name)\(slotLabel)")
+        }
+    }
+}
+
+private struct AutoEQMiniCurveView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let profile: PEQProfile
+    let sampleRate: Double
+
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(x: 4, y: 4, width: size.width - 8, height: size.height - 8)
+            let zeroY = rect.midY
+            var zeroLine = Path()
+            zeroLine.move(to: CGPoint(x: rect.minX, y: zeroY))
+            zeroLine.addLine(to: CGPoint(x: rect.maxX, y: zeroY))
+            context.stroke(zeroLine, with: .color((colorScheme == .dark ? Color.white : .black).opacity(0.16)), lineWidth: 1)
+
+            let items = profile.precomputedEnabledBands(sampleRate: sampleRate)
+            let table = BiquadFrequencyTable.table140(forSampleRate: sampleRate)
+            let maxDB = 15.0
+
+            var line = Path()
+            var fill = Path()
+            for (i, sample) in table.enumerated() {
+                var mag = 0.0
+                for (band, c) in items {
+                    mag += band.magnitudeDB(coeffs: c, sample: sample)
+                }
+                let clamped = max(-maxDB, min(maxDB, mag))
+                let norm = (maxDB - clamped) / (2.0 * maxDB)
+                let pt = CGPoint(x: rect.minX + CGFloat(sample.t) * rect.width, y: rect.minY + CGFloat(norm) * rect.height)
+                if i == 0 {
+                    line.move(to: pt)
+                    fill.move(to: CGPoint(x: pt.x, y: zeroY))
+                    fill.addLine(to: pt)
+                } else {
+                    line.addLine(to: pt)
+                    fill.addLine(to: pt)
+                }
+            }
+            fill.addLine(to: CGPoint(x: rect.maxX, y: zeroY))
+            fill.closeSubpath()
+
+            context.fill(fill, with: .color(YTMTheme.red.opacity(0.15)))
+            context.stroke(line, with: .color(YTMTheme.red), style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
         }
     }
 }

@@ -258,14 +258,57 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     func toggleDislike() { evaluate("window.__YTMApp && window.__YTMApp.toggleDislike()") }
     func forceSync() { evaluate("window.__YTMApp && window.__YTMApp.forceSync()") }
 
+    private var lastLocalSeekAt: Date = .distantPast
+
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
-        evaluate("window.__YTMApp && window.__YTMApp.seekTo(\(seconds))")
+        let maxDur = playbackState.duration
+        let clamped = maxDur > 0 ? max(0, min(seconds, maxDur)) : max(0, seconds)
+        lastLocalSeekAt = Date()
+        playbackState.clock.currentTime = clamped
+        evaluate("window.__YTMApp && window.__YTMApp.seekTo(\(clamped))")
     }
+
+    private var lastLocalVolumeSetAt: Date = .distantPast
+    private var pendingWebVolume: Double? = nil
+    private var volumeFlushTask: Task<Void, Never>? = nil
 
     func setVolume(_ percent: Double) {
         let clamped = max(0, min(100, percent))
-        evaluate("window.__YTMApp && window.__YTMApp.setVolume(\(clamped))")
+        let isMutedNow = clamped <= 0.5
+        lastLocalVolumeSetAt = Date()
+
+        // 0 ms optimistic UI update so slider moves smoothly without waiting for WKWebView round-trip
+        if abs(playbackState.volume - clamped) >= 0.5 {
+            playbackState.volume = clamped
+        }
+        if playbackState.isMuted != isMutedNow {
+            playbackState.isMuted = isMutedNow
+        }
+        if isWebMuted != isMutedNow {
+            isWebMuted = isMutedNow
+            onWebPlaybackStateChanged?()
+        }
+
+        // Throttle JS bridge evaluation (~25 ms) with guaranteed trailing flush of latest value
+        pendingWebVolume = clamped
+        if volumeFlushTask == nil {
+            flushPendingWebVolume()
+            volumeFlushTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 25_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.volumeFlushTask = nil
+                if self.pendingWebVolume != nil {
+                    self.flushPendingWebVolume()
+                }
+            }
+        }
+    }
+
+    private func flushPendingWebVolume() {
+        guard let v = pendingWebVolume else { return }
+        pendingWebVolume = nil
+        evaluate("window.__YTMApp && window.__YTMApp.setVolume(\(v))")
     }
 
     func adjustVolume(by delta: Double) {
@@ -300,8 +343,10 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
               let payload = message.body as? [String: Any] else { return }
 
         let webIsPlaying = (payload["isPlaying"] as? Bool) ?? false
-        let webVol = (payload["volume"] as? Double) ?? 100
-        let webMuted = ((payload["isMuted"] as? Bool) ?? false) || webVol <= 0.5
+        let ignoreStaleVol = Date().timeIntervalSince(lastLocalVolumeSetAt) < 0.35
+        let ignoreStaleSeek = Date().timeIntervalSince(lastLocalSeekAt) < 0.45
+        let webVol = ignoreStaleVol ? playbackState.volume : ((payload["volume"] as? Double) ?? 100)
+        let webMuted = ignoreStaleVol ? playbackState.isMuted : (((payload["isMuted"] as? Bool) ?? false) || webVol <= 0.5)
         let webHasTrack = (payload["hasTrack"] as? Bool) ?? false
         let rawWebTitle = (payload["title"] as? String) ?? ""
         let resolvedWebTitle = (webHasTrack && !rawWebTitle.isEmpty && rawWebTitle != "YouTube Music") ? rawWebTitle : ""
@@ -343,7 +388,15 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
         }
 
         if isActiveSource {
-            playbackState.update(from: payload)
+            var patched = payload
+            if ignoreStaleVol {
+                patched["volume"] = webVol
+                patched["isMuted"] = webMuted
+            }
+            if ignoreStaleSeek {
+                patched["currentTime"] = playbackState.clock.currentTime
+            }
+            playbackState.update(from: patched)
         }
     }
 

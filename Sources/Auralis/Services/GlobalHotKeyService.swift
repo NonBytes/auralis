@@ -12,6 +12,8 @@ final class GlobalHotKeyService {
         case previousTrack = 3
         case toggleMiniPlayer = 4
         case toggleMainWindow = 5
+        case togglePEQ = 6
+        case switchPEQSlot = 7
 
         func binding(from map: GlobalHotKeyMap) -> GlobalHotKeyBinding {
             switch self {
@@ -20,6 +22,8 @@ final class GlobalHotKeyService {
             case .previousTrack: return map.previousTrack
             case .toggleMiniPlayer: return map.toggleMiniPlayer
             case .toggleMainWindow: return map.toggleMainWindow
+            case .togglePEQ: return map.togglePEQ
+            case .switchPEQSlot: return map.switchPEQSlot
             }
         }
     }

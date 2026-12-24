@@ -19,6 +19,7 @@ struct ABXTestView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var peqStore: PEQStore
     @ObservedObject var settings: AppSettings
+    let dspService: NativeAudioDSPService
     let onClose: () -> Void
 
     @State private var targetMode: ABXTargetMode = .peqOnOff
@@ -115,6 +116,26 @@ struct ABXTestView: View {
                         height: 26
                     )
                     .frame(width: 220)
+                }
+            }
+
+            if targetMode != .spatialOnOff {
+                YTMCard(padding: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Equal-Loudness Match")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(loudnessMatchSummary)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        YTMToggleChip(
+                            title: settings.abEqualLoudnessMatch ? "Matched" : "Off",
+                            icon: "equal.circle",
+                            isOn: $settings.abEqualLoudnessMatch
+                        )
+                    }
                 }
             }
 
@@ -312,6 +333,26 @@ struct ABXTestView: View {
         }
     }
 
+    private var loudnessMatchSummary: String {
+        let sr = dspService.liveSampleRate
+        switch targetMode {
+        case .peqOnOff:
+            let eqLoud = peqStore.activeProfile.estimatedLoudnessDB(sampleRate: sr)
+            let trim = min(max(-eqLoud, -12.0), 6.0)
+            return String(format: "Auto-trims PEQ ON by %+.1f dB to prevent loudness bias", trim)
+        case .slotAB:
+            let aLoud = peqStore.slotAProfile.estimatedLoudnessDB(sampleRate: sr)
+            let bLoud = peqStore.slotBProfile.estimatedLoudnessDB(sampleRate: sr)
+            let diff = abs(aLoud - bLoud)
+            let louder = aLoud > bLoud ? "Slot A" : "Slot B"
+            return diff < 0.1
+                ? "Slot A and Slot B are already within 0.1 dB"
+                : String(format: "Auto-trims %@ by -%.1f dB to match perceived volume", louder, diff)
+        case .spatialOnOff:
+            return ""
+        }
+    }
+
     private func startTest() {
         savedPEQEnabled = peqStore.isEnabled
         savedSlot = peqStore.activeSlot
@@ -338,10 +379,22 @@ struct ABXTestView: View {
         switch targetMode {
         case .peqOnOff:
             peqStore.isEnabled = useA
+            if settings.abEqualLoudnessMatch && useA {
+                let eqLoud = peqStore.activeProfile.estimatedLoudnessDB(sampleRate: dspService.liveSampleRate)
+                dspService.abxLoudnessTrimOverrideDB = min(max(-eqLoud, -12.0), 6.0)
+            } else {
+                dspService.abxLoudnessTrimOverrideDB = 0.0
+            }
         case .slotAB:
             peqStore.isEnabled = true
             peqStore.switchSlot(useA ? .a : .b)
+            if settings.abEqualLoudnessMatch {
+                dspService.abxLoudnessTrimOverrideDB = peqStore.loudnessMatchTrimDB(sampleRate: dspService.liveSampleRate)
+            } else {
+                dspService.abxLoudnessTrimOverrideDB = 0.0
+            }
         case .spatialOnOff:
+            dspService.abxLoudnessTrimOverrideDB = nil
             let activeSp = savedSpatialMode == .off ? SpatialAudioMode.cinema : savedSpatialMode
             settings.spatialAudioMode = useA ? activeSp : .off
         }
@@ -366,6 +419,7 @@ struct ABXTestView: View {
 
     private func restoreOriginalStateIfNeeded() {
         guard isRunning else { return }
+        dspService.abxLoudnessTrimOverrideDB = nil
         peqStore.isEnabled = savedPEQEnabled
         peqStore.switchSlot(savedSlot)
         settings.spatialAudioMode = savedSpatialMode

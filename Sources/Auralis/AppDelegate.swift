@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             testToneGenerator: testToneGenerator,
             onOpenPermissions: { [weak self] in self?.openPermissions() }
         )
+        testToneGenerator.attachPEQStore(peqStore)
 
         permissionsWindowController = PermissionsWindowController(
             settings: settings,
@@ -233,6 +234,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nativeAudioDSPService.onOutputDeviceChanged = { [weak self] oldUID, newUID, newName in
             self?.autoPauseService.handleOutputDeviceChanged(oldUID: oldUID, newUID: newUID, newName: newName)
         }
+        nativeAudioDSPService.onActiveCustomAppChanged = { [weak self] bundleID, appName in
+            guard let self = self else { return }
+            if let switched = self.peqStore.applyAppBindingIfPresent(forID: bundleID) {
+                self.dynamicHUDController.showNotice(
+                    icon: "app.badge.checkmark",
+                    title: "\(appName) PEQ",
+                    subtitle: switched
+                )
+            }
+        }
         nativeAudioDSPService.onTrailingSilenceDetected = { [weak self] in
             guard let self = self else { return }
             self.playbackRouter.nextTrack()
@@ -301,6 +312,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.toggleMiniPlayer()
             case .toggleMainWindow:
                 self.toggleMainWindow()
+            case .togglePEQ:
+                self.peqStore.isEnabled.toggle()
+                self.dynamicHUDController.showNotice(
+                    icon: "slider.horizontal.3",
+                    title: self.peqStore.isEnabled ? "PEQ Enabled" : "PEQ Bypassed",
+                    subtitle: self.peqStore.activeProfile.name
+                )
+            case .switchPEQSlot:
+                self.peqStore.toggleSlot()
+                self.dynamicHUDController.showNotice(
+                    icon: "arrow.left.arrow.right",
+                    title: "PEQ Slot \(self.peqStore.activeSlot.rawValue)",
+                    subtitle: self.peqStore.activeProfile.name
+                )
             }
         }
 
@@ -434,15 +459,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             webViewController.forceSync()
         }
 
+        // Apply per-app PEQ binding if configured for this music source
+        let appliedAppEQ = peqStore.applyAppBindingIfPresent(for: source)
+
         sourceSwitchHUDTask?.cancel()
         if notifyHUD {
             sourceSwitchHUDTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 140_000_000)
                 guard !Task.isCancelled, let self = self, self.settings.activeMusicSource == source else { return }
+                let subtitle = appliedAppEQ.map { "PEQ → \($0)" } ?? "64-bit PEQ, Spatial Audio, Lyrics & HUD active"
                 self.dynamicHUDController.showNotice(
                     icon: source.iconName,
                     title: "Source → \(source.displayName)",
-                    subtitle: "64-bit PEQ, Spatial Audio, Lyrics & HUD active"
+                    subtitle: subtitle
                 )
             }
         }

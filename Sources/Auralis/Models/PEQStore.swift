@@ -12,6 +12,18 @@ struct DevicePEQBinding: Codable, Equatable, Identifiable {
     var id: String { deviceUID }
 }
 
+struct AppPEQBinding: Codable, Equatable, Identifiable {
+    /// MusicSource.rawValue ("youtubeMusic", "spotify", "appleMusic") OR external macOS bundleID (e.g. "com.google.Chrome").
+    var sourceID: String
+    var appName: String
+    /// nil means explicit Bypass (PEQ OFF) for this app/source
+    var profileID: UUID?
+    var profileName: String? = nil
+
+    var id: String { sourceID }
+    var isExternalBundle: Bool { MusicSource(rawValue: sourceID) == nil }
+}
+
 enum PEQSlot: String, CaseIterable, Identifiable {
     case a = "A"
     case b = "B"
@@ -35,6 +47,7 @@ final class PEQStore: ObservableObject {
         static let activeProfileSnapshot = "peq.activeProfileSnapshot"
         static let slotBSnapshot = "peq.slotBSnapshot"
         static let deviceBindings = "peq.deviceBindings"
+        static let appBindings = "peq.appBindings"
     }
 
     private let defaults = UserDefaults.standard
@@ -44,6 +57,16 @@ final class PEQStore: ObservableObject {
     private var saveCustomProfilesTask: Task<Void, Never>?
     private var pendingSnapshotSave = false
     private var pendingCustomProfilesSave = false
+    private static let maxUndoDepth = 60
+    private var undoStack: [PEQProfile] = []
+    private var redoStack: [PEQProfile] = []
+    private var lastEditCheckpointAt: Date = .distantPast
+    private var isRestoringUndo: Bool = false
+
+    @Published private(set) var canUndo: Bool = false
+    @Published private(set) var canRedo: Bool = false
+    /// Active Solo Band audition ID (runtime only; never persisted).
+    @Published var soloBandID: UUID? = nil
 
     @Published var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.enabled) }
@@ -75,6 +98,10 @@ final class PEQStore: ObservableObject {
 
     @Published var deviceBindings: [String: DevicePEQBinding] {
         didSet { saveDeviceBindings() }
+    }
+
+    @Published var appBindings: [String: AppPEQBinding] {
+        didSet { saveAppBindings() }
     }
 
     private var isBulkUpdating = false
@@ -134,6 +161,13 @@ final class PEQStore: ObservableObject {
             self.deviceBindings = [:]
         }
 
+        if let appData = defaults.data(forKey: Keys.appBindings),
+           let decoded = try? decoder.decode([String: AppPEQBinding].self, from: appData) {
+            self.appBindings = decoded
+        } else {
+            self.appBindings = [:]
+        }
+
         // Self-heal orphaned custom active snapshot (e.g., if app terminated before debounced customProfiles save)
         if !loadedA.isBuiltIn && !customProfiles.contains(where: { $0.id == loadedA.id }) {
             if let sameNameIdx = customProfiles.firstIndex(where: { $0.name.caseInsensitiveCompare(loadedA.name) == .orderedSame }) {
@@ -154,14 +188,123 @@ final class PEQStore: ObservableObject {
         rebuildProfileLookupCache()
     }
 
+    // MARK: - Undo / Redo & Built-In Modified Detection
+
+    var isActiveProfileModified: Bool {
+        guard activeProfile.isBuiltIn,
+              let canonical = PEQProfile.builtInProfiles.first(where: { $0.id == activeProfile.id }) else {
+            return false
+        }
+        return activeProfile != canonical
+    }
+
+    func recordUndoCheckpoint(force: Bool = false) {
+        guard !isRestoringUndo && !isSwitchingSlot else { return }
+        let now = Date()
+        if !force && now.timeIntervalSince(lastEditCheckpointAt) < 0.45 && !undoStack.isEmpty {
+            return
+        }
+        lastEditCheckpointAt = now
+        if undoStack.last == activeProfile { return }
+        undoStack.append(activeProfile)
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+        redoStack.removeAll()
+        canUndo = !undoStack.isEmpty
+        canRedo = false
+    }
+
+    @discardableResult
+    func undo() -> Bool {
+        guard let prev = undoStack.popLast() else { return false }
+        isRestoringUndo = true
+        redoStack.append(activeProfile)
+        activeProfile = prev
+        syncToCustomProfileIfOwned()
+        isRestoringUndo = false
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+        return true
+    }
+
+    @discardableResult
+    func redo() -> Bool {
+        guard let next = redoStack.popLast() else { return false }
+        isRestoringUndo = true
+        undoStack.append(activeProfile)
+        activeProfile = next
+        syncToCustomProfileIfOwned()
+        isRestoringUndo = false
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+        return true
+    }
+
+    func clearUndoHistory() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        canUndo = false
+        canRedo = false
+        lastEditCheckpointAt = .distantPast
+    }
+
+    func clearSolo() {
+        if soloBandID != nil { soloBandID = nil }
+    }
+
+    func toggleSolo(bandID: UUID) {
+        soloBandID = (soloBandID == bandID) ? nil : bandID
+    }
+
+    // MARK: - Cached Curve Metrics (Equal-Loudness & Headroom)
+
+    private var cachedLoudnessKey: (a: PEQProfile, b: PEQProfile, cur: PEQProfile, sr: Int)?
+    private var cachedLoudnessTrim: Double = 0.0
+    private var cachedOvershootKey: (cur: PEQProfile, sr: Int)?
+    private var cachedOvershoot: Double = 0.0
+
+    /// Cached headroom overshoot (dB > 0 means preamp is too hot for the active EQ curve).
+    func headroomOvershootDB(sampleRate: Double = 48_000) -> Double {
+        let srKey = Int(round(sampleRate))
+        if let key = cachedOvershootKey, key.sr == srKey, key.cur == activeProfile {
+            return cachedOvershoot
+        }
+        let val = activeProfile.headroomOvershootDB(sampleRate: sampleRate)
+        cachedOvershootKey = (activeProfile, srKey)
+        cachedOvershoot = val
+        return val
+    }
+
+    /// Returns cached gain trim (dB) so Slot A and Slot B play at matched perceived loudness.
+    func loudnessMatchTrimDB(sampleRate: Double = 48_000) -> Double {
+        let srKey = Int(round(sampleRate))
+        if let key = cachedLoudnessKey,
+           key.sr == srKey,
+           key.a == slotAProfile,
+           key.b == slotBProfile,
+           key.cur == activeProfile {
+            return cachedLoudnessTrim
+        }
+        let ref = min(slotAProfile.estimatedLoudnessDB(sampleRate: sampleRate),
+                      slotBProfile.estimatedLoudnessDB(sampleRate: sampleRate))
+        let current = activeProfile.estimatedLoudnessDB(sampleRate: sampleRate)
+        let delta = min(max(ref - current, -12.0), 6.0)
+        cachedLoudnessKey = (slotAProfile, slotBProfile, activeProfile, srKey)
+        cachedLoudnessTrim = delta
+        return delta
+    }
+
     // MARK: - A/B Profile Compare Slots
 
     func switchSlot(_ slot: PEQSlot) {
         guard slot != activeSlot else { return }
+        clearSolo()
         isSwitchingSlot = true
         activeSlot = slot
         activeProfile = (slot == .a) ? slotAProfile : slotBProfile
         isSwitchingSlot = false
+        clearUndoHistory()
     }
 
     func toggleSlot() {
@@ -266,34 +409,112 @@ final class PEQStore: ObservableObject {
         }
     }
 
+    // MARK: - Per-App Auto-PEQ Bindings
+
+    func appBinding(for source: MusicSource) -> AppPEQBinding? {
+        appBindings[source.rawValue]
+    }
+
+    func bindProfile(_ profileID: UUID?, toSource source: MusicSource) {
+        let name = profileID.map { profileName(for: $0) }
+        appBindings[source.rawValue] = AppPEQBinding(
+            sourceID: source.rawValue,
+            appName: source.displayName,
+            profileID: profileID,
+            profileName: name
+        )
+    }
+
+    func unbindSource(_ source: MusicSource) {
+        appBindings.removeValue(forKey: source.rawValue)
+    }
+
+    func applyAppBindingIfPresent(for source: MusicSource) -> String? {
+        applyAppBindingIfPresent(forID: source.rawValue)
+    }
+
+    func externalAppBinding(forBundleID bundleID: String) -> AppPEQBinding? {
+        appBindings[bundleID]
+    }
+
+    func bindProfile(_ profileID: UUID?, toExternalBundleID bundleID: String, appName: String) {
+        guard !bundleID.isEmpty else { return }
+        let name = profileID.map { profileName(for: $0) }
+        appBindings[bundleID] = AppPEQBinding(
+            sourceID: bundleID,
+            appName: appName,
+            profileID: profileID,
+            profileName: name
+        )
+    }
+
+    func unbindAppID(_ id: String) {
+        appBindings.removeValue(forKey: id)
+    }
+
+    var externalAppBindings: [AppPEQBinding] {
+        appBindings.values.filter(\.isExternalBundle).sorted { $0.appName.localizedStandardCompare($1.appName) == .orderedAscending }
+    }
+
+    func applyAppBindingIfPresent(forID id: String) -> String? {
+        guard let binding = appBindings[id] else { return nil }
+        if let pid = binding.profileID {
+            if let profile = profileByID[pid] {
+                selectProfile(profile)
+                isEnabled = true
+                return profile.name
+            }
+            return nil
+        } else {
+            isEnabled = false
+            return "Bypass (PEQ OFF)"
+        }
+    }
+
     func selectProfile(_ profile: PEQProfile) {
+        clearSolo()
+        clearUndoHistory()
         activeProfile = profile
         defaults.set(profile.id.uuidString, forKey: Keys.activeProfileID)
     }
 
-    func addBand() {
+    func addBand(type: PEQFilterType = .peaking, frequency: Double = 1000, gain: Double = 0, q: Double = 1.0) {
         guard activeProfile.bands.count < 20 else { return }
-        let newBand = PEQBand(type: .peaking, frequency: 1000, gain: 0, q: 1.0)
+        recordUndoCheckpoint(force: true)
+        let newBand = PEQBand(type: type, frequency: frequency, gain: gain, q: q)
         activeProfile.bands.append(newBand)
         syncToCustomProfileIfOwned()
     }
 
     func removeBand(id: UUID) {
+        recordUndoCheckpoint(force: true)
+        if soloBandID == id { soloBandID = nil }
         activeProfile.bands.removeAll { $0.id == id }
         syncToCustomProfileIfOwned()
     }
 
-    func applyAutoPreamp() {
-        activeProfile.preamp = activeProfile.recommendedPreamp()
+    func applyAutoPreamp(sampleRate: Double = 48_000) {
+        recordUndoCheckpoint(force: true)
+        activeProfile.preamp = activeProfile.recommendedPreamp(sampleRate: sampleRate)
         syncToCustomProfileIfOwned()
     }
 
     func resetToFlat() {
+        recordUndoCheckpoint(force: true)
+        clearSolo()
         activeProfile.preamp = 0.0
         for i in activeProfile.bands.indices {
             activeProfile.bands[i].gain = 0.0
         }
         syncToCustomProfileIfOwned()
+    }
+
+    func restoreBuiltInPreset() {
+        guard activeProfile.isBuiltIn,
+              let canonical = PEQProfile.builtInProfiles.first(where: { $0.id == activeProfile.id }) else { return }
+        recordUndoCheckpoint(force: true)
+        clearSolo()
+        activeProfile = canonical
     }
 
     func saveAsCustomProfile(name: String) {
@@ -305,13 +526,66 @@ final class PEQStore: ObservableObject {
         copy.isBuiltIn = false
         customProfiles.append(copy)
         activeProfile = copy
+        clearUndoHistory()
     }
 
-    func deleteCustomProfile(id: UUID) {
+    func duplicateActiveProfile() -> PEQProfile {
+        var copy = activeProfile
+        copy.id = UUID()
+        copy.isBuiltIn = false
+        let baseName = copy.name
+        var candidate = "\(baseName) Copy"
+        var n = 2
+        while customProfiles.contains(where: { $0.name.caseInsensitiveCompare(candidate) == .orderedSame }) {
+            candidate = "\(baseName) Copy \(n)"
+            n += 1
+        }
+        copy.name = candidate
+        customProfiles.append(copy)
+        activeProfile = copy
+        clearUndoHistory()
+        return copy
+    }
+
+    func renameCustomProfile(id: UUID, newName: String) -> Bool {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = customProfiles.firstIndex(where: { $0.id == id }) else { return false }
+        customProfiles[idx].name = trimmed
+        if activeProfile.id == id { activeProfile.name = trimmed }
+        if slotAProfile.id == id { slotAProfile.name = trimmed }
+        if slotBProfile.id == id { slotBProfile.name = trimmed }
+        for (uid, var binding) in deviceBindings where binding.profileID == id {
+            binding.profileName = trimmed
+            deviceBindings[uid] = binding
+        }
+        for (sid, var binding) in appBindings where binding.profileID == id {
+            binding.profileName = trimmed
+            appBindings[sid] = binding
+        }
+        saveCustomProfilesNow()
+        saveActiveSnapshotNow()
+        return true
+    }
+
+    /// Deletes a custom profile and returns any device/app names whose bindings were unbound because of it.
+    @discardableResult
+    func deleteCustomProfile(id: UUID) -> [String] {
+        var affected: [String] = []
+        for (uid, binding) in deviceBindings where binding.profileID == id {
+            affected.append(binding.deviceName)
+            deviceBindings.removeValue(forKey: uid)
+        }
+        for (sid, binding) in appBindings where binding.profileID == id {
+            affected.append(binding.appName)
+            appBindings.removeValue(forKey: sid)
+        }
+        clearSolo()
         customProfiles.removeAll { $0.id == id }
         if activeProfile.id == id {
             activeProfile = PEQProfile.builtInProfiles[0]
         }
+        return affected
     }
 
     /// Directly upserts an already-parsed profile without re-serializing/re-parsing EqualizerAPO text.
@@ -441,7 +715,8 @@ final class PEQStore: ObservableObject {
         customProfiles: [PEQProfile],
         slotA: PEQProfile,
         slotB: PEQProfile,
-        bindings: [String: DevicePEQBinding]
+        bindings: [String: DevicePEQBinding],
+        appBindings: [String: AppPEQBinding]? = nil
     ) {
         isBulkUpdating = true
         self.customProfiles = customProfiles
@@ -452,6 +727,9 @@ final class PEQStore: ObservableObject {
         self.activeSlot = .a
         self.activeProfile = slotA
         self.deviceBindings = bindings
+        if let ab = appBindings {
+            self.appBindings = ab
+        }
         saveCustomProfilesNow()
         saveActiveSnapshotNow()
     }
@@ -531,6 +809,12 @@ final class PEQStore: ObservableObject {
     private func saveDeviceBindings() {
         if let data = try? encoder.encode(deviceBindings) {
             defaults.set(data, forKey: Keys.deviceBindings)
+        }
+    }
+
+    private func saveAppBindings() {
+        if let data = try? encoder.encode(appBindings) {
+            defaults.set(data, forKey: Keys.appBindings)
         }
     }
 }

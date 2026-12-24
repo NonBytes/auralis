@@ -441,6 +441,18 @@ struct PreferencesView: View {
                         title: "Show / Hide Main Window",
                         binding: $settings.globalHotKeys.toggleMainWindow
                     )
+                    rowDivider
+                    YTMShortcutRecorderRow(
+                        icon: "slider.horizontal.3",
+                        title: "Toggle PEQ ON / OFF",
+                        binding: $settings.globalHotKeys.togglePEQ
+                    )
+                    rowDivider
+                    YTMShortcutRecorderRow(
+                        icon: "arrow.left.arrow.right",
+                        title: "Switch PEQ Slot (A ↔ B)",
+                        binding: $settings.globalHotKeys.switchPEQSlot
+                    )
                 }
                 .opacity(settings.globalShortcutsEnabled ? 1.0 : 0.45)
                 .disabled(!settings.globalShortcutsEnabled)

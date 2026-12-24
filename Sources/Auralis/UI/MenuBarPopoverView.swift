@@ -486,6 +486,75 @@ struct MenuBarPopoverView: View {
 
                 Divider().opacity(0.45)
 
+                // Quick PEQ Profile & A/B Slot Switcher
+                HStack(spacing: 6) {
+                    Button {
+                        peqStore.isEnabled.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(peqStore.isEnabled ? YTMTheme.red : Color.secondary.opacity(0.5))
+                                .frame(width: 6, height: 6)
+                            Text(peqStore.isEnabled ? "PEQ" : "OFF")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(peqStore.isEnabled ? .primary : .secondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(Color.primary.opacity(0.07))
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Toggle PEQ ON/OFF")
+
+                    Menu {
+                        ForEach(peqStore.allProfiles) { p in
+                            Button {
+                                peqStore.selectProfile(p)
+                                peqStore.isEnabled = true
+                            } label: {
+                                if peqStore.activeProfile.id == p.id {
+                                    Label(p.name, systemImage: "checkmark")
+                                } else {
+                                    Text(p.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(peqStore.activeProfile.name)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+
+                    Button {
+                        peqStore.toggleSlot()
+                    } label: {
+                        Text(peqStore.activeSlot.rawValue)
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(YTMTheme.red)
+                            .clipShape(Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Switch PEQ Slot A ↔ B (current: \(peqStore.activeSlot.rawValue))")
+                }
+
                 // Quick actions Row 1 (PEQ, Lyrics, Cinema, Mini)
                 HStack(spacing: 6) {
                     ActionPillButton(

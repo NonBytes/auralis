@@ -16,6 +16,26 @@ private struct StereoBiquadState {
     var z2R: Double = 0
 }
 
+private struct DynamicStageConfig {
+    var isDynamic: Bool = false
+    var filterType: UInt8 = 0 // 0 = PK, 1 = LSQ, 2 = HSQ
+    var baseGainDB: Double = 0
+    var dynRangeDB: Double = 0
+    var threshDB: Double = -18
+    var cosW0: Double = 1
+    var sinW0: Double = 0
+    var alpha: Double = 0.5
+    var detCoeffs: BiquadCoefficients = .identity
+}
+
+private struct DynamicStageState {
+    var detZ1: Double = 0
+    var detZ2: Double = 0
+    var env: Double = 0
+    var currentOffsetDB: Double = 0
+    var lastAppliedOffsetDB: Double = 0
+}
+
 /// Hardware-accelerated 2048-point real FFT spectrum analyzer (64 log-spaced bands from 20 Hz to 20 kHz).
 private final class AccelerateSpectrumAnalyzer {
     static let fftSize = 2048
@@ -134,7 +154,7 @@ private final class AccelerateSpectrumAnalyzer {
 /// Real-time safe stereo 64-bit DSP kernel executed inside CoreAudio's IOProc callback.
 /// Uses pre-allocated fixed-capacity buffers so the audio thread performs ZERO heap allocations.
 private final class RealTimeDSPKernel: @unchecked Sendable {
-    static let maxBands = 20
+    static let maxBands = 24
     static let crossfeedDelayCap = 64
     static let spatialRingCap = 8192
     static let spatialRingMask = 8191
@@ -144,10 +164,18 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
     private var lock = os_unfair_lock()
     private var hasPendingUpdate = false
 
-    // Double-buffered fixed-size coefficient storage
+    // Double-buffered fixed-size coefficient storage (plus per-stage routing mode: 0=L+R, 1=L, 2=R, 3=M, 4=S)
     private let pendingCoeffs: UnsafeMutableBufferPointer<BiquadCoefficients>
     private let activeCoeffs: UnsafeMutableBufferPointer<BiquadCoefficients>
+    private let pendingMasks: UnsafeMutableBufferPointer<UInt8>
+    private let activeMasks: UnsafeMutableBufferPointer<UInt8>
+    private let pendingDynConfigs: UnsafeMutableBufferPointer<DynamicStageConfig>
+    private let activeDynConfigs: UnsafeMutableBufferPointer<DynamicStageConfig>
+    private let dynStates: UnsafeMutableBufferPointer<DynamicStageState>
     private let states: UnsafeMutableBufferPointer<StereoBiquadState>
+
+    // Integrated zero-allocation uniform partitioned FFT FIR Convolution engine
+    let firEngine = FIRConvolutionEngine()
 
     // Fixed-size crossfeed interaural delay buffers (zero heap allocations)
     private let cfDelayL: UnsafeMutableBufferPointer<Double>
@@ -171,20 +199,34 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
     private var fdnLp2: Double = 0
     private var fdnLp3: Double = 0
 
-    // Fixed-size FFT ring buffer (written only when PEQ Studio spectrum is visible)
+    // Fixed-size FFT ring buffers (written only when PEQ Studio / deck spectrum is visible)
     static let fftBlockScratchCap = 4096
     private let fftRing: UnsafeMutableBufferPointer<Float>
     private let fftBlockScratch: UnsafeMutableBufferPointer<Float>
+    private let preFFTRing: UnsafeMutableBufferPointer<Float>
+    private let preFFTBlockScratch: UnsafeMutableBufferPointer<Float>
     private var fftWriteIdx: Int = 0
     private var fftLock = os_unfair_lock()
     private var captureFFTEnabled: Bool = false
     private var pendingCaptureFFT: Bool = false
     private var activeCaptureFFT: Bool = false
+    private var capturePreFFTEnabled: Bool = false
+    private var pendingCapturePreFFT: Bool = false
+    private var activeCapturePreFFT: Bool = false
 
     private var pendingBandCount: Int = 0
     private var activeBandCount: Int = 0
+    private var pendingHasDynamic: Bool = false
+    private var activeHasDynamic: Bool = false
     private var pendingPEQEnabled: Bool = false
     private var activePEQEnabled: Bool = false
+    private var pendingSoloActive: Bool = false
+    private var activeSoloActive: Bool = false
+    private var pendingSoloCoeffs: BiquadCoefficients = .identity
+    private var activeSoloCoeffs: BiquadCoefficients = .identity
+    private var pendingSoloMask: UInt8 = 0b11
+    private var activeSoloMask: UInt8 = 0b11
+    private var soloState = StereoBiquadState()
     private var pendingPreampLinear: Double = 1.0
     private var activePreampLinear: Double = 1.0
     private var pendingLoudnessEnabled: Bool = false
@@ -300,6 +342,11 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
     init() {
         pendingCoeffs = .allocate(capacity: Self.maxBands)
         activeCoeffs = .allocate(capacity: Self.maxBands)
+        pendingMasks = .allocate(capacity: Self.maxBands)
+        activeMasks = .allocate(capacity: Self.maxBands)
+        pendingDynConfigs = .allocate(capacity: Self.maxBands)
+        activeDynConfigs = .allocate(capacity: Self.maxBands)
+        dynStates = .allocate(capacity: Self.maxBands)
         states = .allocate(capacity: Self.maxBands)
         cfDelayL = .allocate(capacity: Self.crossfeedDelayCap)
         cfDelayR = .allocate(capacity: Self.crossfeedDelayCap)
@@ -311,9 +358,16 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         fdn3 = .allocate(capacity: Self.spatialRingCap)
         fftRing = .allocate(capacity: Self.fftRingSize)
         fftBlockScratch = .allocate(capacity: Self.fftBlockScratchCap)
+        preFFTRing = .allocate(capacity: Self.fftRingSize)
+        preFFTBlockScratch = .allocate(capacity: Self.fftBlockScratchCap)
 
         pendingCoeffs.initialize(repeating: .identity)
         activeCoeffs.initialize(repeating: .identity)
+        pendingMasks.initialize(repeating: 0)
+        activeMasks.initialize(repeating: 0)
+        pendingDynConfigs.initialize(repeating: DynamicStageConfig())
+        activeDynConfigs.initialize(repeating: DynamicStageConfig())
+        dynStates.initialize(repeating: DynamicStageState())
         states.initialize(repeating: StereoBiquadState())
         cfDelayL.initialize(repeating: 0)
         cfDelayR.initialize(repeating: 0)
@@ -325,11 +379,18 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         fdn3.initialize(repeating: 0)
         fftRing.initialize(repeating: 0)
         fftBlockScratch.initialize(repeating: 0)
+        preFFTRing.initialize(repeating: 0)
+        preFFTBlockScratch.initialize(repeating: 0)
     }
 
     deinit {
         pendingCoeffs.deallocate()
         activeCoeffs.deallocate()
+        pendingMasks.deallocate()
+        activeMasks.deallocate()
+        pendingDynConfigs.deallocate()
+        activeDynConfigs.deallocate()
+        dynStates.deallocate()
         states.deallocate()
         cfDelayL.deallocate()
         cfDelayR.deallocate()
@@ -341,15 +402,19 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         fdn3.deallocate()
         fftRing.deallocate()
         fftBlockScratch.deallocate()
+        preFFTRing.deallocate()
+        preFFTBlockScratch.deallocate()
     }
 
-    func setFFTCaptureEnabled(_ enabled: Bool) {
+    func setFFTCaptureEnabled(_ enabled: Bool, preEQEnabled: Bool = false) {
         os_unfair_lock_lock(&fftLock)
         captureFFTEnabled = enabled
+        capturePreFFTEnabled = enabled && preEQEnabled
         os_unfair_lock_unlock(&fftLock)
 
         os_unfair_lock_lock(&lock)
         pendingCaptureFFT = enabled
+        pendingCapturePreFFT = enabled && preEQEnabled
         hasPendingUpdate = true
         os_unfair_lock_unlock(&lock)
     }
@@ -374,10 +439,32 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         return enabled
     }
 
+    func snapshotPreFFTSamples(into dest: inout [Float]) -> Bool {
+        if dest.count != Self.fftRingSize {
+            dest = [Float](repeating: 0, count: Self.fftRingSize)
+        }
+        os_unfair_lock_lock(&fftLock)
+        let enabled = capturePreFFTEnabled
+        let wIdx = fftWriteIdx
+        if enabled {
+            let tailCount = Self.fftRingSize - wIdx
+            dest.withUnsafeMutableBufferPointer { dst in
+                dst.baseAddress!.update(from: preFFTRing.baseAddress!.advanced(by: wIdx), count: tailCount)
+                if wIdx > 0 {
+                    dst.baseAddress!.advanced(by: tailCount).update(from: preFFTRing.baseAddress!, count: wIdx)
+                }
+            }
+        }
+        os_unfair_lock_unlock(&fftLock)
+        return enabled
+    }
+
     func updateParameters(
         peqEnabled: Bool,
         preampDB: Double,
         bands: [PEQBand],
+        soloBandID: UUID?,
+        loudnessTrimDB: Double,
         loudnessEnabled: Bool,
         crossfeedMode: CrossfeedMode,
         balance: Double,
@@ -401,7 +488,57 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         let release = exp(-1.0 / (0.200 * sr))
         let limRelease = exp(-1.0 / (0.060 * sr))
         let enabledBands = bands.filter(\.enabled)
-        let count = min(enabledBands.count, Self.maxBands)
+
+        var stageCoeffs: [(BiquadCoefficients, UInt8, DynamicStageConfig)] = []
+        stageCoeffs.reserveCapacity(Self.maxBands)
+        var anyDynamic = false
+        for band in enabledBands {
+            let c = BiquadCoefficients.compute(band: band, sampleRate: sr)
+            let stages = band.stageCount
+            let mode = band.channel.dspMode
+
+            var dynCfg = DynamicStageConfig()
+            if band.isDynamic && stages == 1 {
+                anyDynamic = true
+                let f0 = min(max(band.frequency, 20), sr * 0.49)
+                let w0 = 2.0 * Double.pi * f0 / sr
+                let qSafe = max(band.q, 0.1)
+                let fType: UInt8
+                switch band.type {
+                case .lowShelf: fType = 1
+                case .highShelf: fType = 2
+                default: fType = 0
+                }
+                dynCfg = DynamicStageConfig(
+                    isDynamic: true,
+                    filterType: fType,
+                    baseGainDB: band.gain,
+                    dynRangeDB: band.dynamicRangeDB,
+                    threshDB: band.dynamicThresholdDB,
+                    cosW0: cos(w0),
+                    sinW0: sin(w0),
+                    alpha: sin(w0) / (2.0 * qSafe),
+                    detCoeffs: BiquadCoefficients.computeBandPass(frequency: f0, q: max(0.7, min(qSafe, 3.0)), sampleRate: sr)
+                )
+            }
+
+            for _ in 0..<stages {
+                guard stageCoeffs.count < Self.maxBands else { break }
+                stageCoeffs.append((c, mode, dynCfg))
+            }
+        }
+        let count = stageCoeffs.count
+
+        // Solo Band audition uses a narrow band-pass centered on the selected band
+        var soloActive = false
+        var soloCoeffs: BiquadCoefficients = .identity
+        var soloMask: UInt8 = 0
+        if let soloID = soloBandID, let target = bands.first(where: { $0.id == soloID }) {
+            soloActive = true
+            let listenQ = max(target.q, 1.2)
+            soloCoeffs = BiquadCoefficients.computeBandPass(frequency: target.frequency, q: listenQ, sampleRate: sr)
+            soloMask = target.channel.dspMode
+        }
 
         let cf = crossfeedMode.parameters
         let cfLPAlpha = 1.0 - exp(-2.0 * Double.pi * cf.cutoffHz / sr)
@@ -448,11 +585,17 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
 
         os_unfair_lock_lock(&lock)
         for i in 0..<count {
-            pendingCoeffs[i] = BiquadCoefficients.compute(band: enabledBands[i], sampleRate: sr)
+            pendingCoeffs[i] = stageCoeffs[i].0
+            pendingMasks[i] = stageCoeffs[i].1
+            pendingDynConfigs[i] = stageCoeffs[i].2
         }
         pendingBandCount = count
+        pendingHasDynamic = anyDynamic
         pendingPEQEnabled = peqEnabled
-        pendingPreampLinear = pow(10.0, preampDB / 20.0)
+        pendingSoloActive = soloActive
+        pendingSoloCoeffs = soloCoeffs
+        pendingSoloMask = soloMask
+        pendingPreampLinear = pow(10.0, (preampDB + loudnessTrimDB) / 20.0)
         pendingLoudnessEnabled = loudnessEnabled
         pendingCrossfeedFeed = cf.feedLinear
         pendingCrossfeedLPAlpha = cfLPAlpha
@@ -494,7 +637,12 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
 
     func resetStates() {
         os_unfair_lock_lock(&lock)
-        for i in 0..<Self.maxBands { states[i] = StereoBiquadState() }
+        for i in 0..<Self.maxBands {
+            states[i] = StereoBiquadState()
+            dynStates[i] = DynamicStageState()
+        }
+        soloState = StereoBiquadState()
+        firEngine.resetStates()
         bassState = StereoBiquadState()
         trebleState = StereoBiquadState()
         for i in 0..<Self.crossfeedDelayCap { cfDelayL[i] = 0; cfDelayR[i] = 0 }
@@ -536,11 +684,22 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         if os_unfair_lock_trylock(&lock) {
             if hasPendingUpdate {
                 if pendingBandCount != activeBandCount {
-                    for i in 0..<Self.maxBands { states[i] = StereoBiquadState() }
+                    for i in 0..<Self.maxBands {
+                        states[i] = StereoBiquadState()
+                        dynStates[i] = DynamicStageState()
+                    }
                 }
-                for i in 0..<pendingBandCount { activeCoeffs[i] = pendingCoeffs[i] }
+                for i in 0..<pendingBandCount {
+                    activeCoeffs[i] = pendingCoeffs[i]
+                    activeMasks[i] = pendingMasks[i]
+                    activeDynConfigs[i] = pendingDynConfigs[i]
+                }
                 activeBandCount = pendingBandCount
+                activeHasDynamic = pendingHasDynamic
                 activePEQEnabled = pendingPEQEnabled
+                activeSoloActive = pendingSoloActive
+                activeSoloCoeffs = pendingSoloCoeffs
+                activeSoloMask = pendingSoloMask
                 activePreampLinear = pendingPreampLinear
                 activeLoudnessEnabled = pendingLoudnessEnabled
                 activeCrossfeedFeed = pendingCrossfeedFeed
@@ -573,6 +732,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
                 activeReleaseCoeff = pendingReleaseCoeff
                 activeLimReleaseCoeff = pendingLimReleaseCoeff
                 activeCaptureFFT = pendingCaptureFFT
+                activeCapturePreFFT = pendingCapturePreFFT
                 hasPendingUpdate = false
             }
             os_unfair_lock_unlock(&lock)
@@ -623,8 +783,13 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
             : nil
 
         let peqEnabled = activePEQEnabled
+        let soloActive = activeSoloActive
+        let soloC = activeSoloCoeffs
+        let soloMask = activeSoloMask
         let targetPreamp = peqEnabled ? activePreampLinear : 1.0
-        let bandCount = peqEnabled ? activeBandCount : 0
+        let bandCount = (peqEnabled && !soloActive) ? activeBandCount : 0
+        let hasAnyDynamic = activeHasDynamic
+        let firActive = firEngine.applyPendingIRIfNeeded()
         let loudnessEnabled = activeLoudnessEnabled
         let cfFeed = activeCrossfeedFeed
         let cfAlpha = activeCrossfeedLPAlpha
@@ -666,6 +831,9 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         let widthBoostDelta = spWidthBoost - 1.0
 
         let coeffsBase = activeCoeffs.baseAddress!
+        let masksBase = activeMasks.baseAddress!
+        let dynCfgBase = activeDynConfigs.baseAddress!
+        let dynStBase = dynStates.baseAddress!
         let statesBase = states.baseAddress!
         let cfDelayLBase = cfDelayL.baseAddress!
         let cfDelayRBase = cfDelayR.baseAddress!
@@ -692,6 +860,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         var blockDidClip: Bool = false
 
         let shouldWriteFFT = activeCaptureFFT
+        let shouldWritePreFFT = shouldWriteFFT && activeCapturePreFFT
         let fftCopyCount = shouldWriteFFT ? min(frames, Self.fftBlockScratchCap) : 0
 
         for i in 0..<frames {
@@ -710,29 +879,160 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
             if absInL > maxInL { maxInL = absInL }
             if absInR > maxInR { maxInR = absInR }
 
+            if i < fftCopyCount && shouldWritePreFFT {
+                preFFTBlockScratch[i] = 0.5 * (rawL + rawR)
+            }
+
             smoothedPreamp += (targetPreamp - smoothedPreamp) * 0.002
 
             var xL = Double(rawL) * smoothedPreamp
             var xR = Double(rawR) * smoothedPreamp
 
-            // 1. 64-bit Parametric EQ biquad cascade
-            if bandCount > 0 {
-                for b in 0..<bandCount {
-                    let c = coeffsBase[b]
-                    var st = statesBase[b]
-
-                    let yL = c.b0 * xL + st.z1L
-                    st.z1L = c.b1 * xL - c.a1 * yL + st.z2L
-                    st.z2L = c.b2 * xL - c.a2 * yL
+            // 1. 64-bit Parametric EQ biquad cascade (supports Stereo, L, R, Mid, Side + Dynamic EQ + Solo Band)
+            if soloActive {
+                switch soloMask {
+                case 1: // Left
+                    let yL = soloC.b0 * xL + soloState.z1L
+                    soloState.z1L = soloC.b1 * xL - soloC.a1 * yL + soloState.z2L
+                    soloState.z2L = soloC.b2 * xL - soloC.a2 * yL
+                    xL = yL; xR = 0
+                case 2: // Right
+                    let yR = soloC.b0 * xR + soloState.z1R
+                    soloState.z1R = soloC.b1 * xR - soloC.a1 * yR + soloState.z2R
+                    soloState.z2R = soloC.b2 * xR - soloC.a2 * yR
+                    xR = yR; xL = 0
+                case 3: // Mid
+                    let m = 0.5 * (xL + xR)
+                    let yM = soloC.b0 * m + soloState.z1L
+                    soloState.z1L = soloC.b1 * m - soloC.a1 * yM + soloState.z2L
+                    soloState.z2L = soloC.b2 * m - soloC.a2 * yM
+                    xL = yM; xR = yM
+                case 4: // Side
+                    let s = 0.5 * (xL - xR)
+                    let yS = soloC.b0 * s + soloState.z1R
+                    soloState.z1R = soloC.b1 * s - soloC.a1 * yS + soloState.z2R
+                    soloState.z2R = soloC.b2 * s - soloC.a2 * yS
+                    xL = yS; xR = -yS
+                default: // Stereo
+                    let yL = soloC.b0 * xL + soloState.z1L
+                    soloState.z1L = soloC.b1 * xL - soloC.a1 * yL + soloState.z2L
+                    soloState.z2L = soloC.b2 * xL - soloC.a2 * yL
                     xL = yL
-
-                    let yR = c.b0 * xR + st.z1R
-                    st.z1R = c.b1 * xR - c.a1 * yR + st.z2R
-                    st.z2R = c.b2 * xR - c.a2 * yR
+                    let yR = soloC.b0 * xR + soloState.z1R
+                    soloState.z1R = soloC.b1 * xR - soloC.a1 * yR + soloState.z2R
+                    soloState.z2R = soloC.b2 * xR - soloC.a2 * yR
                     xR = yR
+                }
+            } else if bandCount > 0 {
+                let updateDynThisSample = (i & 15) == 0
+                for b in 0..<bandCount {
+                    let mode = masksBase[b]
+                    var c = coeffsBase[b]
+                    let dCfg = dynCfgBase[b]
 
+                    if hasAnyDynamic && dCfg.isDynamic {
+                        var dst = dynStBase[b]
+                        let scIn: Double
+                        switch mode {
+                        case 1: scIn = xL
+                        case 2: scIn = xR
+                        case 4: scIn = 0.5 * (xL - xR)
+                        default: scIn = 0.5 * (xL + xR)
+                        }
+                        let dc = dCfg.detCoeffs
+                        let scOut = dc.b0 * scIn + dst.detZ1
+                        dst.detZ1 = dc.b1 * scIn - dc.a1 * scOut + dst.detZ2
+                        dst.detZ2 = dc.b2 * scIn - dc.a2 * scOut
+                        let scAbs = abs(scOut)
+                        let envCoeff = scAbs > dst.env ? attackCoeff : releaseCoeff
+                        dst.env = envCoeff * dst.env + (1.0 - envCoeff) * scAbs
+
+                        if updateDynThisSample {
+                            let envDB = 20.0 * log10(max(dst.env, 1e-6))
+                            let overDB = envDB - dCfg.threshDB
+                            let ratio = overDB <= 0 ? 0.0 : min(1.0, overDB / 18.0)
+                            let targetOffset = dCfg.dynRangeDB * ratio
+                            dst.currentOffsetDB += (targetOffset - dst.currentOffsetDB) * 0.25
+                            // Skip expensive pow/sqrt RBJ recompute when envelope barely moved (< 0.02 dB)
+                            if abs(dst.currentOffsetDB - dst.lastAppliedOffsetDB) >= 0.02 {
+                                dst.lastAppliedOffsetDB = dst.currentOffsetDB
+                                let effGain = min(max(dCfg.baseGainDB + dst.currentOffsetDB, -18.0), 18.0)
+                                let A = pow(10.0, effGain / 40.0)
+                                let rB0, rB1, rB2, rA0, rA1, rA2: Double
+                                if dCfg.filterType == 0 {
+                                    rB0 = 1.0 + dCfg.alpha * A; rB1 = -2.0 * dCfg.cosW0; rB2 = 1.0 - dCfg.alpha * A
+                                    rA0 = 1.0 + dCfg.alpha / A; rA1 = -2.0 * dCfg.cosW0; rA2 = 1.0 - dCfg.alpha / A
+                                } else if dCfg.filterType == 1 {
+                                    let ts = 2.0 * sqrt(A) * dCfg.alpha
+                                    rB0 = A * ((A + 1) - (A - 1) * dCfg.cosW0 + ts)
+                                    rB1 = 2.0 * A * ((A - 1) - (A + 1) * dCfg.cosW0)
+                                    rB2 = A * ((A + 1) - (A - 1) * dCfg.cosW0 - ts)
+                                    rA0 = (A + 1) + (A - 1) * dCfg.cosW0 + ts
+                                    rA1 = -2.0 * ((A - 1) + (A + 1) * dCfg.cosW0)
+                                    rA2 = (A + 1) + (A - 1) * dCfg.cosW0 - ts
+                                } else {
+                                    let ts = 2.0 * sqrt(A) * dCfg.alpha
+                                    rB0 = A * ((A + 1) + (A - 1) * dCfg.cosW0 + ts)
+                                    rB1 = -2.0 * A * ((A - 1) + (A + 1) * dCfg.cosW0)
+                                    rB2 = A * ((A + 1) + (A - 1) * dCfg.cosW0 - ts)
+                                    rA0 = (A + 1) - (A - 1) * dCfg.cosW0 + ts
+                                    rA1 = 2.0 * ((A - 1) - (A + 1) * dCfg.cosW0)
+                                    rA2 = (A + 1) - (A - 1) * dCfg.cosW0 - ts
+                                }
+                                let invA0 = 1.0 / max(abs(rA0), 1e-12)
+                                c = BiquadCoefficients(b0: rB0 * invA0, b1: rB1 * invA0, b2: rB2 * invA0, a1: rA1 * invA0, a2: rA2 * invA0)
+                                coeffsBase[b] = c
+                            }
+                        }
+                        dynStBase[b] = dst
+                    }
+
+                    var st = statesBase[b]
+                    switch mode {
+                    case 1: // Left only
+                        let yL = c.b0 * xL + st.z1L
+                        st.z1L = c.b1 * xL - c.a1 * yL + st.z2L
+                        st.z2L = c.b2 * xL - c.a2 * yL
+                        xL = yL
+                    case 2: // Right only
+                        let yR = c.b0 * xR + st.z1R
+                        st.z1R = c.b1 * xR - c.a1 * yR + st.z2R
+                        st.z2R = c.b2 * xR - c.a2 * yR
+                        xR = yR
+                    case 3: // Mid (Center)
+                        let mid = 0.5 * (xL + xR)
+                        let side = 0.5 * (xL - xR)
+                        let yM = c.b0 * mid + st.z1L
+                        st.z1L = c.b1 * mid - c.a1 * yM + st.z2L
+                        st.z2L = c.b2 * mid - c.a2 * yM
+                        xL = yM + side
+                        xR = yM - side
+                    case 4: // Side (Width)
+                        let mid = 0.5 * (xL + xR)
+                        let side = 0.5 * (xL - xR)
+                        let yS = c.b0 * side + st.z1R
+                        st.z1R = c.b1 * side - c.a1 * yS + st.z2R
+                        st.z2R = c.b2 * side - c.a2 * yS
+                        xL = mid + yS
+                        xR = mid - yS
+                    default: // Stereo (L+R)
+                        let yL = c.b0 * xL + st.z1L
+                        st.z1L = c.b1 * xL - c.a1 * yL + st.z2L
+                        st.z2L = c.b2 * xL - c.a2 * yL
+                        xL = yL
+
+                        let yR = c.b0 * xR + st.z1R
+                        st.z1R = c.b1 * xR - c.a1 * yR + st.z2R
+                        st.z2R = c.b2 * xR - c.a2 * yR
+                        xR = yR
+                    }
                     statesBase[b] = st
                 }
+            }
+
+            // 1a. Real-time Partitioned FFT FIR Convolution (lock-free; skipped completely when bypassed)
+            if firActive {
+                firEngine.processSample(xL: &xL, xR: &xR)
             }
 
             // 1b. Quick Overlay Tone Controls (Bass 105Hz & Treble 8.5kHz shelves — zero cost when 0 dB)
@@ -1010,6 +1310,14 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
                     fftRing.baseAddress!
                         .update(from: fftBlockScratch.baseAddress!.advanced(by: srcStart + firstPart), count: secondPart)
                 }
+                if shouldWritePreFFT && capturePreFFTEnabled {
+                    preFFTRing.baseAddress!.advanced(by: fftWriteIdx)
+                        .update(from: preFFTBlockScratch.baseAddress!.advanced(by: srcStart), count: firstPart)
+                    if secondPart > 0 {
+                        preFFTRing.baseAddress!
+                            .update(from: preFFTBlockScratch.baseAddress!.advanced(by: srcStart + firstPart), count: secondPart)
+                    }
+                }
                 fftWriteIdx = (fftWriteIdx + count) & Self.fftRingMask
             }
             os_unfair_lock_unlock(&fftLock)
@@ -1072,11 +1380,15 @@ struct DiscoverableAudioApp: Identifiable, Hashable {
 /// `NativeAudioDSPService` for status/device info never triggers full-window PEQ Studio re-renders.
 @MainActor
 final class DSPMeterState: ObservableObject {
+    static let emptySpectrum = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.displayBands)
+
     @Published var levelL: Float = 0
     @Published var levelR: Float = 0
     @Published var gainReductionDB: Float = 0
     @Published var isClipping: Bool = false
-    @Published var spectrumBins: [Float] = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.displayBands)
+    @Published var spectrumBins: [Float] = emptySpectrum
+    @Published var preSpectrumBins: [Float] = emptySpectrum
+    @Published var peakHoldBins: [Float] = emptySpectrum
 
     func resetLevels() {
         if levelL != 0 { levelL = 0 }
@@ -1087,7 +1399,13 @@ final class DSPMeterState: ObservableObject {
 
     func resetSpectrumIfNeeded() {
         if spectrumBins.contains(where: { $0 > 0.001 }) {
-            spectrumBins = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.displayBands)
+            spectrumBins = Self.emptySpectrum
+        }
+        if preSpectrumBins.contains(where: { $0 > 0.001 }) {
+            preSpectrumBins = Self.emptySpectrum
+        }
+        if peakHoldBins.contains(where: { $0 > 0.001 }) {
+            peakHoldBins = Self.emptySpectrum
         }
     }
 }
@@ -1101,9 +1419,20 @@ final class NativeAudioDSPService: ObservableObject {
     @Published private(set) var currentOutputDeviceUID: String = ""
     @Published private(set) var currentOutputDeviceName: String = "System Output"
     @Published private(set) var availableOutputDevices: [AudioOutputDevice] = []
+    @Published private(set) var liveSampleRate: Double = 48_000
+    @Published private(set) var firMetadata: FIRImpulseMetadata? = nil
+    @Published private(set) var firError: String? = nil
+
+    /// Optional temporary loudness trim override (dB) used by ABXTestView for blind equal-loudness matching.
+    var abxLoudnessTrimOverrideDB: Double? = nil {
+        didSet { pushDSPParameters() }
+    }
 
     var onOutputDeviceChanged: ((_ oldUID: String, _ newUID: String, _ newName: String) -> Void)?
+    var onActiveCustomAppChanged: ((_ bundleID: String, _ appName: String) -> Void)?
     var onTrailingSilenceDetected: (() -> Void)?
+    private var lastAutoMatchedExternalBundle: String = ""
+    private var externalAppPollTicks: Int = 0
 
     /// Runs high-rate UI metering & FFT ONLY while PEQ Studio or Cinema Mode is visible.
     var isMeteringVisible: Bool = false {
@@ -1140,14 +1469,23 @@ final class NativeAudioDSPService: ObservableObject {
     private let playbackState: PlaybackState
     private let kernel = RealTimeDSPKernel()
     private let spectrumAnalyzer = AccelerateSpectrumAnalyzer()
+    private let preSpectrumAnalyzer = AccelerateSpectrumAnalyzer()
     private var fftScratchBuffer = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.fftSize)
+    private var preFFTScratchBuffer = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.fftSize)
+    private var peakHoldWork = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.displayBands)
 
     private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateDeviceID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID? = nil
     private var activeTapMode: DSPAudioScope = .selectedApps
     private var tappedProcessObjects: Set<AudioObjectID> = []
-    private var currentSampleRate: Double = 48_000
+    private var currentSampleRate: Double = 48_000 {
+        didSet {
+            if abs(liveSampleRate - currentSampleRate) > 1.0 {
+                liveSampleRate = currentSampleRate
+            }
+        }
+    }
 
     private var meterTimer: Timer?
     private var emptyProcessTeardownTask: Task<Void, Never>?
@@ -1173,6 +1511,7 @@ final class NativeAudioDSPService: ObservableObject {
 
     private var needsDSP: Bool {
         peqStore.isEnabled
+            || settings.firConvolutionEnabled
             || settings.loudnessNormalizationEnabled
             || settings.crossfeedMode != .off
             || abs(settings.stereoBalance) > 0.005
@@ -1201,6 +1540,7 @@ final class NativeAudioDSPService: ObservableObject {
 
         bindState()
         installCoreAudioListeners()
+        reloadSavedFIRIfNeeded()
 
         // Re-check DSP automatically when the user returns from macOS System Settings or dismisses a TCC prompt
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
@@ -1300,6 +1640,99 @@ final class NativeAudioDSPService: ObservableObject {
         }
     }
 
+    // MARK: - Linear-Phase FIR / Convolution (.wav IR)
+
+    func loadFIRImpulseResponse(from url: URL) {
+        firError = nil
+        let targetSR = currentSampleRate
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            do {
+                let meta = try self.kernel.firEngine.loadImpulseResponse(from: url, targetSampleRate: targetSR)
+                await MainActor.run {
+                    self.firMetadata = meta
+                    self.settings.firConvolutionPath = url.path
+                    self.settings.firConvolutionEnabled = true
+                    self.kernel.firEngine.setEnabled(true, mix: self.settings.firConvolutionMix)
+                    self.reconcilePipeline()
+                }
+            } catch {
+                await MainActor.run {
+                    self.firError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func clearFIRImpulseResponse() {
+        kernel.firEngine.clearIR()
+        firMetadata = nil
+        firError = nil
+        settings.firConvolutionPath = ""
+        settings.firConvolutionEnabled = false
+        reconcilePipeline()
+    }
+
+    private func reloadSavedFIRIfNeeded() {
+        let path = settings.firConvolutionPath
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return }
+        let url = URL(fileURLWithPath: path)
+        let shouldEnable = settings.firConvolutionEnabled
+        let targetSR = currentSampleRate
+        let mix = settings.firConvolutionMix
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            if let meta = try? self.kernel.firEngine.loadImpulseResponse(from: url, targetSampleRate: targetSR) {
+                self.kernel.firEngine.setEnabled(shouldEnable, mix: mix)
+                await MainActor.run {
+                    self.firMetadata = meta
+                }
+            }
+        }
+    }
+
+    private func checkExternalAppBindingsIfNeeded() {
+        let extBindings = peqStore.externalAppBindings
+        guard !extBindings.isEmpty else {
+            lastAutoMatchedExternalBundle = ""
+            return
+        }
+        let targetIDs = Set(extBindings.map(\.sourceID))
+        var respCache: [pid_t: String] = [:]
+        var activeBundle: String? = nil
+
+        for entry in allCoreAudioProcessObjects() where entry.isRunningOutput {
+            if targetIDs.contains(entry.bundleID) {
+                activeBundle = entry.bundleID
+                break
+            }
+            if let hit = targetIDs.first(where: { entry.bundleID.hasPrefix($0 + ".") }) {
+                activeBundle = hit
+                break
+            }
+            if let fn = responsiblePidFn {
+                let rpid = fn(entry.pid)
+                if rpid > 0 {
+                    let bid = respCache[rpid] ?? (NSRunningApplication(processIdentifier: rpid)?.bundleIdentifier ?? "")
+                    respCache[rpid] = bid
+                    if targetIDs.contains(bid) {
+                        activeBundle = bid
+                        break
+                    }
+                }
+            }
+        }
+
+        if let bid = activeBundle, bid != lastAutoMatchedExternalBundle {
+            lastAutoMatchedExternalBundle = bid
+            if let binding = extBindings.first(where: { $0.sourceID == bid }) {
+                onActiveCustomAppChanged?(bid, binding.appName)
+            }
+        } else if activeBundle == nil {
+            lastAutoMatchedExternalBundle = ""
+        }
+    }
+
     func refreshAvailableOutputDevices() {
         availableOutputDevices = enumerateOutputDevices()
     }
@@ -1352,10 +1785,18 @@ final class NativeAudioDSPService: ObservableObject {
     private func syncFFTCaptureFlag() {
         let shouldCapture = (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
             && (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
-        kernel.setFFTCaptureEnabled(shouldCapture)
+        let shouldCapturePre = shouldCapture && isMeteringVisible && settings.showPreEQSpectrum
+        kernel.setFFTCaptureEnabled(shouldCapture, preEQEnabled: shouldCapturePre)
         if !shouldCapture {
             spectrumAnalyzer.reset()
+            preSpectrumAnalyzer.reset()
+            for i in 0..<peakHoldWork.count { peakHoldWork[i] = 0 }
             meter.resetSpectrumIfNeeded()
+        } else if !shouldCapturePre {
+            preSpectrumAnalyzer.reset()
+            if meter.preSpectrumBins.contains(where: { $0 > 0.001 }) {
+                meter.preSpectrumBins = DSPMeterState.emptySpectrum
+            }
         }
         if isCinemaSpectrumVisible {
             reconcilePipeline()
@@ -1410,9 +1851,28 @@ final class NativeAudioDSPService: ObservableObject {
         .store(in: &cancellables)
 
         settings.$showSpectrumAnalyzer
+            .combineLatest(settings.$showPreEQSpectrum)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
+            .sink { [weak self] _, _ in
                 self?.syncFFTCaptureFlag()
+            }
+            .store(in: &cancellables)
+
+        peqStore.$soloBandID
+            .combineLatest(settings.$abEqualLoudnessMatch)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
+                self?.pushDSPParameters()
+            }
+            .store(in: &cancellables)
+
+        settings.$firConvolutionEnabled
+            .combineLatest(settings.$firConvolutionMix)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled, mix in
+                guard let self else { return }
+                self.kernel.firEngine.setEnabled(enabled && self.firMetadata != nil, mix: mix)
+                self.reconcilePipeline()
             }
             .store(in: &cancellables)
 
@@ -1473,10 +1933,21 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func pushDSPParameters() {
+        let trimDB: Double
+        if let override = abxLoudnessTrimOverrideDB {
+            trimDB = override
+        } else if settings.abEqualLoudnessMatch && peqStore.isEnabled && peqStore.soloBandID == nil {
+            trimDB = peqStore.loudnessMatchTrimDB(sampleRate: currentSampleRate)
+        } else {
+            trimDB = 0.0
+        }
+
         kernel.updateParameters(
             peqEnabled: peqStore.isEnabled,
             preampDB: peqStore.activeProfile.preamp,
             bands: peqStore.activeProfile.bands,
+            soloBandID: peqStore.soloBandID,
+            loudnessTrimDB: trimDB,
             loudnessEnabled: settings.loudnessNormalizationEnabled,
             crossfeedMode: settings.crossfeedMode,
             balance: settings.stereoBalance,
@@ -2101,8 +2572,10 @@ final class NativeAudioDSPService: ObservableObject {
     private func teardownTapPipeline() {
         meterTimer?.invalidate()
         meterTimer = nil
-        kernel.setFFTCaptureEnabled(false)
+        kernel.setFFTCaptureEnabled(false, preEQEnabled: false)
         spectrumAnalyzer.reset()
+        preSpectrumAnalyzer.reset()
+        for i in 0..<peakHoldWork.count { peakHoldWork[i] = 0 }
         meter.resetLevels()
         meter.resetSpectrumIfNeeded()
         silentTicksWhilePlaying = 0
@@ -2185,14 +2658,47 @@ final class NativeAudioDSPService: ObservableObject {
             if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || settings.showSpectrumAnalyzer),
                kernel.snapshotFFTSamples(into: &fftScratchBuffer) {
                 let bands = spectrumAnalyzer.computeBands(samples: fftScratchBuffer, sampleRate: currentSampleRate)
-                // Avoid publishing all-zero spectrum frames at 22-30 Hz while paused/silent
                 let hasEnergy = bands.contains(where: { $0 > 0.002 })
                 if hasEnergy {
                     meter.spectrumBins = bands
+                    if isMeteringVisible && settings.showSpectrumPeakHold {
+                        var changed = false
+                        for i in 0..<bands.count {
+                            if bands[i] >= peakHoldWork[i] {
+                                peakHoldWork[i] = bands[i]
+                                changed = true
+                            } else {
+                                let decayed = max(0, peakHoldWork[i] - 0.012)
+                                if abs(decayed - peakHoldWork[i]) > 0.002 {
+                                    peakHoldWork[i] = decayed
+                                    changed = true
+                                }
+                            }
+                        }
+                        if changed { meter.peakHoldBins = peakHoldWork }
+                    }
                 } else {
+                    for i in 0..<peakHoldWork.count { peakHoldWork[i] = max(0, peakHoldWork[i] - 0.025) }
                     meter.resetSpectrumIfNeeded()
                 }
+
+                if isMeteringVisible && settings.showPreEQSpectrum,
+                   kernel.snapshotPreFFTSamples(into: &preFFTScratchBuffer) {
+                    let preBands = preSpectrumAnalyzer.computeBands(samples: preFFTScratchBuffer, sampleRate: currentSampleRate)
+                    if preBands.contains(where: { $0 > 0.002 }) {
+                        meter.preSpectrumBins = preBands
+                    } else if meter.preSpectrumBins.contains(where: { $0 > 0.001 }) {
+                        meter.preSpectrumBins = DSPMeterState.emptySpectrum
+                    }
+                }
             }
+        }
+
+        // Lightweight periodic check for playing external apps with per-app PEQ bindings
+        externalAppPollTicks += 1
+        if Double(externalAppPollTicks) * intervalSeconds >= 1.5 {
+            externalAppPollTicks = 0
+            checkExternalAppBindingsIfNeeded()
         }
 
         // Smart Skip Silence (long trailing silence or dead hidden-track gaps)

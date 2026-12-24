@@ -3,6 +3,7 @@ import SwiftUI
 struct TestToneSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var generator: TestToneGeneratorService
+    @ObservedObject var peqStore: PEQStore
     let onClose: () -> Void
 
     private let quickFreqs: [(Double, String)] = [
@@ -124,8 +125,32 @@ struct TestToneSheetView: View {
                 }
             }
 
+            // Route through active PEQ curve toggle (works even when music is paused)
+            YTMCard(padding: 12) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Process Through Active PEQ")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(generator.routeThroughPEQ
+                             ? (peqStore.isEnabled
+                                ? "Active: \(peqStore.activeProfile.name)\(peqStore.soloBandID != nil ? " (Solo Band)" : "")"
+                                : "PEQ is currently OFF — tone plays flat")
+                             : "Bypassed — raw headphone/driver response")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    YTMToggleChip(
+                        title: generator.routeThroughPEQ ? "PEQ ON" : "Bypass",
+                        icon: "slider.horizontal.3",
+                        isOn: $generator.routeThroughPEQ
+                    )
+                }
+            }
+
             HStack {
-                Text("Safety cap at -6 dBFS to protect sensitive IEMs & ears.")
+                Text("Safety cap at -6 dBFS + brickwall limiter (-0.5 dBFS).")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                 Spacer()

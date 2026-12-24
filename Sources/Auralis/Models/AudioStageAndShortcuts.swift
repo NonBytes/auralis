@@ -225,12 +225,49 @@ struct GlobalHotKeyMap: Codable, Equatable {
     var previousTrack: GlobalHotKeyBinding
     var toggleMiniPlayer: GlobalHotKeyBinding
     var toggleMainWindow: GlobalHotKeyBinding
+    var togglePEQ: GlobalHotKeyBinding
+    var switchPEQSlot: GlobalHotKeyBinding
 
     static let defaults = GlobalHotKeyMap(
         playPause: GlobalHotKeyBinding(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)),
         nextTrack: GlobalHotKeyBinding(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey)),
         previousTrack: GlobalHotKeyBinding(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey)),
         toggleMiniPlayer: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey)),
-        toggleMainWindow: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_Y), modifiers: UInt32(controlKey | optionKey))
+        toggleMainWindow: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_Y), modifiers: UInt32(controlKey | optionKey)),
+        togglePEQ: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(controlKey | optionKey)),
+        switchPEQSlot: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | optionKey))
     )
+
+    private enum CodingKeys: String, CodingKey {
+        case playPause, nextTrack, previousTrack, toggleMiniPlayer, toggleMainWindow, togglePEQ, switchPEQSlot
+    }
+
+    init(
+        playPause: GlobalHotKeyBinding,
+        nextTrack: GlobalHotKeyBinding,
+        previousTrack: GlobalHotKeyBinding,
+        toggleMiniPlayer: GlobalHotKeyBinding,
+        toggleMainWindow: GlobalHotKeyBinding,
+        togglePEQ: GlobalHotKeyBinding = Self.defaults.togglePEQ,
+        switchPEQSlot: GlobalHotKeyBinding = Self.defaults.switchPEQSlot
+    ) {
+        self.playPause = playPause
+        self.nextTrack = nextTrack
+        self.previousTrack = previousTrack
+        self.toggleMiniPlayer = toggleMiniPlayer
+        self.toggleMainWindow = toggleMainWindow
+        self.togglePEQ = togglePEQ
+        self.switchPEQSlot = switchPEQSlot
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.playPause = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .playPause) ?? Self.defaults.playPause
+        self.nextTrack = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .nextTrack) ?? Self.defaults.nextTrack
+        self.previousTrack = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .previousTrack) ?? Self.defaults.previousTrack
+        self.toggleMiniPlayer = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .toggleMiniPlayer) ?? Self.defaults.toggleMiniPlayer
+        self.toggleMainWindow = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .toggleMainWindow) ?? Self.defaults.toggleMainWindow
+        self.togglePEQ = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .togglePEQ) ?? Self.defaults.togglePEQ
+        self.switchPEQSlot = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .switchPEQSlot) ?? Self.defaults.switchPEQSlot
+    }
 }

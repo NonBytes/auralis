@@ -63,7 +63,15 @@ final class AppSettings: ObservableObject {
         static let toneBassDB = "toneBassDB"
         static let toneTrebleDB = "toneTrebleDB"
         static let showSpectrumAnalyzer = "showSpectrumAnalyzer"
+        static let showPreEQSpectrum = "showPreEQSpectrum"
+        static let showSpectrumPeakHold = "showSpectrumPeakHold"
+        static let showTargetCurve = "showTargetCurve"
+        static let showPhaseResponse = "showPhaseResponse"
         static let showABGhostCurve = "showABGhostCurve"
+        static let abEqualLoudnessMatch = "abEqualLoudnessMatch"
+        static let firConvolutionEnabled = "firConvolutionEnabled"
+        static let firConvolutionPath = "firConvolutionPath"
+        static let firConvolutionMix = "firConvolutionMix"
         static let smoothFadeEnabled = "smoothFadeEnabled"
         static let localAPIEnabled = "localAPIEnabled"
         static let localAPIPort = "localAPIPort"
@@ -128,7 +136,15 @@ final class AppSettings: ObservableObject {
     @Published var toneBassDB: Double { didSet { defaults.set(toneBassDB, forKey: Keys.toneBassDB) } }
     @Published var toneTrebleDB: Double { didSet { defaults.set(toneTrebleDB, forKey: Keys.toneTrebleDB) } }
     @Published var showSpectrumAnalyzer: Bool { didSet { defaults.set(showSpectrumAnalyzer, forKey: Keys.showSpectrumAnalyzer) } }
+    @Published var showPreEQSpectrum: Bool { didSet { defaults.set(showPreEQSpectrum, forKey: Keys.showPreEQSpectrum) } }
+    @Published var showSpectrumPeakHold: Bool { didSet { defaults.set(showSpectrumPeakHold, forKey: Keys.showSpectrumPeakHold) } }
+    @Published var showTargetCurve: Bool { didSet { defaults.set(showTargetCurve, forKey: Keys.showTargetCurve) } }
+    @Published var showPhaseResponse: Bool { didSet { defaults.set(showPhaseResponse, forKey: Keys.showPhaseResponse) } }
     @Published var showABGhostCurve: Bool { didSet { defaults.set(showABGhostCurve, forKey: Keys.showABGhostCurve) } }
+    @Published var abEqualLoudnessMatch: Bool { didSet { defaults.set(abEqualLoudnessMatch, forKey: Keys.abEqualLoudnessMatch) } }
+    @Published var firConvolutionEnabled: Bool { didSet { defaults.set(firConvolutionEnabled, forKey: Keys.firConvolutionEnabled) } }
+    @Published var firConvolutionPath: String { didSet { defaults.set(firConvolutionPath, forKey: Keys.firConvolutionPath) } }
+    @Published var firConvolutionMix: Double { didSet { defaults.set(firConvolutionMix, forKey: Keys.firConvolutionMix) } }
     @Published var smoothFadeEnabled: Bool { didSet { defaults.set(smoothFadeEnabled, forKey: Keys.smoothFadeEnabled) } }
     @Published var localAPIEnabled: Bool { didSet { defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled) } }
     @Published var localAPIPort: Int { didSet { defaults.set(localAPIPort, forKey: Keys.localAPIPort) } }
@@ -230,7 +246,15 @@ final class AppSettings: ObservableObject {
             Keys.toneBassDB: 0.0,
             Keys.toneTrebleDB: 0.0,
             Keys.showSpectrumAnalyzer: true,
+            Keys.showPreEQSpectrum: false,
+            Keys.showSpectrumPeakHold: true,
+            Keys.showTargetCurve: false,
+            Keys.showPhaseResponse: false,
             Keys.showABGhostCurve: true,
+            Keys.abEqualLoudnessMatch: true,
+            Keys.firConvolutionEnabled: false,
+            Keys.firConvolutionPath: "",
+            Keys.firConvolutionMix: 1.0,
             Keys.smoothFadeEnabled: true,
             Keys.localAPIEnabled: false,
             Keys.localAPIPort: 26538,
@@ -302,7 +326,16 @@ final class AppSettings: ObservableObject {
         self.toneBassDB = min(max(defaults.double(forKey: Keys.toneBassDB), -6.0), 6.0)
         self.toneTrebleDB = min(max(defaults.double(forKey: Keys.toneTrebleDB), -6.0), 6.0)
         self.showSpectrumAnalyzer = defaults.bool(forKey: Keys.showSpectrumAnalyzer)
+        self.showPreEQSpectrum = defaults.bool(forKey: Keys.showPreEQSpectrum)
+        self.showSpectrumPeakHold = defaults.bool(forKey: Keys.showSpectrumPeakHold)
+        self.showTargetCurve = defaults.bool(forKey: Keys.showTargetCurve)
+        self.showPhaseResponse = defaults.bool(forKey: Keys.showPhaseResponse)
         self.showABGhostCurve = defaults.bool(forKey: Keys.showABGhostCurve)
+        self.abEqualLoudnessMatch = defaults.bool(forKey: Keys.abEqualLoudnessMatch)
+        self.firConvolutionEnabled = defaults.bool(forKey: Keys.firConvolutionEnabled)
+        self.firConvolutionPath = defaults.string(forKey: Keys.firConvolutionPath) ?? ""
+        let firMix = defaults.double(forKey: Keys.firConvolutionMix)
+        self.firConvolutionMix = (firMix >= 0.0 && firMix <= 1.0) ? firMix : 1.0
         self.smoothFadeEnabled = defaults.bool(forKey: Keys.smoothFadeEnabled)
         self.localAPIEnabled = defaults.bool(forKey: Keys.localAPIEnabled)
         let p = defaults.integer(forKey: Keys.localAPIPort)

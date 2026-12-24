@@ -866,20 +866,24 @@ enum YTMBridgeScripts {
         },
         setVolume: function(percent) {
           const clamped = Math.max(0, Math.min(100, Number(percent)));
-          const bar = getPlayerBar();
-          const slider = bar && bar.querySelector('#volume-slider');
-          if (slider) {
-            slider.value = clamped;
-            slider.dispatchEvent(new Event('value-change', { bubbles: true }));
-            slider.dispatchEvent(new Event('change', { bubbles: true }));
-            slider.dispatchEvent(new Event('immediate-value-change', { bubbles: true }));
-          }
+          // Update actual WebKit media element FIRST for instant 0ms audio gain response
           const v = getVideo();
           if (v) {
             v.volume = clamped / 100;
             if (clamped > 0 && v.muted) v.muted = false;
           }
-          setTimeout(() => emitState(true), 100);
+          // Sync YouTube Music's Polymer slider without spamming redundant events
+          const bar = getPlayerBar();
+          const slider = bar && bar.querySelector('#volume-slider');
+          if (slider && Math.abs((Number(slider.value) || 0) - clamped) >= 0.5) {
+            slider.value = clamped;
+            slider.dispatchEvent(new Event('immediate-value-change', { bubbles: true }));
+          }
+          clearTimeout(window.__ytmVolSyncTimer);
+          window.__ytmVolSyncTimer = setTimeout(() => {
+            if (slider) slider.dispatchEvent(new Event('change', { bubbles: true }));
+            emitState(true);
+          }, 120);
         },
         toggleMute: function() {
           const bar = getPlayerBar();

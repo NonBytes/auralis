@@ -45,7 +45,15 @@ struct AppBackupPayload: Codable {
     var toneBassDB: Double
     var toneTrebleDB: Double
     var showSpectrumAnalyzer: Bool
+    var showPreEQSpectrum: Bool?
+    var showSpectrumPeakHold: Bool?
+    var showTargetCurve: Bool?
+    var showPhaseResponse: Bool?
     var showABGhostCurve: Bool?
+    var abEqualLoudnessMatch: Bool?
+    var firConvolutionEnabled: Bool?
+    var firConvolutionPath: String?
+    var firConvolutionMix: Double?
     var smoothFadeEnabled: Bool?
     var localAPIEnabled: Bool?
     var localAPIPort: Int?
@@ -69,6 +77,7 @@ struct AppBackupPayload: Codable {
     var slotAProfile: PEQProfile
     var slotBProfile: PEQProfile
     var deviceBindings: [String: DevicePEQBinding]
+    var appBindings: [String: AppPEQBinding]?
 
     // Listening History
     var listeningEvents: [ListeningPlayEvent]
@@ -135,7 +144,15 @@ enum AppBackupManager {
             toneBassDB: settings.toneBassDB,
             toneTrebleDB: settings.toneTrebleDB,
             showSpectrumAnalyzer: settings.showSpectrumAnalyzer,
+            showPreEQSpectrum: settings.showPreEQSpectrum,
+            showSpectrumPeakHold: settings.showSpectrumPeakHold,
+            showTargetCurve: settings.showTargetCurve,
+            showPhaseResponse: settings.showPhaseResponse,
             showABGhostCurve: settings.showABGhostCurve,
+            abEqualLoudnessMatch: settings.abEqualLoudnessMatch,
+            firConvolutionEnabled: settings.firConvolutionEnabled,
+            firConvolutionPath: settings.firConvolutionPath,
+            firConvolutionMix: settings.firConvolutionMix,
             smoothFadeEnabled: settings.smoothFadeEnabled,
             localAPIEnabled: settings.localAPIEnabled,
             localAPIPort: settings.localAPIPort,
@@ -155,6 +172,7 @@ enum AppBackupManager {
             slotAProfile: peqStore.slotAProfile,
             slotBProfile: peqStore.slotBProfile,
             deviceBindings: peqStore.deviceBindings,
+            appBindings: peqStore.appBindings,
             listeningEvents: statsService.events
         )
 
@@ -234,7 +252,15 @@ enum AppBackupManager {
             settings.toneBassDB = payload.toneBassDB
             settings.toneTrebleDB = payload.toneTrebleDB
             settings.showSpectrumAnalyzer = payload.showSpectrumAnalyzer
+            if let v = payload.showPreEQSpectrum { settings.showPreEQSpectrum = v }
+            if let v = payload.showSpectrumPeakHold { settings.showSpectrumPeakHold = v }
+            if let v = payload.showTargetCurve { settings.showTargetCurve = v }
+            if let v = payload.showPhaseResponse { settings.showPhaseResponse = v }
             if let ghost = payload.showABGhostCurve { settings.showABGhostCurve = ghost }
+            if let v = payload.abEqualLoudnessMatch { settings.abEqualLoudnessMatch = v }
+            if let v = payload.firConvolutionEnabled { settings.firConvolutionEnabled = v }
+            if let v = payload.firConvolutionPath { settings.firConvolutionPath = v }
+            if let v = payload.firConvolutionMix { settings.firConvolutionMix = min(max(v, 0.0), 1.0) }
             if let fade = payload.smoothFadeEnabled { settings.smoothFadeEnabled = fade }
             if let api = payload.localAPIEnabled { settings.localAPIEnabled = api }
             if let port = payload.localAPIPort, port >= 1024 && port <= 65535 { settings.localAPIPort = port }
@@ -255,7 +281,8 @@ enum AppBackupManager {
                 customProfiles: payload.customProfiles,
                 slotA: payload.slotAProfile,
                 slotB: payload.slotBProfile,
-                bindings: payload.deviceBindings
+                bindings: payload.deviceBindings,
+                appBindings: payload.appBindings
             )
             statsService.replaceAllEvents(payload.listeningEvents)
 

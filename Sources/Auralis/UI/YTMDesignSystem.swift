@@ -582,8 +582,10 @@ struct YTMScrubberBar: View {
                                 return
                             }
                             let r = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+                            let target = r * clock.duration
+                            clock.currentTime = target
                             isScrubbing = false
-                            onSeek(r * clock.duration)
+                            onSeek(target)
                         }
                 )
             }

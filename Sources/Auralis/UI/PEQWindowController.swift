@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor
 final class PEQWindowController: NSWindowController, NSWindowDelegate {
+    private let peqStore: PEQStore
     private let dspService: NativeAudioDSPService
     private let makeRootView: () -> PEQStudioView
 
@@ -15,6 +16,7 @@ final class PEQWindowController: NSWindowController, NSWindowDelegate {
         testToneGenerator: TestToneGeneratorService,
         onOpenPermissions: @escaping () -> Void
     ) {
+        self.peqStore = peqStore
         self.dspService = dspService
         self.makeRootView = {
             PEQStudioView(
@@ -29,13 +31,13 @@ final class PEQWindowController: NSWindowController, NSWindowDelegate {
         }
 
         let window = EscClosableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 880, height: 820),
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 840),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Audio & Parametric EQ Studio"
-        window.minSize = NSSize(width: 840, height: 760)
+        window.minSize = NSSize(width: 900, height: 760)
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -65,6 +67,7 @@ final class PEQWindowController: NSWindowController, NSWindowDelegate {
 
     func toggle() {
         if window?.isVisible == true {
+            peqStore.clearSolo()
             dspService.isMeteringVisible = false
             window?.orderOut(nil)
             unmountContent()
@@ -74,6 +77,7 @@ final class PEQWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        peqStore.clearSolo()
         dspService.isMeteringVisible = false
         unmountContent()
     }
