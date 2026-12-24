@@ -43,6 +43,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var externalDeckView: NSView?
     private var webFocusTask: Task<Void, Never>?
     private let ytmDSPBarHeight: CGFloat = 76
+    private let sourceSelection: ToolbarSourceSelection
     private var backButton: NSButton?
     private var forwardButton: NSButton?
     private var reloadButton: NSButton?
@@ -81,6 +82,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         self.dspService = dspService
         self.externalBridge = externalBridge
         self.router = router
+        self.sourceSelection = ToolbarSourceSelection(selected: settings.activeMusicSource)
         self.onToggleMiniPlayer = onToggleMiniPlayer
         self.onTogglePEQ = onTogglePEQ
         self.onToggleLyrics = onToggleLyrics
@@ -218,8 +220,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             .store(in: &cancellables)
 
         settings.$activeMusicSource
+            .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] source in self?.applyActiveMusicSourceUI(source) }
+            .sink { [weak self] source in
+                guard let self else { return }
+                if self.sourceSelection.selected != source {
+                    self.sourceSelection.selected = source
+                }
+                self.applyActiveMusicSourceUI(source)
+            }
             .store(in: &cancellables)
 
         Publishers.CombineLatest(playbackState.$title, playbackState.$isPlaying)
@@ -497,7 +506,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             item.view = btn
             item.label = "Home"
         case ToolbarID.sourceSwitcher:
-            let hosting = NonDraggableHostingView(rootView: ToolbarSourceSwitcherView(settings: settings))
+            let hosting = NonDraggableHostingView(
+                rootView: ToolbarSourceSwitcherView(
+                    selection: sourceSelection,
+                    onSelect: { [weak settings] target in
+                        if settings?.activeMusicSource != target {
+                            settings?.activeMusicSource = target
+                        }
+                    }
+                )
+            )
             hosting.translatesAutoresizingMaskIntoConstraints = false
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
@@ -510,13 +528,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             item.toolTip = "Switch Music Source (⌥⌘1 / ⌥⌘2 / ⌥⌘3)"
         case ToolbarID.transportControls:
             let hosting = NonDraggableHostingView(
-                rootView: ToolbarTransportControlsView(router: router, settings: settings)
+                rootView: ToolbarTransportControlsView(
+                    router: router,
+                    settings: settings,
+                    totalWidth: ToolbarTransportControlsView.defaultWidth
+                )
             )
             hosting.translatesAutoresizingMaskIntoConstraints = false
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
             NSLayoutConstraint.activate([
-                hosting.widthAnchor.constraint(equalToConstant: 306),
+                hosting.widthAnchor.constraint(equalToConstant: ToolbarTransportControlsView.defaultWidth),
                 hosting.heightAnchor.constraint(equalToConstant: 26)
             ])
             item.view = hosting
@@ -616,18 +638,31 @@ private final class HitSafeHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
+/// Isolated single-property model so `ToolbarSourceSwitcherView` never re-renders
+/// when unrelated `AppSettings` properties (sliders, DSP toggles, prefs) change.
+@MainActor
+private final class ToolbarSourceSelection: ObservableObject {
+    @Published var selected: MusicSource
+
+    init(selected: MusicSource) {
+        self.selected = selected
+    }
+}
+
 /// Instant mouse-down toolbar source switcher with 0.4s settle debounce:
 /// the red pill responds immediately at 0ms on every click, while the actual page switch
 /// commits once after 0.4s of no further tab clicks — eliminating all rapid-click thrashing.
 private struct ToolbarSourceSwitcherView: View {
-    @ObservedObject var settings: AppSettings
+    @ObservedObject var selection: ToolbarSourceSelection
+    let onSelect: (MusicSource) -> Void
     @State private var visualSelection: MusicSource
     @State private var lastTapTime: Date = .distantPast
     @State private var commitTask: Task<Void, Never>?
 
-    init(settings: AppSettings) {
-        self.settings = settings
-        self._visualSelection = State(initialValue: settings.activeMusicSource)
+    init(selection: ToolbarSourceSelection, onSelect: @escaping (MusicSource) -> Void) {
+        self.selection = selection
+        self.onSelect = onSelect
+        self._visualSelection = State(initialValue: selection.selected)
     }
 
     var body: some View {
@@ -669,7 +704,7 @@ private struct ToolbarSourceSwitcherView: View {
         .background(Color.primary.opacity(0.07))
         .clipShape(Capsule())
         .frame(width: 252, height: 26)
-        .onChange(of: settings.activeMusicSource) { _, newSource in
+        .onChange(of: selection.selected) { _, newSource in
             // Keep pill synced when switched via shortcuts (⌥⌘1/2/3), Menu Bar, ⌘K, or Auto-Follow
             commitTask?.cancel()
             commitTask = nil
@@ -686,9 +721,7 @@ private struct ToolbarSourceSwitcherView: View {
         commitTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
-            if settings.activeMusicSource != target {
-                settings.activeMusicSource = target
-            }
+            onSelect(target)
         }
     }
 }
@@ -696,8 +729,12 @@ private struct ToolbarSourceSwitcherView: View {
 /// Compact Toolbar Now-Playing + Transport Pill (`● App · Track` + `⏮ ⏸ ⏭ | 🔊`)
 /// separated cleanly from the tab switcher, always controlling whichever app is actively playing.
 private struct ToolbarTransportControlsView: View {
+    static let defaultWidth: CGFloat = 400
+    private static let leadingGap: CGFloat = 14
+
     @ObservedObject var router: PlaybackRouter
     let settings: AppSettings
+    let totalWidth: CGFloat
 
     private var targetName: String { router.liveControllingSource.displayName }
     private var targetShort: String { router.liveControllingSource.shortName }
@@ -705,7 +742,7 @@ private struct ToolbarTransportControlsView: View {
     var body: some View {
         HStack(spacing: 0) {
             // Crisp visual breathing space between Source Switcher and Transport Block
-            Color.clear.frame(width: 14, height: 1)
+            Color.clear.frame(width: Self.leadingGap, height: 1)
 
             HStack(spacing: 4) {
                 // Now-playing app + track info badge — click to jump straight to that app's tab
@@ -815,10 +852,10 @@ private struct ToolbarTransportControlsView: View {
                 .help("\(router.liveIsMuted ? "Unmute" : "Mute") \(targetName)")
             }
             .padding(.horizontal, 6)
-            .frame(width: 292, height: 26)
+            .frame(width: totalWidth - Self.leadingGap, height: 26)
             .background(Color.primary.opacity(0.07))
             .clipShape(Capsule())
         }
-        .frame(width: 306, height: 26)
+        .frame(width: totalWidth, height: 26)
     }
 }

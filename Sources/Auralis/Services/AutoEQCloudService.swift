@@ -171,9 +171,9 @@ final class AutoEQCloudService: ObservableObject {
     nonisolated private static func parseIndexMarkdown(_ markdown: String) -> [AutoEQEntry] {
         // Format: - [Headphone Name](./source/form-factor/EncodedName) by SourceName
         var results: [AutoEQEntry] = []
-        results.reserveCapacity(5200)
+        results.reserveCapacity(9000)
 
-        for rawLine in markdown.components(separatedBy: .newlines) {
+        for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: true) {
             guard rawLine.hasPrefix("- [") else { continue }
             guard let midRange = rawLine.range(of: "](./") else { continue }
 
@@ -182,7 +182,7 @@ final class AutoEQCloudService: ObservableObject {
             guard let closeRange = rawLine.range(of: ") by ", range: afterPathStart..<rawLine.endIndex) else { continue }
 
             let relPath = String(rawLine[afterPathStart..<closeRange.lowerBound])
-            let sourceRaw = String(rawLine[closeRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let sourceRaw = rawLine[closeRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
 
             let lowerPath = relPath.lowercased()
             let form: String
@@ -197,7 +197,7 @@ final class AutoEQCloudService: ObservableObject {
             }
 
             // Extract clean short source name (before " on ")
-            let shortSource = sourceRaw.components(separatedBy: " on ").first ?? sourceRaw
+            let shortSource = sourceRaw.range(of: " on ").map { String(sourceRaw[..<$0.lowerBound]) } ?? sourceRaw
             results.append(AutoEQEntry(
                 id: relPath,
                 name: name,

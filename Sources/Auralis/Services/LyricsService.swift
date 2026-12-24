@@ -111,7 +111,10 @@ final class LyricsService: ObservableObject {
                       let decoded = try? JSONDecoder().decode([String: DiskLyricEntry].self, from: data) else { return }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
-                    self.diskCache = decoded
+                    // Merge so entries fetched during startup are never overwritten
+                    for (k, v) in decoded where self.diskCache[k] == nil {
+                        self.diskCache[k] = v
+                    }
                 }
             }
         }
@@ -301,12 +304,15 @@ final class LyricsService: ObservableObject {
     private func scheduleDiskCacheSave() {
         diskSaveTask?.cancel()
         guard let url = Self.diskCacheURL else { return }
-        let snapshot = diskCache
-        diskSaveTask = Task.detached(priority: .utility) {
+        diskSaveTask = Task { [weak self] in
+            // Debounce before snapshotting so rapid track skips never copy the full cache
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
-            if let data = try? JSONEncoder().encode(snapshot) {
-                try? data.write(to: url, options: .atomic)
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.diskCache
+            Task.detached(priority: .utility) {
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: url, options: .atomic)
+                }
             }
         }
     }

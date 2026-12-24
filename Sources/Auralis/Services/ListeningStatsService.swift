@@ -817,6 +817,7 @@ final class ListeningStatsService: ObservableObject {
     }
 
     nonisolated static func recentUniqueTracks(from events: [ListeningPlayEvent], limit: Int = 12) -> [ListeningPlayEvent] {
+        guard limit > 0 else { return [] }
         var seen = Set<String>()
         var result: [ListeningPlayEvent] = []
         result.reserveCapacity(limit)
@@ -866,7 +867,7 @@ final class ListeningStatsService: ObservableObject {
     }
 
     nonisolated private static func csvEscape(_ value: String) -> String {
-        if value.contains(",") || value.contains("\"") || value.contains("\n") {
+        if value.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) {
             return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
         return value

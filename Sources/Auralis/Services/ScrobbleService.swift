@@ -9,6 +9,17 @@ final class ScrobbleService: ObservableObject {
     @Published private(set) var lastStatus: String = "Idle"
     @Published private(set) var scrobbledCount: Int = 0
 
+    nonisolated private static let userAgent: String = {
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2"
+        return "Auralis-macOS/\(ver)"
+    }()
+
+    nonisolated private static let formAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        return allowed
+    }()
+
     private let settings: AppSettings
 
     init(settings: AppSettings) {
@@ -23,17 +34,9 @@ final class ScrobbleService: ObservableObject {
         if settings.listenBrainzEnabled {
             let token = settings.listenBrainzToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
-                Task.detached(priority: .utility) { [weak self] in
+                Task { [weak self] in
                     let ok = await Self.submitListenBrainz(event: event, token: token)
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        if ok {
-                            self.scrobbledCount += 1
-                            self.lastStatus = "ListenBrainz ✓ \(title)"
-                        } else {
-                            self.lastStatus = "ListenBrainz failed"
-                        }
-                    }
+                    self?.recordResult(service: "ListenBrainz", title: title, ok: ok)
                 }
             }
         }
@@ -43,19 +46,20 @@ final class ScrobbleService: ObservableObject {
             let apiSecret = settings.lastFmApiSecret.trimmingCharacters(in: .whitespacesAndNewlines)
             let sessionKey = settings.lastFmSessionKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if !apiKey.isEmpty && !apiSecret.isEmpty && !sessionKey.isEmpty {
-                Task.detached(priority: .utility) { [weak self] in
+                Task { [weak self] in
                     let ok = await Self.submitLastFm(event: event, apiKey: apiKey, apiSecret: apiSecret, sessionKey: sessionKey)
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        if ok {
-                            self.scrobbledCount += 1
-                            self.lastStatus = "Last.fm ✓ \(title)"
-                        } else {
-                            self.lastStatus = "Last.fm failed"
-                        }
-                    }
+                    self?.recordResult(service: "Last.fm", title: title, ok: ok)
                 }
             }
+        }
+    }
+
+    private func recordResult(service: String, title: String, ok: Bool) {
+        if ok {
+            scrobbledCount += 1
+            lastStatus = "\(service) ✓ \(title)"
+        } else {
+            lastStatus = "\(service) failed"
         }
     }
 
@@ -90,7 +94,7 @@ final class ScrobbleService: ObservableObject {
         req.timeoutInterval = 12
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("Auralis-macOS/1.1", forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.httpBody = data
 
         guard let (_, resp) = try? await URLSession.shared.data(for: req),
@@ -105,8 +109,10 @@ final class ScrobbleService: ObservableObject {
     nonisolated static func lastFmSignature(params: [String: String], secret: String) -> String {
         let sorted = params.keys.sorted()
         var sigInput = ""
+        sigInput.reserveCapacity(sorted.count * 24 + secret.count)
         for k in sorted where k != "format" && k != "callback" {
-            sigInput += k + (params[k] ?? "")
+            sigInput += k
+            sigInput += params[k] ?? ""
         }
         sigInput += secret
         let digest = Insecure.MD5.hash(data: Data(sigInput.utf8))
@@ -134,12 +140,10 @@ final class ScrobbleService: ObservableObject {
         params["api_sig"] = lastFmSignature(params: params, secret: apiSecret)
         params["format"] = "json"
 
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&+=?")
         let formBody = params.keys.sorted().compactMap { k -> String? in
             guard let v = params[k],
-                  let ek = k.addingPercentEncoding(withAllowedCharacters: allowed),
-                  let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+                  let ek = k.addingPercentEncoding(withAllowedCharacters: formAllowed),
+                  let ev = v.addingPercentEncoding(withAllowedCharacters: formAllowed) else { return nil }
             return "\(ek)=\(ev)"
         }.joined(separator: "&")
 
@@ -147,7 +151,7 @@ final class ScrobbleService: ObservableObject {
         req.httpMethod = "POST"
         req.timeoutInterval = 12
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue("Auralis-macOS/1.1", forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.httpBody = Data(formBody.utf8)
 
         guard let (_, resp) = try? await URLSession.shared.data(for: req),
