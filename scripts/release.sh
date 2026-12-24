@@ -69,4 +69,5 @@ echo "  3. gh release create v${VERSION} \"$ZIP_PATH\" \"$DMG_PATH\" \"$DIST_DIR
 echo ""
 echo "Users can then install via Homebrew:"
 echo "  brew tap ${GITHUB_REPO} https://github.com/${GITHUB_REPO}"
+echo "  brew trust --cask nonbytes/auralis/auralis"
 echo "  brew install --cask auralis"

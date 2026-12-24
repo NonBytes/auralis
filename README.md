@@ -58,6 +58,7 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
 
 ```bash
 brew tap NonBytes/auralis https://github.com/NonBytes/auralis
+brew trust --cask nonbytes/auralis/auralis
 brew install --cask auralis
 ```
 
