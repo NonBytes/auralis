@@ -1,0 +1,190 @@
+import XCTest
+import Foundation
+import AVFoundation
+@testable import Auralis
+
+final class PEQAndDSPTests: XCTestCase {
+    func testLegacyPEQBandDecodesDefaults() throws {
+        let json = """
+        {"id":"10000000-0000-0000-0000-000000000099","enabled":true,"type":"PK","frequency":1000,"gain":3.5,"q":1.2}
+        """.data(using: .utf8)!
+        let band = try JSONDecoder().decode(PEQBand.self, from: json)
+        XCTAssertEqual(band.slope, 12)
+        XCTAssertEqual(band.channel, .stereo)
+        XCTAssertEqual(band.dynamicRangeDB, 0.0)
+        XCTAssertEqual(band.dynamicThresholdDB, -18.0)
+    }
+
+    func testEnhancedEqualizerAPOParserAndRoundTrip() {
+        let apoText = """
+        Preamp: -4.2 dB
+        # Comment line
+        Channel: L
+        Filter 1: ON PK Fc 1.5 kHz Gain +3.0 dB BW Oct 1.0
+        Filter 2: OFF
+        Filter 3: OFF NO Fc 60 Hz Q 8.0
+        Channel: R
+        Filter 4: ON LSC Fc 105 Hz Gain 5.0 dB S 0.71
+        # Auralis-Slope: 24
+        Filter 5: ON HPF Fc 40 Hz Q 0.71
+        Channel: M
+        Filter 6: ON BP Fc 1000 Hz Q 2.0
+        Channel: S
+        Filter 7: ON AP Fc 500 Hz Q 1.0
+        """
+        guard let parsed = PEQProfile.parseEqualizerAPO(apoText, name: "Test") else {
+            XCTFail("Failed to parse valid EqualizerAPO text")
+            return
+        }
+        XCTAssertEqual(parsed.preamp, -4.2, accuracy: 0.01)
+        XCTAssertEqual(parsed.bands.count, 6)
+        XCTAssertEqual(parsed.bands[0].frequency, 1500, accuracy: 0.1)
+        XCTAssertEqual(parsed.bands[0].q, 1.414, accuracy: 0.02)
+        XCTAssertEqual(parsed.bands[0].channel, .left)
+        XCTAssertFalse(parsed.bands[1].enabled)
+        XCTAssertEqual(parsed.bands[1].type, .notch)
+        XCTAssertEqual(parsed.bands[2].channel, .right)
+        XCTAssertEqual(parsed.bands[2].type, .lowShelf)
+        XCTAssertEqual(parsed.bands[3].type, .highPass)
+        XCTAssertEqual(parsed.bands[3].slope, 24)
+        XCTAssertEqual(parsed.bands[4].channel, .mid)
+        XCTAssertEqual(parsed.bands[4].type, .bandPass)
+        XCTAssertEqual(parsed.bands[5].channel, .side)
+        XCTAssertEqual(parsed.bands[5].type, .allPass)
+
+        let exported = parsed.exportEqualizerAPO()
+        let reparsed = PEQProfile.parseEqualizerAPO(exported, name: "RoundTrip")
+        XCTAssertEqual(reparsed?.bands.count, parsed.bands.count)
+        XCTAssertEqual(reparsed?.bands[3].slope, 24)
+        XCTAssertEqual(reparsed?.bands[4].channel, .mid)
+        XCTAssertEqual(reparsed?.bands[5].channel, .side)
+    }
+
+    func testSampleRatePreampHeadroomAndMultiSlope() {
+        let hotProfile = PEQProfile(
+            name: "Hot",
+            preamp: 0.0,
+            bands: [PEQBand(type: .peaking, frequency: 1000, gain: 6.0, q: 1.0)]
+        )
+        let rec48 = hotProfile.recommendedPreamp(sampleRate: 48_000)
+        let rec96 = hotProfile.recommendedPreamp(sampleRate: 96_000)
+        XCTAssertTrue(rec48 < -5.8 && rec48 > -6.6)
+        XCTAssertTrue(rec96 < -5.8 && rec96 > -6.6)
+        XCTAssertGreaterThan(hotProfile.headroomOvershootDB(sampleRate: 48_000), 5.5)
+
+        let flat = PEQProfile(name: "Flat", preamp: 0, bands: [])
+        let loud = PEQProfile(name: "Loud", preamp: 4.0, bands: [])
+        XCTAssertEqual(loud.estimatedLoudnessDB() - flat.estimatedLoudnessDB(), 4.0, accuracy: 0.05)
+
+        let hpf12 = PEQBand(type: .highPass, frequency: 200, gain: 0, q: 0.707, slope: 12)
+        let hpf24 = PEQBand(type: .highPass, frequency: 200, gain: 0, q: 0.707, slope: 24)
+        let tbl = BiquadFrequencyTable.table180(forSampleRate: 48_000)
+        let lowSample = tbl.first { $0.freq >= 50 }!
+        let m12 = hpf12.magnitudeDB(coeffs: hpf12.coefficients(), sample: lowSample)
+        let m24 = hpf24.magnitudeDB(coeffs: hpf24.coefficients(), sample: lowSample)
+        XCTAssertEqual(m24, 2.0 * m12, accuracy: 0.01)
+
+        XCTAssertEqual(HarmanTargetCurve.db(at: 1000), 0.0, accuracy: 0.01)
+        XCTAssertGreaterThan(HarmanTargetCurve.db(at: 60), 4.0)
+    }
+
+    func testAutoEQMatcherConverges() {
+        let measLines = (0..<60).map { i -> String in
+            let f = 20.0 * pow(1000.0, Double(i) / 59.0)
+            let bump = 6.0 * exp(-pow(log2(f / 300.0) / 0.4, 2))
+            let dip = -5.0 * exp(-pow(log2(f / 3000.0) / 0.5, 2))
+            return String(format: "%.1f, %.2f", f, HarmanTargetCurve.db(at: f) + bump + dip)
+        }.joined(separator: "\n")
+
+        let pts = AutoEQMatcher.parseFRMeasurement(measLines)
+        XCTAssertEqual(pts.count, 60)
+
+        guard let result = AutoEQMatcher.matchCurve(measuredPoints: pts, target: .harmanOE, bandCount: 8, sampleRate: 48_000) else {
+            XCTFail("AutoEQMatcher returned nil")
+            return
+        }
+        XCTAssertLessThan(result.rmsErrorAfterDB, result.rmsErrorBeforeDB * 0.4)
+    }
+
+    func testFIRConvolutionUnitImpulseUnityGain() throws {
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auralis-unit-impulse-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let sr = 48_000.0
+        let format = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2)!
+        let irBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+        irBuf.frameLength = 1024
+        irBuf.floatChannelData![0][0] = 1.0
+        irBuf.floatChannelData![1][0] = 1.0
+
+        do {
+            let fileSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sr,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+            let outFile = try AVAudioFile(forWriting: tmpURL, settings: fileSettings)
+            try outFile.write(from: irBuf)
+        }
+
+        let fir = FIRConvolutionEngine()
+        let meta = try fir.loadImpulseResponse(from: tmpURL, targetSampleRate: sr)
+        XCTAssertEqual(meta.tapCount, 1024)
+        XCTAssertTrue(fir.applyPendingIRIfNeeded())
+
+        var inputs = [Double](repeating: 0, count: 2048)
+        var maxErr = 0.0
+        for n in 0..<2048 {
+            let s = 0.5 * sin(2.0 * Double.pi * 1000.0 * Double(n) / sr)
+            inputs[n] = s
+            var l = s
+            var r = s
+            fir.processSample(xL: &l, xR: &r)
+            if n >= 1024 {
+                maxErr = max(maxErr, abs(l - inputs[n - 512]))
+            }
+        }
+        XCTAssertLessThan(maxErr, 0.002)
+    }
+
+    func testCloudSyncMergeIsConflictFree() {
+        let now = Date()
+        let earlier = now.addingTimeInterval(-60)
+
+        let pLocal = PEQProfile(name: "HD 800 S", preamp: -4.0, bands: [PEQBand(frequency: 100, gain: 2, q: 1)], isBuiltIn: false)
+        let pRemoteNew = PEQProfile(name: "HD 800 S", preamp: -5.5, bands: [PEQBand(frequency: 100, gain: 4, q: 1)], isBuiltIn: false)
+        let pRemoteOnly = PEQProfile(name: "AirPods Pro", preamp: -2.0, bands: [], isBuiltIn: false)
+
+        let sharedID = UUID()
+        let ev1 = ListeningPlayEvent(id: sharedID, videoId: "abc", title: "Song A", artist: "Artist", album: "", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: earlier)
+        let evDup = ListeningPlayEvent(id: UUID(), videoId: "abc", title: "Song A", artist: "Artist", album: "", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: earlier.addingTimeInterval(2))
+        let ev2 = ListeningPlayEvent(id: UUID(), videoId: "def", title: "Song B", artist: "Artist", album: "", artworkURL: "", durationSeconds: 210, listenedSeconds: 200, playedAt: now)
+
+        let local = CloudSyncPayload(
+            updatedAt: earlier,
+            customProfiles: [pLocal],
+            deviceBindings: ["dev1": DevicePEQBinding(deviceUID: "dev1", deviceName: "DAC", profileID: pLocal.id, profileName: pLocal.name)],
+            appBindings: [:],
+            listeningEvents: [ev1]
+        )
+        let remote = CloudSyncPayload(
+            updatedAt: now,
+            customProfiles: [pRemoteNew, pRemoteOnly],
+            deviceBindings: [:],
+            appBindings: ["spotify": AppPEQBinding(sourceID: "spotify", appName: "Spotify", profileID: pRemoteOnly.id, profileName: pRemoteOnly.name)],
+            listeningEvents: [ev1, evDup, ev2]
+        )
+
+        let merged = CloudSyncService.merge(local: local, remote: remote)
+        XCTAssertEqual(merged.customProfiles.count, 2)
+        XCTAssertEqual(merged.customProfiles.first { $0.name == "HD 800 S" }?.preamp, -5.5)
+        XCTAssertEqual(merged.deviceBindings.count, 1)
+        XCTAssertEqual(merged.appBindings.count, 1)
+        XCTAssertEqual(merged.listeningEvents.count, 2) // ev1 + ev2 (evDup deduped)
+    }
+}

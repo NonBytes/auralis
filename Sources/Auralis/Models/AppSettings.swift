@@ -72,6 +72,9 @@ final class AppSettings: ObservableObject {
         static let firConvolutionEnabled = "firConvolutionEnabled"
         static let firConvolutionPath = "firConvolutionPath"
         static let firConvolutionMix = "firConvolutionMix"
+        static let cloudSyncEnabled = "cloudSyncEnabled"
+        static let cloudSyncFolderPath = "cloudSyncFolderPath"
+        static let cloudSyncFolderBookmark = "cloudSyncFolderBookmark"
         static let smoothFadeEnabled = "smoothFadeEnabled"
         static let localAPIEnabled = "localAPIEnabled"
         static let localAPIPort = "localAPIPort"
@@ -145,6 +148,12 @@ final class AppSettings: ObservableObject {
     @Published var firConvolutionEnabled: Bool { didSet { defaults.set(firConvolutionEnabled, forKey: Keys.firConvolutionEnabled) } }
     @Published var firConvolutionPath: String { didSet { defaults.set(firConvolutionPath, forKey: Keys.firConvolutionPath) } }
     @Published var firConvolutionMix: Double { didSet { defaults.set(firConvolutionMix, forKey: Keys.firConvolutionMix) } }
+    @Published var cloudSyncEnabled: Bool { didSet { defaults.set(cloudSyncEnabled, forKey: Keys.cloudSyncEnabled) } }
+    @Published var cloudSyncFolderPath: String { didSet { defaults.set(cloudSyncFolderPath, forKey: Keys.cloudSyncFolderPath) } }
+    var cloudSyncFolderBookmark: Data {
+        get { defaults.data(forKey: Keys.cloudSyncFolderBookmark) ?? Data() }
+        set { defaults.set(newValue, forKey: Keys.cloudSyncFolderBookmark) }
+    }
     @Published var smoothFadeEnabled: Bool { didSet { defaults.set(smoothFadeEnabled, forKey: Keys.smoothFadeEnabled) } }
     @Published var localAPIEnabled: Bool { didSet { defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled) } }
     @Published var localAPIPort: Int { didSet { defaults.set(localAPIPort, forKey: Keys.localAPIPort) } }
@@ -255,6 +264,8 @@ final class AppSettings: ObservableObject {
             Keys.firConvolutionEnabled: false,
             Keys.firConvolutionPath: "",
             Keys.firConvolutionMix: 1.0,
+            Keys.cloudSyncEnabled: false,
+            Keys.cloudSyncFolderPath: "",
             Keys.smoothFadeEnabled: true,
             Keys.localAPIEnabled: false,
             Keys.localAPIPort: 26538,
@@ -336,6 +347,8 @@ final class AppSettings: ObservableObject {
         self.firConvolutionPath = defaults.string(forKey: Keys.firConvolutionPath) ?? ""
         let firMix = defaults.double(forKey: Keys.firConvolutionMix)
         self.firConvolutionMix = (firMix >= 0.0 && firMix <= 1.0) ? firMix : 1.0
+        self.cloudSyncEnabled = defaults.bool(forKey: Keys.cloudSyncEnabled)
+        self.cloudSyncFolderPath = defaults.string(forKey: Keys.cloudSyncFolderPath) ?? ""
         self.smoothFadeEnabled = defaults.bool(forKey: Keys.smoothFadeEnabled)
         self.localAPIEnabled = defaults.bool(forKey: Keys.localAPIEnabled)
         let p = defaults.integer(forKey: Keys.localAPIPort)

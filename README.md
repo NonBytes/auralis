@@ -33,18 +33,24 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
   - **Selected Apps Mode**: Routes YouTube Music, Spotify, Apple Music, plus any custom macOS apps you pick (Safari, Chrome, Arc, TIDAL, Qobuz, VLC, IINA, Discord, etc.).
   - **All Mac Audio (System-Wide DSP)**: Processes all macOS audio globally with optional per-app exclusions and automatic self-exclusion to guarantee zero feedback loops.
 - **Parametric EQ Studio**:
-  - Real-time 20 Hz – 20 kHz interactive frequency response curve with draggable nodes, Slot A/B comparison & Ghost Curve (`⌘B`), Auto-Preamp headroom protection, and quick Bass/Treble overlay shelves.
-  - **AutoEQ Cloud Browser**: Instant search & 1-click import across 8,850+ headphone/IEM correction profiles, plus batch folder `.txt` PEQ import.
-  - **Per-Device Auto-PEQ & Output Switcher**: Automatically applies your preferred EQ profile and saved volume whenever you switch headphones, DACs, or speakers.
+  - Up to **20 bands (24 cascaded stages)** with 8 filter types (`PK`, `LSQ`, `HSQ`, `LPF`, `HPF`, `BP`, `NO`, `AP`) and selectable **`12 / 24 / 48 dB/oct`** slopes on `LPF`/`HPF`.
+  - **Per-Channel & Mid/Side EQ (`L+R / L / R / M / S`)**: Independently sculpt stereo, left/right driver balance, center vocals (`Mid`), or width/ambience (`Side`) with color-coded curves and nodes.
+  - **Dynamic EQ (`D`)**: Per-band level-dependent compression/expansion (`-12` to `+12 dB` range, `-48` to `0 dBFS` threshold) with real-time band-pass sidechain detection.
+  - **Linear-Phase FIR / Convolution (`FIR`)**: Real-time Uniform Partitioned Overlap-Save FFT engine (`vDSP_fft_zrip`, up to **8,192 taps** at zero audio-thread allocations) supporting `.wav`, `.aif`, and `.flac` impulse responses with waveform preview, auto-resampling, and Wet/Dry mix.
+  - **Auto-EQ Curve Matcher (`Match`)**: Greedy peaking-filter optimizer + coordinate-descent refinement that fits EQ bands directly from measured FR CSV/TXT data (REW / squig.link) against `Harman Over-Ear 2018`, `Flat`, or `Warm Tilt` targets.
+  - **Interactive Pro Graph**: Draggable nodes (`⌥-Drag` or scroll wheel for Q, double-click empty space to add a band), hover `Hz / dB` readout, **Pre-EQ & Post-EQ FFT**, **Peak Hold**, **Harman target overlay**, **Phase response (`±180°`)**, Slot A/B ghost curve (`⌘B`), live DAC sample-rate math, click-to-type numeric inputs, **Undo/Redo (`⌘Z` / `⇧⌘Z`)**, **Solo Band (`S`)**, headroom peak warning badge, **Equal-Loudness A/B Match (`EQ-L`)**, and **Drag & Drop `.txt`** import.
+  - **AutoEQ Cloud Browser**: Instant search, **mini curve preview before applying**, and 1-click import across 8,850+ headphone/IEM correction profiles, plus batch folder `.txt` import, rename/duplicate/export `.txt`, and Menu Bar quick switcher.
+  - **Per-Device & Per-App Auto-PEQ Bindings**: Automatically applies your preferred EQ profile whenever you switch output devices, Hub sources (YouTube Music / Spotify / Apple Music), or external macOS apps (Chrome, VLC, TIDAL, etc.).
 - **64-bit Binaural Spatial Audio**: `Off | Studio | Cinema | Concert` modes with `Depth` plus 5 fine-tuning parameters (`Room Size`, `Stage Width`, `Decay / Air`, `Wall Damping`, `Vocal Focus`).
-- **Audiophile Toolkit**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator, and Double-Blind ABX Listening Test.
+- **Audiophile Toolkit**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator (**with optional Process Through Active PEQ** & safety limiter), and Double-Blind ABX Listening Test (with **Equal-Loudness Match**).
+- **Zero-Lag Controls**: Instant 0 ms optimistic Volume & Seek updates with precompiled AppleScript subroutines on a dedicated `userInteractive` queue for Spotify & Apple Music, plus throttled media-first JS updates for YouTube Music.
 
 ### Immersive Playback, Analytics & Productivity
 - **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, and Recently Played.
 - **Synced Lyrics (`⇧⌘K`) & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with per-track sync offset and optional Romaji transliteration; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
 - **Notch / Top-Bar Dynamic HUD & Mini Player (`⇧⌘M`)**: Sleek floating artwork/track HUD, borderless PiP Mini Player, and Menu Bar Popover controller.
 - **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer, sleep timer with smooth 4.5s fade-out, and section A-B looping.
-- **Power User Essentials**: Spotlight-style Command Palette (`⌘K`), SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, Full JSON Backup & Restore, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
+- **Power User Essentials**: Spotlight-style Command Palette (`⌘K`), SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, **iCloud Drive / Folder Sync** (conflict-free cross-Mac sync for PEQ profiles, bindings & stats — no paid Developer ID required), Full JSON Backup & Restore, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
 
 ---
 
@@ -100,6 +106,9 @@ cd auralis
 
 # Or build, install to /Applications/Auralis.app, and launch
 ./scripts/build-app.sh --install --open
+
+# Run unit tests (PEQ parser, math, FIR unity-gain, AutoEQMatcher, Cloud Sync merge)
+swift test
 ```
 
 ---
@@ -133,6 +142,11 @@ curl -s http://127.0.0.1:26538/api/status
 | `GET /api/source?app=youtubeMusic\|spotify\|appleMusic` | Switch active music app |
 | `GET /api/peq/toggle` \| `/api/peq/slot?slot=A\|B` | Toggle PEQ or switch comparison slot |
 | `GET /api/peq/profile?name=<query>` \| `/api/profiles` | Activate or list PEQ profiles |
+| `GET /api/peq/preamp?value=-4.5\|auto=true` | Set preamp dB or apply recommended Auto-Preamp |
+| `GET /api/peq/headroom` | Check `maxPeakDB`, `overshootDB`, and recommended preamp at live DAC rate |
+| `GET /api/peq/solo?band=1\|clear=true` | Solo a 1-based band (band-pass audition) or clear solo |
+| `GET /api/peq/fir?enabled=true\|false&mix=0..1` | Toggle FIR convolution and adjust Wet/Dry mix |
+| `GET /api/peq/bindings` | List per-device and per-app PEQ bindings |
 | `GET /api/spatial?mode=off\|studio\|cinema\|concert` | Set Binaural Spatial Audio mode |
 | `GET /api/dsp/scope?mode=selectedApps\|systemWide` | Switch DSP audio routing scope |
 
@@ -166,6 +180,8 @@ curl -s http://127.0.0.1:26538/api/status
 | Next / Previous Track | `⌃⌥→` / `⌃⌥←` |
 | Toggle Mini Player | `⌃⌥M` |
 | Show / Hide Main Window | `⌃⌥Y` |
+| Toggle PEQ ON / OFF | `⌃⌥E` |
+| Switch PEQ Slot (A ↔ B) | `⌃⌥S` |
 
 ---
 

@@ -32,6 +32,11 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Network")
             ]
+        ),
+        .testTarget(
+            name: "AuralisTests",
+            dependencies: ["Auralis"],
+            path: "Tests/AuralisTests"
         )
     ],
     swiftLanguageModes: [.v5]

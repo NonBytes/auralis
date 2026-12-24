@@ -330,18 +330,16 @@ final class FIRConvolutionEngine: @unchecked Sendable {
                     swap(&activeIRR, &pendingIRR)
                     hasPendingIRSwap = false
                 }
-                if countChanged || !activeEnabled {
-                    if countChanged {
-                        for p in fdlL { p.clear() }
-                        for p in fdlR { p.clear() }
-                        inRingL.initialize(repeating: 0)
-                        inRingR.initialize(repeating: 0)
-                        outBlockL.initialize(repeating: 0)
-                        outBlockR.initialize(repeating: 0)
-                        fdlIndex = 0
-                        blockPos = 0
-                        hasPrimedBlock = false
-                    }
+                if countChanged {
+                    for p in fdlL { p.clear() }
+                    for p in fdlR { p.clear() }
+                    inRingL.initialize(repeating: 0)
+                    inRingR.initialize(repeating: 0)
+                    outBlockL.initialize(repeating: 0)
+                    outBlockR.initialize(repeating: 0)
+                    fdlIndex = 0
+                    blockPos = 0
+                    hasPrimedBlock = false
                 }
                 hasPendingIR = false
             }

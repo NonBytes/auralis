@@ -215,6 +215,98 @@ final class LocalAPIServer: ObservableObject {
             }
             return (404, ["ok": false, "error": "Profile not found"])
 
+        case "/api/peq/preamp":
+            if query["auto"] == "true" || query["auto"] == "1" {
+                peqStore.applyAutoPreamp(sampleRate: dspService.liveSampleRate)
+                return (200, [
+                    "ok": true,
+                    "preamp": peqStore.activeProfile.preamp,
+                    "auto": true,
+                    "overshootDB": rounded2(peqStore.headroomOvershootDB(sampleRate: dspService.liveSampleRate))
+                ])
+            }
+            if let valStr = query["value"], let val = Double(valStr) {
+                peqStore.recordUndoCheckpoint(force: true)
+                peqStore.activeProfile.preamp = min(max(round(val * 10) / 10, -15), 15)
+                peqStore.notifyBandChanged()
+            }
+            return (200, [
+                "ok": true,
+                "preamp": peqStore.activeProfile.preamp,
+                "overshootDB": rounded2(peqStore.headroomOvershootDB(sampleRate: dspService.liveSampleRate))
+            ])
+
+        case "/api/peq/headroom":
+            let sr = dspService.liveSampleRate
+            let maxPeak = peqStore.activeProfile.maxPeakDB(sampleRate: sr)
+            let overshoot = peqStore.headroomOvershootDB(sampleRate: sr)
+            let recommended = peqStore.activeProfile.recommendedPreamp(sampleRate: sr)
+            return (200, [
+                "ok": true,
+                "sampleRate": Int(round(sr)),
+                "preampDB": peqStore.activeProfile.preamp,
+                "maxPeakDB": rounded2(maxPeak),
+                "overshootDB": rounded2(overshoot),
+                "recommendedPreampDB": recommended,
+                "hasWarning": overshoot > 0.25
+            ])
+
+        case "/api/peq/solo":
+            if query["clear"] == "true" || query["band"] == "0" || query["band"] == "off" {
+                peqStore.clearSolo()
+                return (200, ["ok": true, "soloBand": 0])
+            }
+            if let idxStr = query["band"], let oneBased = Int(idxStr) {
+                let idx = oneBased - 1
+                guard peqStore.activeProfile.bands.indices.contains(idx) else {
+                    return (404, ["ok": false, "error": "Band index out of range (1..\(peqStore.activeProfile.bands.count))"])
+                }
+                peqStore.soloBandID = peqStore.activeProfile.bands[idx].id
+                return (200, [
+                    "ok": true,
+                    "soloBand": oneBased,
+                    "frequency": peqStore.activeProfile.bands[idx].frequency
+                ])
+            }
+            return (200, ["ok": true, "soloBand": currentSoloBandIndex()])
+
+        case "/api/peq/fir":
+            if let enStr = query["enabled"]?.lowercased() {
+                if enStr == "true" || enStr == "1" {
+                    guard dspService.firMetadata != nil else {
+                        return (400, ["ok": false, "error": "No IR file loaded"])
+                    }
+                    settings.firConvolutionEnabled = true
+                } else if enStr == "false" || enStr == "0" {
+                    settings.firConvolutionEnabled = false
+                }
+            }
+            if let mixStr = query["mix"], let mix = Double(mixStr) {
+                settings.firConvolutionMix = min(max(round(mix * 100) / 100, 0.0), 1.0)
+            }
+            return (200, [
+                "ok": true,
+                "enabled": settings.firConvolutionEnabled && dspService.firMetadata != nil,
+                "mix": settings.firConvolutionMix,
+                "file": dspService.firMetadata?.fileName ?? "",
+                "tapCount": dspService.firMetadata?.tapCount ?? 0,
+                "sampleRate": dspService.firMetadata?.sampleRate ?? 0
+            ])
+
+        case "/api/peq/bindings":
+            let devs = peqStore.deviceBindings.values.map { [
+                "deviceUID": $0.deviceUID,
+                "deviceName": $0.deviceName,
+                "profile": peqStore.profileName(for: $0)
+            ] }
+            let apps = peqStore.appBindings.values.map { [
+                "sourceID": $0.sourceID,
+                "appName": $0.appName,
+                "isExternal": $0.isExternalBundle,
+                "profile": peqStore.profileName(for: $0.profileID, fallbackName: $0.profileName)
+            ] }
+            return (200, ["ok": true, "devices": devs, "apps": apps])
+
         case "/api/profiles":
             let list = peqStore.allProfiles.map { ["name": $0.name, "bands": $0.bands.count, "preamp": $0.preamp] }
             return (200, ["ok": true, "active": peqStore.activeProfile.name, "profiles": list])
@@ -251,14 +343,28 @@ final class LocalAPIServer: ObservableObject {
                     "POST /api/playpause", "POST /api/next", "POST /api/previous",
                     "POST /api/volume?value=60", "POST /api/source?app=youtubeMusic|spotify|appleMusic",
                     "POST /api/peq/toggle", "POST /api/peq/slot?slot=A",
-                    "POST /api/peq/profile?name=HD", "POST /api/spatial?mode=cinema"
+                    "POST /api/peq/profile?name=HD", "POST /api/peq/preamp?value=-4.5|auto=true",
+                    "GET /api/peq/headroom", "POST /api/peq/solo?band=1|clear=true",
+                    "POST /api/peq/fir?enabled=true&mix=1.0", "GET /api/peq/bindings",
+                    "POST /api/spatial?mode=cinema"
                 ]
             ])
         }
     }
 
+    private func rounded2(_ v: Double) -> Double {
+        round(v * 100.0) / 100.0
+    }
+
+    private func currentSoloBandIndex() -> Int {
+        peqStore.soloBandID.flatMap { sid in
+            peqStore.activeProfile.bands.firstIndex(where: { $0.id == sid }).map { $0 + 1 }
+        } ?? 0
+    }
+
     private func buildStatusPayload() -> [String: Any] {
-        [
+        let sr = dspService.liveSampleRate
+        return [
             "source": settings.activeMusicSource.rawValue,
             "hasTrack": playbackState.hasTrack,
             "videoId": playbackState.videoId,
@@ -275,6 +381,14 @@ final class LocalAPIServer: ObservableObject {
             "peqEnabled": peqStore.isEnabled,
             "peqSlot": peqStore.activeSlot.rawValue,
             "peqProfile": peqStore.activeProfile.name,
+            "peqPreamp": peqStore.activeProfile.preamp,
+            "peqHeadroomOvershootDB": rounded2(peqStore.headroomOvershootDB(sampleRate: sr)),
+            "peqSoloBand": currentSoloBandIndex(),
+            "peqEqualLoudnessMatch": settings.abEqualLoudnessMatch,
+            "firEnabled": settings.firConvolutionEnabled && dspService.firMetadata != nil,
+            "firFile": dspService.firMetadata?.fileName ?? "",
+            "firMix": settings.firConvolutionMix,
+            "sampleRate": Int(round(sr)),
             "dspScope": settings.dspAudioScope.rawValue,
             "spatialMode": settings.spatialAudioMode.rawValue,
             "outputDevice": dspService.currentOutputDeviceName,

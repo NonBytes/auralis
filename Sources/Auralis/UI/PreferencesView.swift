@@ -14,6 +14,7 @@ struct PreferencesView: View {
     @ObservedObject var launchAtLogin: LaunchAtLoginService
     @ObservedObject var discordRPC: DiscordRPCService
     @ObservedObject var localAPI: LocalAPIServer
+    @ObservedObject var cloudSync: CloudSyncService
     @ObservedObject var updateService: UpdateCheckService
     let onOpenPermissions: () -> Void
     let onCheckForUpdates: () -> Void
@@ -336,6 +337,65 @@ struct PreferencesView: View {
                             .disabled(updateService.status == .checking)
                         }
                         .padding(.top, 2)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                YTMSectionLabel(text: "Cloud Sync (iCloud Drive / Folder)")
+                YTMCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "icloud.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(cloudSync.isEnabled ? YTMTheme.green : .secondary)
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text(cloudSync.isEnabled ? cloudSync.folderDisplayPath : "Sync PEQ profiles, bindings & stats across Macs")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                Text(cloudSync.isEnabled
+                                     ? cloudSync.statusMessage
+                                     : "Uses iCloud Drive or any synced folder — no paid Developer ID required")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            if cloudSync.isEnabled {
+                                YTMPillButton(title: cloudSync.isSyncing ? "Syncing…" : "Sync Now", icon: "arrow.triangle.2.circlepath", isAccent: true, height: 24) {
+                                    Task { await cloudSync.syncNow() }
+                                }
+                                .disabled(cloudSync.isSyncing)
+                                YTMPillIconButton(icon: "xmark", isDestructive: true, size: 24, help: "Disable Sync") {
+                                    cloudSync.disable()
+                                }
+                            }
+                        }
+
+                        if !cloudSync.isEnabled {
+                            HStack(spacing: 8) {
+                                if CloudSyncService.defaultICloudDriveFolderURL != nil {
+                                    YTMPillButton(title: "Use iCloud Drive", icon: "icloud.and.arrow.up", isAccent: true, height: 24) {
+                                        cloudSync.useDefaultICloudDriveFolder()
+                                    }
+                                }
+                                YTMPillButton(title: "Choose Folder…", icon: "folder.badge.plus", height: 24) {
+                                    cloudSync.chooseSyncFolder()
+                                }
+                                Spacer()
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                YTMPillButton(title: "Change Folder…", icon: "folder", height: 22) {
+                                    cloudSync.chooseSyncFolder()
+                                }
+                                if let last = cloudSync.lastSyncAt {
+                                    Text("Last: \(last.formatted(date: .omitted, time: .shortened))")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                        }
                     }
                 }
             }

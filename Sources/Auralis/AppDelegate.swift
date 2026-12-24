@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sleepTimerService: SleepTimerService!
     private var focusTimerService: FocusTimerService!
     private var localAPIServer: LocalAPIServer!
+    private var cloudSyncService: CloudSyncService!
     private var globalHotKeyService: GlobalHotKeyService!
     private var songNotificationService: SongNotificationService!
     private var sponsorBlockService: SponsorBlockService!
@@ -189,11 +190,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             router: playbackRouter
         )
 
+        cloudSyncService = CloudSyncService(
+            settings: settings,
+            peqStore: peqStore,
+            statsService: listeningStatsService
+        )
+
         preferencesWindowController = PreferencesWindowController(
             settings: settings,
             launchAtLogin: launchAtLogin,
             discordRPC: discordRPCService,
             localAPI: localAPIServer,
+            cloudSync: cloudSyncService,
             updateService: updateCheckService,
             onOpenPermissions: { [weak self] in self?.openPermissions() },
             onCheckForUpdates: { [weak self] in self?.checkForUpdates() },
