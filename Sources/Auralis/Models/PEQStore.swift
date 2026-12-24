@@ -6,6 +6,8 @@ struct DevicePEQBinding: Codable, Equatable, Identifiable {
     var deviceName: String
     /// nil means explicit Bypass (PEQ OFF) for this output device
     var profileID: UUID?
+    /// Stored display name fallback in case a custom profile is ever renamed/deleted
+    var profileName: String? = nil
 
     var id: String { deviceUID }
 }
@@ -49,6 +51,7 @@ final class PEQStore: ObservableObject {
 
     @Published var customProfiles: [PEQProfile] {
         didSet {
+            rebuildProfileLookupCache()
             if !isBulkUpdating { scheduleSaveCustomProfiles() }
         }
     }
@@ -77,8 +80,21 @@ final class PEQStore: ObservableObject {
     private var isBulkUpdating = false
     private var isSwitchingSlot = false
 
-    var allProfiles: [PEQProfile] {
-        PEQProfile.builtInProfiles + customProfiles
+    private(set) var allProfiles: [PEQProfile] = PEQProfile.builtInProfiles
+    private var profileByID: [UUID: PEQProfile] = [:]
+
+    private func rebuildProfileLookupCache() {
+        var combined = PEQProfile.builtInProfiles
+        combined.reserveCapacity(combined.count + customProfiles.count)
+        combined.append(contentsOf: customProfiles)
+        allProfiles = combined
+
+        var map: [UUID: PEQProfile] = [:]
+        map.reserveCapacity(combined.count)
+        for p in combined {
+            map[p.id] = p
+        }
+        profileByID = map
     }
 
     init() {
@@ -117,6 +133,25 @@ final class PEQStore: ObservableObject {
         } else {
             self.deviceBindings = [:]
         }
+
+        // Self-heal orphaned custom active snapshot (e.g., if app terminated before debounced customProfiles save)
+        if !loadedA.isBuiltIn && !customProfiles.contains(where: { $0.id == loadedA.id }) {
+            if let sameNameIdx = customProfiles.firstIndex(where: { $0.name.caseInsensitiveCompare(loadedA.name) == .orderedSame }) {
+                // Re-link any device binding pointing to the old snapshot ID to the saved profile ID
+                let canonical = customProfiles[sameNameIdx]
+                for (uid, var b) in deviceBindings where b.profileID == loadedA.id {
+                    b.profileID = canonical.id
+                    b.profileName = canonical.name
+                    deviceBindings[uid] = b
+                }
+                self.slotAProfile = canonical
+                self.activeProfile = canonical
+            } else {
+                customProfiles.append(loadedA)
+                saveCustomProfilesNow()
+            }
+        }
+        rebuildProfileLookupCache()
     }
 
     // MARK: - A/B Profile Compare Slots
@@ -154,20 +189,44 @@ final class PEQStore: ObservableObject {
 
     func bindCurrentState(toDeviceUID uid: String, deviceName: String) {
         guard !uid.isEmpty else { return }
-        let profileID: UUID? = isEnabled ? activeProfile.id : nil
-        deviceBindings[uid] = DevicePEQBinding(
-            deviceUID: uid,
-            deviceName: deviceName,
-            profileID: profileID
-        )
+        if isEnabled {
+            // Guarantee the bound profile exists in allProfiles so Auto-Switch & labels always resolve
+            if !activeProfile.isBuiltIn && !customProfiles.contains(where: { $0.id == activeProfile.id }) {
+                if let existingIdx = customProfiles.firstIndex(where: { $0.name.caseInsensitiveCompare(activeProfile.name) == .orderedSame }) {
+                    var updated = activeProfile
+                    updated.id = customProfiles[existingIdx].id
+                    customProfiles[existingIdx] = updated
+                    activeProfile = updated
+                } else {
+                    customProfiles.append(activeProfile)
+                }
+                saveCustomProfilesNow()
+                saveActiveSnapshotNow()
+            }
+            deviceBindings[uid] = DevicePEQBinding(
+                deviceUID: uid,
+                deviceName: deviceName,
+                profileID: activeProfile.id,
+                profileName: activeProfile.name
+            )
+        } else {
+            deviceBindings[uid] = DevicePEQBinding(
+                deviceUID: uid,
+                deviceName: deviceName,
+                profileID: nil,
+                profileName: nil
+            )
+        }
     }
 
     func bindProfile(_ profileID: UUID?, toDeviceUID uid: String, deviceName: String) {
         guard !uid.isEmpty else { return }
+        let name = profileID.map { profileName(for: $0) }
         deviceBindings[uid] = DevicePEQBinding(
             deviceUID: uid,
             deviceName: deviceName,
-            profileID: profileID
+            profileID: profileID,
+            profileName: name
         )
     }
 
@@ -175,16 +234,27 @@ final class PEQStore: ObservableObject {
         deviceBindings.removeValue(forKey: uid)
     }
 
-    func profileName(for profileID: UUID?) -> String {
+    func profileName(for profileID: UUID?, fallbackName: String? = nil) -> String {
         guard let pid = profileID else { return "Bypass (PEQ OFF)" }
-        return allProfiles.first(where: { $0.id == pid })?.name ?? "Custom Profile"
+        if let found = profileByID[pid] {
+            return found.name
+        }
+        if activeProfile.id == pid { return activeProfile.name }
+        if slotAProfile.id == pid { return slotAProfile.name }
+        if slotBProfile.id == pid { return slotBProfile.name }
+        if let fb = fallbackName, !fb.isEmpty { return fb }
+        return "Custom Profile"
+    }
+
+    func profileName(for binding: DevicePEQBinding) -> String {
+        profileName(for: binding.profileID, fallbackName: binding.profileName)
     }
 
     /// Applies any saved device binding and returns a short description if switched.
     func applyBindingIfPresent(forDeviceUID uid: String) -> String? {
         guard let binding = deviceBindings[uid] else { return nil }
         if let pid = binding.profileID {
-            if let profile = allProfiles.first(where: { $0.id == pid }) {
+            if let profile = profileByID[pid] {
                 selectProfile(profile)
                 isEnabled = true
                 return profile.name
@@ -256,6 +326,8 @@ final class PEQStore: ObservableObject {
             activeProfile = imported
         }
         isEnabled = true
+        saveCustomProfilesNow()
+        saveActiveSnapshotNow()
     }
 
     @discardableResult

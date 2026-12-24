@@ -3,16 +3,17 @@ import SwiftUI
 struct AutoEQBrowserView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var cloudService: AutoEQCloudService
-    @ObservedObject var peqStore: PEQStore
+    let peqStore: PEQStore
 
     let onClose: () -> Void
     let onImported: (String) -> Void
 
     @State private var query: String = ""
     @State private var sourceFilter: String = "All"
+    @State private var cachedMatches: [AutoEQEntry] = []
     private let sourceFilters = ["All", "oratory1990", "crinacle", "Rtings", "HypetheSonics"]
 
-    private var filteredEntries: [AutoEQEntry] {
+    private func recomputeMatches() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let tokens = trimmed.lowercased().split(separator: " ").map(String.init)
         let sourceLowerFilter = (sourceFilter == "All") ? nil : sourceFilter.lowercased()
@@ -30,7 +31,7 @@ struct AutoEQBrowserView: View {
             matches.append(entry)
             if matches.count >= 120 { break }
         }
-        return matches
+        cachedMatches = matches
     }
 
     var body: some View {
@@ -124,7 +125,7 @@ struct AutoEQBrowserView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let items = filteredEntries
+                let items = cachedMatches
                 ScrollView {
                     LazyVStack(spacing: 5) {
                         if items.isEmpty {
@@ -147,7 +148,11 @@ struct AutoEQBrowserView: View {
         .tint(YTMTheme.red)
         .onAppear {
             cloudService.loadIndexIfNeeded()
+            recomputeMatches()
         }
+        .onChange(of: query) { _, _ in recomputeMatches() }
+        .onChange(of: sourceFilter) { _, _ in recomputeMatches() }
+        .onChange(of: cloudService.entries.count) { _, _ in recomputeMatches() }
     }
 
     private func autoEQRow(_ entry: AutoEQEntry) -> some View {

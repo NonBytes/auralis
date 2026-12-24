@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Darwin
 import Combine
 
@@ -96,10 +97,29 @@ final class DiscordRPCService: ObservableObject {
         }
     }
 
+    private static let discordBundleIDs = [
+        "com.hnc.Discord",
+        "com.hnc.DiscordCanary",
+        "com.hnc.DiscordPTB",
+        "com.hnc.DiscordDevelopment"
+    ]
+
+    private var isDiscordClientRunning: Bool {
+        Self.discordBundleIDs.contains { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
+    }
+
     private func attemptConnect() {
         let clientID = settings.discordClientID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clientID.isEmpty else {
             statusText = "Missing Client ID"
+            return
+        }
+
+        // Skip probing 10 Unix domain sockets when Discord desktop app is not running
+        guard isDiscordClientRunning else {
+            if isConnected { isConnected = false }
+            let msg = "Discord not running (waiting…)"
+            if statusText != msg { statusText = msg }
             return
         }
 

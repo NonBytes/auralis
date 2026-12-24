@@ -62,6 +62,13 @@ struct StatsView: View {
                     height: 28
                 )
                 .frame(width: 290)
+
+                YTMPillButton(title: "Reset Stats", icon: "trash", height: 28) {
+                    showClearConfirm = true
+                }
+                .disabled(statsService.events.isEmpty)
+                .opacity(statsService.events.isEmpty ? 0.45 : 1.0)
+                .help("Reset all listening stats, charts, and play history")
             }
             .padding(.horizontal, 18)
             .padding(.top, 20)
@@ -102,11 +109,11 @@ struct StatsView: View {
                         .frame(maxWidth: .infinity)
                     }
 
-                    // Top Tracks & Top Artists side by side
+                    // Top Tracks & Top Artists side by side (matched equal card heights)
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             YTMSectionLabel(text: "Top Tracks")
-                            YTMCard(padding: 10) {
+                            YTMCard(padding: 10, fillHeight: true) {
                                 if snap.topTracks.isEmpty {
                                     emptyPlaceholder("Play songs for 20s+ to build your personal Wrapped")
                                 } else {
@@ -153,18 +160,18 @@ struct StatsView: View {
                                 }
                             }
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                         VStack(alignment: .leading, spacing: 4) {
                             YTMSectionLabel(text: "Top Artists")
-                            YTMCard(padding: 10) {
+                            YTMCard(padding: 10, fillHeight: true) {
                                 if snap.topArtists.isEmpty {
                                     emptyPlaceholder("No artist stats yet")
                                 } else {
                                     let maxPlays = max(1, snap.topArtists.first?.playCount ?? 1)
-                                    VStack(spacing: 9) {
+                                    VStack(spacing: 11) {
                                         ForEach(Array(snap.topArtists.enumerated()), id: \.element.id) { idx, artist in
-                                            VStack(alignment: .leading, spacing: 4) {
+                                            VStack(alignment: .leading, spacing: 5) {
                                                 HStack {
                                                     Text("\(idx + 1). \(artist.artist)")
                                                         .font(.system(size: 12, weight: .semibold))
@@ -187,12 +194,13 @@ struct StatsView: View {
                                         }
                                     }
                                     .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
+                                    .padding(.vertical, 4)
                                 }
                             }
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
 
                     // Recently Played
                     VStack(alignment: .leading, spacing: 4) {
@@ -271,13 +279,13 @@ struct StatsView: View {
         .frame(minWidth: 640, minHeight: 540)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
-        .alert("Clear Listening History?", isPresented: $showClearConfirm) {
+        .alert("Reset All Listening Stats?", isPresented: $showClearConfirm) {
             Button("Cancel", role: .cancel) {}
-            Button("Clear All", role: .destructive) {
+            Button("Reset All Stats", role: .destructive) {
                 statsService.clearAllHistory()
             }
         } message: {
-            Text("This deletes all locally stored play counts and recent track history.")
+            Text("This permanently resets all listening time, charts, top tracks, top artists, daily streak, and play history.")
         }
     }
 

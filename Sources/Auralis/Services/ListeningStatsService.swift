@@ -229,7 +229,7 @@ final class ListeningStatsService: ObservableObject {
         }
         let topArtists = allArtists
             .sorted { $0.playCount != $1.playCount ? $0.playCount > $1.playCount : $0.totalSeconds > $1.totalSeconds }
-            .prefix(8)
+            .prefix(10)
             .map { $0 }
 
         let artistSlices = buildArtistSlices(from: allArtists, topCount: 5)
@@ -590,6 +590,9 @@ final class ListeningStatsService: ObservableObject {
 
     func clearAllHistory() {
         events.removeAll()
+        accumulatedSeconds = 0
+        recordedCurrentSession = false
+        lastTickDate = router.liveIsPlaying ? Date() : nil
         invalidateAnalyticsCache()
         saveToDiskNow()
     }

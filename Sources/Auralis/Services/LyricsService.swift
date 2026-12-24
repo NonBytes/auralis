@@ -38,6 +38,7 @@ final class LyricsService: ObservableObject {
         try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#)
 
     private let playbackState: PlaybackState
+    private let jsonEncoder = JSONEncoder()
     private var cache: [String: LyricsContent] = [:]
     private var romanCache: [String: [Int: String]] = [:]
     private var trackOffsets: [String: Double] = [:]
@@ -142,7 +143,7 @@ final class LyricsService: ObservableObject {
     }
 
     private func saveTrackOffsets() {
-        if let data = try? JSONEncoder().encode(trackOffsets) {
+        if let data = try? jsonEncoder.encode(trackOffsets) {
             UserDefaults.standard.set(data, forKey: Self.offsetsDefaultsKey)
         }
     }

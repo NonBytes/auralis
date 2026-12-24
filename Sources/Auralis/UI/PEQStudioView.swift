@@ -329,7 +329,7 @@ struct PEQStudioView: View {
                 .help("Click to switch macOS Audio Output Device")
 
                 if let binding = currentBinding {
-                    Text("→ \(peqStore.profileName(for: binding.profileID))")
+                    Text("→ \(peqStore.profileName(for: binding))")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(YTMTheme.redSoft)
                         .lineLimit(1)
@@ -604,7 +604,7 @@ struct PEQStudioView: View {
                         Text(binding.deviceName)
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
-                        Text(peqStore.profileName(for: binding.profileID))
+                        Text(peqStore.profileName(for: binding))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     }
@@ -621,7 +621,7 @@ struct PEQStudioView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(peqStore.profileName(for: binding.profileID))
+                            Text(peqStore.profileName(for: binding))
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 9))
@@ -1232,8 +1232,13 @@ struct PEQStudioView: View {
 
             Divider().opacity(0.45)
 
-            HStack(spacing: 8) {
-                YTMPillButton(title: "Import Folder…", icon: "folder.badge.plus", isAccent: true, height: 24) {
+            HStack(spacing: 6) {
+                YTMPillButton(title: "Import File…", icon: "doc.badge.plus", height: 24) {
+                    showProfilePicker = false
+                    openTextFileAndImportDirectly()
+                }
+
+                YTMPillButton(title: "Folder…", icon: "folder.badge.plus", isAccent: true, height: 24) {
                     showProfilePicker = false
                     openFolderAndImport()
                 }
@@ -1241,7 +1246,7 @@ struct PEQStudioView: View {
                 Spacer()
 
                 if !peqStore.customProfiles.isEmpty {
-                    Button("Clear Custom") {
+                    Button("Clear") {
                         peqStore.clearAllCustomProfiles()
                         flashStatus("Cleared custom profiles")
                     }
@@ -1380,6 +1385,29 @@ struct PEQStudioView: View {
            let content = try? String(contentsOf: url, encoding: .utf8) {
             importText = content
             importName = url.deletingPathExtension().lastPathComponent
+        }
+    }
+
+    private func openTextFileAndImportDirectly() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Import PEQ File"
+        panel.message = "Select one or more AutoEQ / EqualizerAPO .txt preset files."
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        var count = 0
+        for url in panel.urls {
+            guard let content = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let name = url.deletingPathExtension().lastPathComponent
+            if peqStore.importEqualizerAPO(content, name: name) {
+                count += 1
+            }
+        }
+        if count > 0 {
+            flashStatus(count == 1 ? "Imported \(peqStore.activeProfile.name)" : "Imported \(count) PEQ files")
+        } else {
+            flashStatus("Invalid EqualizerAPO format")
         }
     }
 

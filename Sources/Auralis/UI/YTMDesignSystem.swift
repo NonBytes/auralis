@@ -401,14 +401,18 @@ struct YTMSlimSlider: View {
 struct YTMCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var padding: CGFloat = 12
+    var fillHeight: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             content()
+            if fillHeight {
+                Spacer(minLength: 0)
+            }
         }
         .padding(padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         .background(YTMTheme.card(colorScheme))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
