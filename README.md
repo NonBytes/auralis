@@ -186,28 +186,8 @@ curl -s http://127.0.0.1:26538/api/status
 
 ---
 
-## Releasing a New Version
-
-1. Ensure `main` is up to date and CI passes, then push an annotated Git tag matching the new version (for example `v1.2.0`):
-   ```bash
-   git tag -a v1.2.0 -m "Release v1.2.0"
-   git push origin v1.2.0
-   ```
-2. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs automatically on `macos-15` to:
-   - Build and ad-hoc sign `Auralis.app` (`arm64`)
-   - Upload `.zip`, `.dmg`, and `SHA256SUMS.txt` to GitHub Releases
-   - Update [`VERSION`](VERSION) and [`Casks/auralis.rb`](Casks/auralis.rb) (including the matching `sha256`) on `main`
-
-   *(Do not edit `VERSION` or `Casks/auralis.rb` manually or re-upload local release assets — ad-hoc signatures are not byte-reproducible across builds, so racing CI causes Homebrew `sha256` mismatches.)*
-
-3. For **local packaging tests only** (without publishing):
-   ```bash
-   ./scripts/release.sh 1.2.0
-   ```
-
----
-
 ## Security & License
 
 - **Security & Privacy Policy**: See [SECURITY.md](SECURITY.md)
+- **Contributing & Releases**: See [CONTRIBUTING.md](CONTRIBUTING.md)
 - **License**: Released under the [MIT License](LICENSE)
