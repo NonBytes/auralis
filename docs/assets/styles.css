@@ -291,16 +291,25 @@ code {
   anchor-name: --menu-button;
 }
 
+.site-header:not(.is-wide) .header-actions {
+  margin-inline-start: auto;
+}
+
+.site-header:not(.is-wide) .site-nav {
+  order: 3;
+}
+
 .site-menu {
   list-style: none;
   margin: 0;
-  padding: 0.5rem;
+  padding: 0.45rem;
   position: fixed;
   inset: auto;
   inset-block-start: 4rem;
   inset-block-start: anchor(--menu-button bottom);
-  inset-inline-end: 1.25rem;
-  inline-size: min(80dvw, 18rem);
+  inset-inline-end: 1rem;
+  inset-inline-end: anchor(--menu-button end);
+  inline-size: min(76dvw, 15.5rem);
   max-inline-size: calc(100dvw - 2rem);
   block-size: fit-content;
   max-block-size: calc(100dvh - 5rem);
