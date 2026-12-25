@@ -743,6 +743,12 @@ html[lang="th"] .hero-subtitle {
   gap: 1rem;
 }
 
+.grid-stack {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.05rem;
+}
+
 .card {
   position: relative;
   background: var(--surface);
