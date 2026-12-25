@@ -1113,6 +1113,320 @@ body.lang-fading .site-header {
   color: var(--text);
 }
 
+/* Scroll progress hairline under sticky navbar */
+.scroll-progress {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: -1px;
+  inline-size: 100%;
+  block-size: 2px;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #ff8a65));
+  transform-origin: left center;
+  transform: scaleX(var(--scroll-p, 0));
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+/* Subtle live ambient spectrum canvas behind hero */
+.hero {
+  position: relative;
+  overflow-x: clip;
+}
+
+.hero-spectrum {
+  position: absolute;
+  inset-inline: 50%;
+  inset-block-start: 0.5rem;
+  transform: translateX(-50%);
+  inline-size: min(100vw, 1080px);
+  block-size: 220px;
+  pointer-events: none;
+  opacity: 0.55;
+  z-index: 0;
+  mask-image: radial-gradient(ellipse 68% 85% at 50% 45%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 85% at 50% 45%, #000 35%, transparent 100%);
+}
+
+.hero > :not(.hero-spectrum) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Card cursor specular highlight (fine pointers only) */
+@media (hover: hover) and (pointer: fine) {
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    background: radial-gradient(
+      360px circle at var(--mx, 50%) var(--my, 50%),
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 70%
+    );
+  }
+
+  .card:hover::before {
+    opacity: 1;
+  }
+}
+
+/* Interactive Studio Preview (#playground) */
+.playground-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.playground-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.playground-head h3 {
+  margin: 0 0 0.15rem;
+}
+
+.playground-sub {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-pill {
+  padding: 0.28rem 0.72rem;
+  font: 600 0.75rem/1.2 var(--font-sans);
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-soft);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease-out);
+}
+
+.mini-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mini-pill:active {
+  transform: scale(0.96);
+}
+
+.eq-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.eq-preset {
+  padding: 0.26rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font: 600 0.76rem/1.2 var(--font-sans);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.eq-preset:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.eq-preset.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.eq-canvas-wrap {
+  position: relative;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: light-dark(#fafafc, #0f0f15);
+  overflow: hidden;
+  padding: 0.25rem;
+}
+
+.eq-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  color: var(--accent);
+  touch-action: none;
+  user-select: none;
+}
+
+.eq-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.eq-grid-zero {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.eq-axis-label {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.eq-handle {
+  cursor: ns-resize;
+}
+
+.eq-handle-hit {
+  fill: transparent;
+}
+
+.eq-handle-ring {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2.25;
+  transition: r 0.14s var(--ease-out), stroke-width 0.14s ease;
+}
+
+.eq-handle:hover .eq-handle-ring,
+.eq-handle.is-dragging .eq-handle-ring {
+  r: 8.5;
+  stroke-width: 2.75;
+}
+
+.eq-handle-label {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.playground-hint {
+  margin: auto 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* 3-Line Desktop Lyrics Live Stage */
+.lyrics-stage {
+  position: relative;
+  flex: 1;
+  min-block-size: 205px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1.15rem 1.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(ellipse 75% 70% at 30% 20%, rgba(255, 51, 92, 0.24), transparent 65%),
+    radial-gradient(ellipse 70% 70% at 75% 85%, rgba(56, 189, 248, 0.20), transparent 65%),
+    linear-gradient(145deg, #1b1b26, #0e0e14);
+  overflow: hidden;
+}
+
+.lyrics-stage-glow {
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 51, 92, 0.14), transparent 60%);
+  pointer-events: none;
+}
+
+.lyrics-pill {
+  position: relative;
+  max-inline-size: 100%;
+  padding: 0.85rem 1.45rem;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  text-align: center;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: opacity 0.24s ease, transform 0.24s var(--ease-out);
+}
+
+.lyrics-pill.is-swapping {
+  opacity: 0;
+  transform: translateY(6px) scale(0.985);
+}
+
+.lyrics-pill p {
+  margin: 0;
+  line-height: 1.42;
+}
+
+.lyric-orig {
+  font-size: clamp(1rem, 2vw, 1.2rem);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.lyric-rom {
+  margin-block-start: 0.22rem !important;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.lyric-tr {
+  margin-block-start: 0.18rem !important;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.lyrics-progress-track {
+  position: absolute;
+  inset-inline: 1rem;
+  inset-block-end: 0.75rem;
+  block-size: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.lyrics-progress-fill {
+  inline-size: 0%;
+  block-size: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff335c, #ff8a65);
+}
+
+.lyrics-dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.lyric-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: inline-size 0.2s var(--ease-out), background 0.2s ease;
+}
+
+.lyric-dot.is-active {
+  inline-size: 24px;
+  background: var(--accent);
+}
+
 @media (max-width: 640px) {
   .hero-actions .btn {
     inline-size: 100%;

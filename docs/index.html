@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="assets/styles.css?v=4" />
-  <script src="assets/site.js?v=4" defer></script>
+  <link rel="stylesheet" href="assets/styles.css?v=5" />
+  <script src="assets/site.js?v=5" defer></script>
 </head>
 <body>
   <div id="copy-status" class="sr-only" aria-live="polite"></div>
@@ -77,11 +77,13 @@
         </button>
       </div>
     </div>
+    <div id="scroll-progress" class="scroll-progress" aria-hidden="true"></div>
   </header>
 
   <main id="top">
     <!-- Hero -->
     <section class="hero container">
+      <canvas id="hero-spectrum" class="hero-spectrum" aria-hidden="true"></canvas>
       <img class="hero-icon" src="assets/app-icon.png" alt="Auralis App Icon" width="88" height="88" />
       <div class="badges">
         <span class="badge badge-accent">v1.8.1</span>
@@ -178,6 +180,100 @@
             <h3><span data-lang="en">Audiophile Ready</span><span data-lang="th">ครบเครื่องสำหรับสาย Audiophile</span></h3>
             <p data-lang="en">20-band M/S &amp; L/R Dynamic PEQ, 8,850+ AutoEQ profiles, HiBy-style MSEB, Linear/Min-Phase FIR <code>.wav</code> export, ISO 226, <code>dBTP / LUFS / DR</code>, Vectorscope, and ABX tests.</p>
             <p data-lang="th">PEQ 20 แบนด์ (M/S, L/R, Dynamic), AutoEQ 8,850+ รุ่น, MSEB สไตล์ HiBy, Export FIR <code>.wav</code> (Linear/Min-Phase), ISO 226, มิเตอร์ <code>dBTP / LUFS / DR</code> และทดสอบ ABX</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Playground -->
+    <section id="playground" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Try It Live</span><span data-lang="th">ลองเล่นสดๆ</span></span>
+          <h2><span data-lang="en">Interactive Studio Preview</span><span data-lang="th">ลองปรับ EQ &amp; ดูซับลอย 3 บรรทัด</span></h2>
+          <p class="section-lead" data-lang="en">Drag any node or scroll with your mouse wheel to shape a real biquad EQ curve, and preview Auralis’s 3-line Desktop Lyrics overlay right in the browser.</p>
+          <p class="section-lead" data-lang="th">ลากจุดหรือหมุนลูกกลิ้งเมาส์บนกราฟเพื่อปรับโค้ง biquad EQ ของจริง และดูตัวอย่างซับลอย Desktop Lyrics 3 บรรทัด (ต้นฉบับ + Romaji + คำแปล) ได้เลยบนหน้าเว็บ</p>
+        </div>
+
+        <div class="grid-2 playground-grid">
+          <!-- Mini 5-Band PEQ Curve Toy -->
+          <article class="card playground-card">
+            <div class="playground-head">
+              <div>
+                <h3><span data-lang="en">5-Band Parametric EQ</span><span data-lang="th">Parametric EQ 5 แบนด์</span></h3>
+                <p class="playground-sub" id="eq-readout">Flat · 0.0 dB peak</p>
+              </div>
+              <button type="button" class="mini-pill" id="eq-reset">
+                <span data-lang="en">Reset</span>
+                <span data-lang="th">รีเซ็ต</span>
+              </button>
+            </div>
+
+            <div class="eq-presets" role="group" aria-label="EQ Presets">
+              <button type="button" class="eq-preset is-active" data-preset="flat">Flat</button>
+              <button type="button" class="eq-preset" data-preset="bass">Bass Boost</button>
+              <button type="button" class="eq-preset" data-preset="vocal">Vocal</button>
+              <button type="button" class="eq-preset" data-preset="warm">Warm</button>
+              <button type="button" class="eq-preset" data-preset="air">Air</button>
+            </div>
+
+            <div class="eq-canvas-wrap">
+              <svg id="eq-svg" class="eq-svg" viewBox="0 0 520 220" role="img" aria-label="Interactive 5-band parametric EQ frequency response curve">
+                <defs>
+                  <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.28"></stop>
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.02"></stop>
+                  </linearGradient>
+                </defs>
+                <g id="eq-grid"></g>
+                <path id="eq-fill" fill="url(#eqFillGrad)"></path>
+                <path id="eq-curve" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>
+                <g id="eq-handles"></g>
+              </svg>
+            </div>
+            <p class="playground-hint">
+              <span data-lang="en">Tip: Drag dots up/down or hover a dot &amp; scroll wheel (<kbd>⌥</kbd> for fine steps).</span>
+              <span data-lang="th">ทิป: ลากจุดขึ้น/ลง หรือชี้เมาส์บนจุดแล้ว scroll เพื่อปรับ (<kbd>⌥</kbd> = ปรับละเอียด)</span>
+            </p>
+          </article>
+
+          <!-- 3-Line Desktop Lyrics Live Preview -->
+          <article class="card playground-card lyrics-demo-card">
+            <div class="playground-head">
+              <div>
+                <h3><span data-lang="en">3-Line Desktop Lyrics</span><span data-lang="th">Desktop Lyrics 3 บรรทัด</span></h3>
+                <p class="playground-sub">
+                  <span data-lang="en">Click-through overlay · Original + Romaji + Translation</span>
+                  <span data-lang="th">ลอยคลิกทะลุบนจอ · ต้นฉบับ + Romaji + คำแปล</span>
+                </p>
+              </div>
+              <button type="button" class="mini-pill" id="lyrics-play-toggle" aria-pressed="true">
+                <span data-lang="en">Pause</span>
+                <span data-lang="th">หยุด</span>
+              </button>
+            </div>
+
+            <div class="lyrics-stage" aria-live="polite">
+              <div class="lyrics-stage-glow" aria-hidden="true"></div>
+              <div class="lyrics-pill" id="lyrics-pill">
+                <p class="lyric-orig" id="lyric-orig">夜の風がそっと響く</p>
+                <p class="lyric-rom" id="lyric-rom">Yoru no kaze ga sotto hibiku</p>
+                <p class="lyric-tr" id="lyric-tr">สายลมยามค่ำคืนแว่วผ่านอย่างแผ่วเบา</p>
+              </div>
+              <div class="lyrics-progress-track" aria-hidden="true">
+                <div class="lyrics-progress-fill" id="lyrics-progress-fill"></div>
+              </div>
+            </div>
+
+            <div class="lyrics-dots" role="tablist" aria-label="Demo lyric lines">
+              <button type="button" class="lyric-dot is-active" data-lyric-idx="0" aria-label="Line 1"></button>
+              <button type="button" class="lyric-dot" data-lyric-idx="1" aria-label="Line 2"></button>
+              <button type="button" class="lyric-dot" data-lyric-idx="2" aria-label="Line 3"></button>
+            </div>
+            <p class="playground-hint">
+              <span data-lang="en">Original demo lines (no copyrighted lyrics). Smooth 0.2s sync across all 5 sources.</span>
+              <span data-lang="th">ประโยคตัวอย่างที่แต่งใหม่ (ไม่ติดลิขสิทธิ์) · ของจริง sync ทุก 0.2s ครบทั้ง 5 แหล่งเพลง</span>
+            </p>
           </article>
         </div>
       </div>
