@@ -106,6 +106,7 @@ struct ExternalSourceDeckView: View {
                     settings: settings,
                     peqStore: peqStore,
                     dspService: dspService,
+                    playbackState: playbackState,
                     onOpenPEQ: onTogglePEQ
                 )
                 .padding(.horizontal, 24)
@@ -408,6 +409,7 @@ struct DSPQuickStatusBarView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var peqStore: PEQStore
     @ObservedObject var dspService: NativeAudioDSPService
+    @ObservedObject var playbackState: PlaybackState
     let onOpenPEQ: () -> Void
     var statusOverride: (label: String, color: Color)? = nil
 
@@ -454,6 +456,21 @@ struct DSPQuickStatusBarView: View {
                         ? "Click to review & grant System Audio Recording permission"
                         : "Open Audio & Parametric EQ Studio (⇧⌘E)"
                 )
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 6) {
+                    DSPBarFormatPill(
+                        playbackState: playbackState,
+                        source: settings.activeMusicSource
+                    )
+                    if dspService.status.isHealthyActive || settings.activeMusicSource == .localFiles {
+                        DSPBarLiveMeterPill(
+                            meter: dspService.meter,
+                            onTap: onOpenPEQ
+                        )
+                    }
+                }
 
                 Spacer(minLength: 6)
 
@@ -547,6 +564,87 @@ struct DSPQuickStatusBarView: View {
     }
 }
 
+private struct DSPBarFormatPill: View {
+    @ObservedObject var playbackState: PlaybackState
+    let source: MusicSource
+
+    private var iconName: String {
+        switch source {
+        case .localFiles: return "opticaldisc"
+        case .youtubeMusic, .spotify, .appleMusic, .tidal: return "dot.radiowaves.left.and.right"
+        }
+    }
+
+    private var tooltipText: String {
+        switch source {
+        case .youtubeMusic:
+            return "Audio codec / bitrate detected from the live YouTube Music stream (itag)"
+        case .localFiles:
+            return "Exact format and estimated bitrate from the local audio file"
+        case .appleMusic:
+            return "Library/matched bitrate reported by Music.app (streaming bitrate is not exposed by AppleScript)"
+        case .spotify:
+            return "Live stream bitrate is not exposed by Spotify's macOS AppleScript API"
+        case .tidal:
+            return "Live stream bitrate is not exposed by macOS MediaRemote"
+        }
+    }
+
+    var body: some View {
+        let label = playbackState.audioFormatLabel
+        if playbackState.hasTrack && !label.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: iconName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(source.accentColor)
+                Text(label)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Color.primary.opacity(0.055))
+            .clipShape(Capsule())
+            .help(tooltipText)
+        }
+    }
+}
+
+private struct DSPBarLiveMeterPill: View {
+    @ObservedObject var meter: DSPMeterState
+    let onTap: () -> Void
+
+    var body: some View {
+        let hasSignal = meter.shortTermLUFS > -68 || meter.truePeakDBTP > -90
+        if hasSignal {
+            Button(action: onTap) {
+                HStack(spacing: 6) {
+                    Text(String(format: "LUFS %.1f", meter.shortTermLUFS))
+                        .foregroundStyle(.secondary)
+                    Text("·")
+                        .foregroundStyle(.tertiary)
+                    Text(String(format: "dBTP %+.1f", meter.truePeakDBTP))
+                        .foregroundStyle(meter.truePeakDBTP > -0.1 ? YTMTheme.red : .secondary)
+                    if meter.gainReductionDB >= 0.15 {
+                        Text(String(format: "GR -%.1f", meter.gainReductionDB))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(Color.primary.opacity(0.055))
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Live Short-Term LUFS, 4× True Peak (dBTP), and Limiter Gain Reduction — click to open PEQ Studio")
+        }
+    }
+}
+
 /// Docked container hosting the shared DSP status bar below the YouTube Music WKWebView
 /// at the exact same horizontal & bottom inset (24pt / 22pt) as Spotify & Apple Music for zero-jump tab switching.
 struct YTMDSPBottomBarContainer: View {
@@ -554,6 +652,7 @@ struct YTMDSPBottomBarContainer: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var peqStore: PEQStore
     @ObservedObject var dspService: NativeAudioDSPService
+    @ObservedObject var playbackState: PlaybackState
     let onOpenPEQ: () -> Void
 
     var body: some View {
@@ -564,6 +663,7 @@ struct YTMDSPBottomBarContainer: View {
                 settings: settings,
                 peqStore: peqStore,
                 dspService: dspService,
+                playbackState: playbackState,
                 onOpenPEQ: onOpenPEQ
             )
             .padding(.horizontal, 24)

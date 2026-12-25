@@ -86,7 +86,7 @@
       <canvas id="hero-spectrum" class="hero-spectrum" aria-hidden="true"></canvas>
       <img class="hero-icon" src="assets/app-icon.png" alt="Auralis App Icon" width="88" height="88" />
       <div class="badges">
-        <span class="badge badge-accent">v1.8.2</span>
+        <span class="badge badge-accent">v1.8.3</span>
         <span class="badge">macOS 14.2+</span>
         <span class="badge">Apple Silicon</span>
         <span class="badge">Zero Dependencies</span>
@@ -109,9 +109,9 @@
       </p>
 
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/NonBytes/auralis/releases/tag/v1.8.2">
-          <span data-lang="en">Download v1.8.2 (.dmg)</span>
-          <span data-lang="th">ดาวน์โหลด v1.8.2 (.dmg)</span>
+        <a class="btn btn-primary" href="https://github.com/NonBytes/auralis/releases/tag/v1.8.3">
+          <span data-lang="en">Download v1.8.3 (.dmg)</span>
+          <span data-lang="th">ดาวน์โหลด v1.8.3 (.dmg)</span>
         </a>
         <a class="btn" href="#install">
           <span data-lang="en">Homebrew Install</span>
@@ -324,8 +324,8 @@ brew uninstall --zap --cask auralis</code></pre>
               </svg>
             </div>
             <h3><span data-lang="en">Direct Download (.dmg)</span><span data-lang="th">ดาวน์โหลดโดยตรง (.dmg)</span></h3>
-            <p data-lang="en">Download <code>Auralis-1.8.2-arm64.dmg</code> from <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.2">GitHub Releases</a>, verify with <code>SHA256SUMS.txt</code> if desired, and drag <strong>Auralis.app</strong> to <code>/Applications</code>.</p>
-            <p data-lang="th">ดาวน์โหลด <code>Auralis-1.8.2-arm64.dmg</code> จาก <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.2">GitHub Releases</a> (ตรวจ checksum จาก <code>SHA256SUMS.txt</code> ได้) แล้วลาก <strong>Auralis.app</strong> ไปใส่ใน <code>/Applications</code></p>
+            <p data-lang="en">Download <code>Auralis-1.8.3-arm64.dmg</code> from <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.3">GitHub Releases</a>, verify with <code>SHA256SUMS.txt</code> if desired, and drag <strong>Auralis.app</strong> to <code>/Applications</code>.</p>
+            <p data-lang="th">ดาวน์โหลด <code>Auralis-1.8.3-arm64.dmg</code> จาก <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.3">GitHub Releases</a> (ตรวจ checksum จาก <code>SHA256SUMS.txt</code> ได้) แล้วลาก <strong>Auralis.app</strong> ไปใส่ใน <code>/Applications</code></p>
             <p class="spacer-top"><span data-lang="en">If macOS Gatekeeper warns on first launch (ad-hoc signed, no paid Developer ID):</span><span data-lang="th">หาก Gatekeeper แจ้งเตือนตอนเปิดครั้งแรก (ad-hoc signed ยังไม่มี Developer ID):</span></p>
             <div class="code-block">
               <pre><code>xattr -dr com.apple.quarantine /Applications/Auralis.app</code></pre>
@@ -415,13 +415,13 @@ swift test
               <li><strong>HiBy-Style MSEB:</strong> 10 perceptual sound-character sliders with 6 presets &amp; auto-headroom.</li>
               <li><strong>FIR Convolution &amp; Export:</strong> Real-time overlap-save FFT (up to 8,192 taps) + bake active EQ/MSEB/ISO 226/AA Filter into <strong>Linear-Phase or Minimum-Phase 32-bit float <code>.wav</code></strong> (44.1 / 48 / 96 kHz).</li>
               <li><strong>Sculpting:</strong> ISO 226 contour (45–83 phon), Dynamic De-Esser (~6.5 kHz), Sub-Bass Harmonic Exciter (&lt;95 Hz), Tilt EQ, 3-Band Imager, Transient Shaper, BS2B Crossfeed, Mono Maker, Polarity Invert (Ø), AA Filter, TPDF Dither, and Adjustable Limiter Ceiling (<code>-0.1</code> to <code>-2.0 dBTP</code>).</li>
-              <li><strong>Analysis:</strong> 4× oversampled <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, Vectorscope, Waterfall Spectrogram, safe <code>-18 dBFS</code> L/R balance test, Test Tone Generator, and Double-Blind <strong>ABX Test</strong>.</li>
+              <li><strong>Analysis:</strong> 4× oversampled <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, compact bottom-bar <strong>Codec / Bitrate</strong> (live YTM <code>itag</code>, Local exact, Apple Music library) &amp; live <code>LUFS · dBTP · GR</code> pills, Vectorscope, Waterfall Spectrogram, safe <code>-18 dBFS</code> L/R balance test, Test Tone Generator, and Double-Blind <strong>ABX Test</strong>.</li>
             </ul>
             <ul data-lang="th">
               <li><strong>MSEB สไตล์ HiBy:</strong> ปรับคาแร็กเตอร์เสียงเชิงความรู้สึก 10 แถบ พร้อม 6 presets และ auto-headroom</li>
               <li><strong>FIR Convolution &amp; Export:</strong> Engine แบบ overlap-save FFT (สูงสุด 8,192 taps) และ export เส้น EQ/MSEB/ISO 226/AA Filter เป็นไฟล์ <strong><code>.wav</code> Linear-Phase หรือ Minimum-Phase 32-bit float</strong> (44.1 / 48 / 96 kHz)</li>
               <li><strong>การปรับแต่ง:</strong> ISO 226 (45–83 phon), Dynamic De-Esser (~6.5 kHz), Sub-Bass Exciter (&lt;95 Hz), Tilt EQ, 3-Band Imager, Transient Shaper, Crossfeed, Mono Maker, Polarity Invert (Ø), AA Filter, TPDF Dither และ Limiter Ceiling (<code>-0.1</code> ถึง <code>-2.0 dBTP</code>)</li>
-              <li><strong>การวิเคราะห์:</strong> 4× <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, Vectorscope, Waterfall Spectrogram, เทสบาลานซ์ซ้าย/ขวา (<code>-18 dBFS</code>), Test Tone และทดสอบ <strong>ABX</strong></li>
+              <li><strong>การวิเคราะห์:</strong> 4× <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, ป้าย <strong>Codec / Bitrate</strong> (YTM <code>itag</code> สด, Local จากไฟล์, Apple Music คลัง) และ <code>LUFS · dBTP · GR</code> ตรงแถบล่าง, Vectorscope, Waterfall Spectrogram, เทสบาลานซ์ซ้าย/ขวา (<code>-18 dBFS</code>), Test Tone และทดสอบ <strong>ABX</strong></li>
             </ul>
           </article>
 
@@ -627,11 +627,11 @@ export AURALIS_TOKEN="&lt;YOUR_TOKEN&gt;"
           <img src="assets/app-icon.png" alt="" width="22" height="22" />
           <span>Auralis</span>
         </span>
-        <div class="footer-note">MIT License · Native macOS 64-bit Hi-Fi Hub · v1.8.2</div>
+        <div class="footer-note">MIT License · Native macOS 64-bit Hi-Fi Hub · v1.8.3</div>
       </div>
       <div class="footer-links">
         <a href="https://github.com/NonBytes/auralis">GitHub</a>
-        <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.2">Releases</a>
+        <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.3">Releases</a>
         <a href="https://github.com/NonBytes/auralis/blob/main/docs/FEATURES.md">FEATURES.md</a>
         <a href="https://github.com/NonBytes/auralis/blob/main/docs/API.md">API.md</a>
         <a href="https://github.com/NonBytes/auralis/blob/main/docs/SHORTCUTS.md">SHORTCUTS.md</a>

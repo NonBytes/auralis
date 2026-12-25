@@ -1530,6 +1530,23 @@ final class LocalLosslessPlayerService: ObservableObject {
         let track = currentTrack
         let pos = lastReportedPosition
         let hasTrack = (track != nil)
+        let compactFormatLabel: String = {
+            guard let t = track else { return "" }
+            var parts: [String] = []
+            if t.bitDepth > 0 && t.sampleRate > 0 {
+                let sr = abs(t.sampleRate.truncatingRemainder(dividingBy: 1000)) < 1.0
+                    ? "\(Int(t.sampleRate / 1000))"
+                    : String(format: "%.1f", t.sampleRate / 1000.0)
+                parts.append("\(t.codecLabel) \(t.bitDepth)/\(sr)")
+            } else {
+                parts.append(t.codecLabel)
+            }
+            let est = t.estimatedBitrateLabel
+            if est != "—" {
+                parts.append(est.replacingOccurrences(of: " kbps", with: "k"))
+            }
+            return parts.joined(separator: " · ")
+        }()
         playbackState.update(from: [
             "hasTrack": hasTrack,
             "videoId": track.map { "local:\($0.filePath)" } ?? "",
@@ -1542,7 +1559,8 @@ final class LocalLosslessPlayerService: ObservableObject {
             "duration": track?.duration ?? 0,
             "volume": bitPerfectEnabled ? 100.0 : volume,
             "isMuted": bitPerfectEnabled ? false : isMuted,
-            "likeStatus": "INDIFFERENT"
+            "likeStatus": "INDIFFERENT",
+            "audioFormatLabel": compactFormatLabel
         ])
         if let art = currentArtwork {
             playbackState.artworkImage = art

@@ -314,16 +314,66 @@ enum YTMBridgeScripts {
         html.ytm-light-theme .background-gradient.ytmusic-browse-response {
           background-image: linear-gradient(to bottom, rgba(248, 248, 250, 0.72), #F8F8FA 360px) !important;
         }
-        html.ytm-light-theme ytmusic-search-box .search-box,
-        html.ytm-light-theme ytmusic-search-box[is-bauhaus-sidenav-enabled] .search-box {
-          background-color: #EAEAEF !important;
-          border: 1px solid rgba(0, 0, 0, 0.09) !important;
+        html.ytm-light-theme ytmusic-search-box,
+        html.ytm-light-theme ytmusic-search-box .search-container {
+          background-color: transparent !important;
+          border: none !important;
+          box-shadow: none !important;
+        }
+        html.ytm-light-theme ytmusic-search-box .search-box {
+          background-color: rgba(0, 0, 0, 0.045) !important;
+          border: 1px solid rgba(0, 0, 0, 0.08) !important;
+          border-radius: 10px !important;
+          box-shadow: none !important;
+          transition: background-color 0.15s ease, border-color 0.15s ease !important;
+        }
+        html.ytm-light-theme ytmusic-search-box[opened] .search-box {
+          background-color: #FFFFFF !important;
+          border-color: rgba(0, 0, 0, 0.10) !important;
+          border-bottom-color: rgba(0, 0, 0, 0.07) !important;
+          border-radius: 12px 12px 0 0 !important;
+          box-shadow: none !important;
+        }
+        html.ytm-light-theme ytmusic-search-box[opened] .search-container {
+          background-color: #FFFFFF !important;
+          border: 1px solid rgba(0, 0, 0, 0.10) !important;
+          border-radius: 12px !important;
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12) !important;
+          overflow: hidden !important;
+        }
+        html.ytm-light-theme ytmusic-search-box .search-container #suggestion-list,
+        html.ytm-light-theme ytmusic-search-box ytmusic-search-suggestions-section,
+        html.ytm-light-theme ytmusic-search-suggestions-section #contents {
+          background-color: #FFFFFF !important;
+          border-top: none !important;
+          box-shadow: none !important;
         }
         html.ytm-light-theme ytmusic-search-box input {
           color: #141417 !important;
+          background-color: transparent !important;
         }
         html.ytm-light-theme ytmusic-search-box input::placeholder {
-          color: #666670 !important;
+          color: #6E6E78 !important;
+        }
+        html.ytm-light-theme ytmusic-search-box yt-icon,
+        html.ytm-light-theme ytmusic-search-box yt-icon-button,
+        html.ytm-light-theme ytmusic-search-suggestion yt-icon,
+        html.ytm-light-theme ytmusic-search-suggestion yt-icon-button {
+          color: #5A5A64 !important;
+          fill: #5A5A64 !important;
+        }
+        html.ytm-light-theme ytmusic-search-suggestion {
+          background-color: #FFFFFF !important;
+          color: #141417 !important;
+        }
+        html.ytm-light-theme ytmusic-search-suggestion:hover,
+        html.ytm-light-theme ytmusic-search-suggestion[selected],
+        html.ytm-light-theme ytmusic-search-suggestion.selected {
+          background-color: rgba(0, 0, 0, 0.05) !important;
+        }
+        html.ytm-light-theme ytmusic-search-suggestion .suggestion,
+        html.ytm-light-theme ytmusic-search-suggestion yt-formatted-string {
+          color: #141417 !important;
         }
         html.ytm-light-theme ytmusic-nav-bar img.logo,
         html.ytm-light-theme ytmusic-nav-bar .logo {
@@ -332,8 +382,7 @@ enum YTMBridgeScripts {
         html.ytm-light-theme tp-yt-paper-listbox,
         html.ytm-light-theme ytmusic-menu-popup-renderer,
         html.ytm-light-theme ytmusic-multi-page-menu-renderer,
-        html.ytm-light-theme tp-yt-paper-dialog,
-        html.ytm-light-theme ytmusic-search-suggestions-section {
+        html.ytm-light-theme tp-yt-paper-dialog {
           background-color: #FFFFFF !important;
           color: #141417 !important;
           box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14) !important;
@@ -569,7 +618,99 @@ enum YTMBridgeScripts {
       let cachedArtwork = '';
       let cachedVideoId = '';
       let cachedLikeStatus = 'INDIFFERENT';
+      let cachedAudioFormat = '';
+      let lastFormatTrackSig = '';
+      let lastFormatStartTime = 0;
+      let lastObservedAudioItag = '';
+      let lastObservedAudioItagTime = 0;
       let pollTickCount = 0;
+
+      const YTM_AUDIO_ITAGS = {
+        '774': 'Opus ~256k',
+        '141': 'AAC ~256k',
+        '251': 'Opus ~160k',
+        '140': 'AAC ~128k',
+        '250': 'Opus ~70k',
+        '249': 'Opus ~50k',
+        '139': 'AAC ~48k',
+        '600': 'Opus ~35k',
+        '599': 'AAC ~32k',
+        '256': 'AAC ~192k',
+        '258': 'AAC ~384k',
+        '325': 'EC-3 ~384k',
+        '327': 'AAC ~256k',
+        '328': 'EC-3 ~384k'
+      };
+
+      // Observe only audio videoplayback entries directly (immune to page clearResourceTimings & buffer noise).
+      if (typeof PerformanceObserver === 'function') {
+        try {
+          const audioObserver = new PerformanceObserver((list) => {
+            const entries = list.getEntries();
+            for (let i = 0; i < entries.length; i++) {
+              const entry = entries[i];
+              const name = entry && typeof entry.name === 'string' ? entry.name : '';
+              if (!name.includes('videoplayback') || !name.includes('itag=') || name.includes('mime=video')) continue;
+              const im = name.match(/[?&]itag=(\\d+)/);
+              if (im && YTM_AUDIO_ITAGS[im[1]] && entry.startTime >= lastObservedAudioItagTime) {
+                lastObservedAudioItag = YTM_AUDIO_ITAGS[im[1]];
+                lastObservedAudioItagTime = entry.startTime;
+              }
+            }
+          });
+          audioObserver.observe({ type: 'resource', buffered: true });
+        } catch (_) {}
+      }
+
+      function readYTMAudioFormatLabel() {
+        try {
+          // 1. Check live movie_player stats for nerds (most accurate for the active audio track)
+          const player = document.getElementById('movie_player');
+          if (player && typeof player.getStatsForNerds === 'function') {
+            const stats = player.getStatsForNerds();
+            if (stats && typeof stats === 'object') {
+              const rawFmt = typeof stats.audio_fmt === 'string'
+                ? stats.audio_fmt
+                : (typeof stats.fmt === 'string' ? stats.fmt : '');
+              const m = rawFmt.match(/\\b(\\d{3})\\b/);
+              if (m && YTM_AUDIO_ITAGS[m[1]]) return YTM_AUDIO_ITAGS[m[1]];
+              const codecs = typeof stats.codecs === 'string' ? stats.codecs.toLowerCase() : '';
+              if (codecs.includes('opus')) return 'Opus';
+              if (codecs.includes('mp4a')) return 'AAC';
+            }
+          }
+        } catch (_) {}
+
+        // 2. Observed googlevideo audio resource for this track (tight 400ms pre-roll avoids stale previous-track leakage)
+        if (lastObservedAudioItag && (lastFormatStartTime === 0 || lastObservedAudioItagTime >= lastFormatStartTime - 400)) {
+          return lastObservedAudioItag;
+        }
+
+        try {
+          // 3. Fallback: player response adaptiveFormats highest active audio format
+          const player = document.getElementById('movie_player');
+          if (player && typeof player.getPlayerResponse === 'function') {
+            const resp = player.getPlayerResponse();
+            const fmts = resp && resp.streamingData && resp.streamingData.adaptiveFormats;
+            if (Array.isArray(fmts)) {
+              let best = null;
+              for (const f of fmts) {
+                if (!f || typeof f.mimeType !== 'string' || !f.mimeType.startsWith('audio/')) continue;
+                if (!best || (f.bitrate || 0) > (best.bitrate || 0)) best = f;
+              }
+              if (best) {
+                const id = String(best.itag || '');
+                if (YTM_AUDIO_ITAGS[id]) return YTM_AUDIO_ITAGS[id];
+                const kbps = Math.round((best.averageBitrate || best.bitrate || 0) / 1000);
+                const codec = best.mimeType.includes('opus') ? 'Opus' : (best.mimeType.includes('mp4a') ? 'AAC' : 'Audio');
+                if (kbps > 0) return `${codec} ~${kbps}k`;
+              }
+            }
+          }
+        } catch (_) {}
+
+        return '';
+      }
 
       function readMetadata(forceFull) {
         let title = '';
@@ -620,6 +761,14 @@ enum YTMBridgeScripts {
           cachedArtwork = hasTrack ? getBestArtwork() : '';
           cachedVideoId = hasTrack ? getVideoId(cachedArtwork) : '';
           cachedLikeStatus = getLikeStatus();
+          if (trackSig !== lastFormatTrackSig) {
+            lastFormatTrackSig = trackSig;
+            lastFormatStartTime = (window.performance && typeof performance.now === 'function') ? performance.now() : 0;
+            cachedAudioFormat = '';
+          }
+          if (hasTrack && (!cachedAudioFormat || pollTickCount % 8 === 0)) {
+            cachedAudioFormat = readYTMAudioFormatLabel() || cachedAudioFormat;
+          }
         }
 
         return {
@@ -634,7 +783,8 @@ enum YTMBridgeScripts {
           duration,
           volume,
           isMuted,
-          likeStatus: cachedLikeStatus
+          likeStatus: cachedLikeStatus,
+          audioFormatLabel: hasTrack ? (cachedAudioFormat || 'Stream') : ''
         };
       }
 
@@ -655,7 +805,8 @@ enum YTMBridgeScripts {
           Math.floor(state.duration),
           state.volume,
           state.isMuted,
-          state.likeStatus
+          state.likeStatus,
+          state.audioFormatLabel
         ].join('|');
 
         if (force || key !== lastSentKey) {

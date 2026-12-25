@@ -67,6 +67,7 @@ struct LocalLibraryDeckView: View {
                     settings: settings,
                     peqStore: peqStore,
                     dspService: dspService,
+                    playbackState: playbackState,
                     onOpenPEQ: onTogglePEQ,
                     statusOverride: localDSPStatusOverride
                 )

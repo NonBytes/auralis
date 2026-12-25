@@ -129,6 +129,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
                 settings: settings,
                 peqStore: peqStore,
                 dspService: dspService,
+                playbackState: playbackState,
                 onOpenPEQ: onTogglePEQ
             )
         )

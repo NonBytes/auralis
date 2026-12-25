@@ -21,7 +21,7 @@
 
 **Auralis** is a lightweight, 100% native macOS music hub and real-time 64-bit CoreAudio DSP studio built with Swift, AppKit, SwiftUI, CoreAudio Process Taps, Accelerate, and `WKWebView` — with **no Electron** and **zero third-party package dependencies**.
 
-Control **YouTube Music**, **Spotify**, **Apple Music**, **TIDAL**, and **Local Lossless files** in one place while routing your music — or **all macOS audio** — through a studio-grade Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
+Control **YouTube Music**, **Spotify**, **Apple Music**, **TIDAL**, and **Local Lossless files** in one place while routing your music — or **all macOS audio** — through a studio-grade Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine — with live **Codec / Bitrate + `LUFS · dBTP · GR`** status pills, **3-line click-through Desktop Lyrics** (Original + Romaji + Translation), and a **floating PEQ Guide**.
 
 > **Just a hobby project:** Auralis is a personal side project I built for fun to solve my own everyday listening quirks — no big team, no roadmap promises, just something made by a music lover for fellow music lovers. Feel free to use it, fork it, or send PRs!
 

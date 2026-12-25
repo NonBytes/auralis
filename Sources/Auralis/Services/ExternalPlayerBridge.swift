@@ -1362,7 +1362,15 @@ final class ExternalPlayerBridge: ObservableObject {
                     set tAlbum to album of current track
                     set tDur to duration of current track
                     set tId to persistent ID of current track
-                    return pState & "||" & tName & "||" & tArtist & "||" & tAlbum & "||" & tDur & "||" & pPos & "||" & pVol & "||" & "" & "||" & tId
+                    set tBR to 0
+                    set tSR to 0
+                    try
+                        set tBR to bit rate of current track
+                    end try
+                    try
+                        set tSR to sample rate of current track
+                    end try
+                    return pState & "||" & tName & "||" & tArtist & "||" & tAlbum & "||" & tDur & "||" & pPos & "||" & pVol & "||" & "" & "||" & tId & "||" & tBR & "||" & tSR
                 on error
                     return "STOPPED||" & pVol
                 end try
@@ -1439,7 +1447,8 @@ final class ExternalPlayerBridge: ObservableObject {
             "isPlaying": effectivePlaying,
             "currentTime": snap.elapsedTime,
             "duration": snap.duration,
-            "likeStatus": "INDIFFERENT"
+            "likeStatus": "INDIFFERENT",
+            "audioFormatLabel": "Stream"
         ]
         cachedSnapshotBySource[.tidal] = payload
 
@@ -1549,6 +1558,23 @@ final class ExternalPlayerBridge: ObservableObject {
         let trackChanged = !lastReportedTrackKey.isEmpty && trackKey != lastReportedTrackKey
         lastReportedTrackKey = trackKey
 
+        let audioFormatLabel: String = {
+            if source == .appleMusic && fields.count > 9 {
+                let rawBR = Double(fields[9].replacingOccurrences(of: ",", with: ".")) ?? 0
+                let rawSR = fields.count > 10 ? (Double(fields[10].replacingOccurrences(of: ",", with: ".")) ?? 0) : 0
+                if rawBR.isFinite && rawBR > 0 && rawBR <= 50_000 {
+                    let br = Int(rawBR.rounded())
+                    if rawSR.isFinite && rawSR > 0 && rawSR <= 768_000 {
+                        let sr = Int(rawSR.rounded())
+                        let srText = (sr % 1000 == 0) ? "\(sr / 1000)kHz" : String(format: "%.1fkHz", Double(sr) / 1000.0)
+                        return "\(br)k · \(srText)"
+                    }
+                    return "\(br)k"
+                }
+            }
+            return "Stream"
+        }()
+
         let payload: [String: Any] = [
             "hasTrack": !title.isEmpty,
             "videoId": rawId,
@@ -1561,7 +1587,8 @@ final class ExternalPlayerBridge: ObservableObject {
             "duration": duration,
             "volume": volume,
             "isMuted": volume <= 0.5,
-            "likeStatus": "INDIFFERENT"
+            "likeStatus": "INDIFFERENT",
+            "audioFormatLabel": audioFormatLabel
         ]
         cachedSnapshotBySource[source] = payload
         lastPositionUpdatedAtBySource[source] = Date()

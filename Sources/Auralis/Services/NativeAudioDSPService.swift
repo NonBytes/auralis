@@ -3841,6 +3841,37 @@ final class NativeAudioDSPService: ObservableObject {
     private func pollMetersAndFFT(intervalSeconds: Double) {
         let activeKernel = (settings.activeMusicSource == .localFiles ? directKernel : nil) ?? kernel
         let peaks = activeKernel.consumePeaks()
+        // Keep compact status-bar meters (LUFS, dBTP, GR) updated even on the 0.5s watchdog tick.
+        let grThreshold: Float = anyVisualizerVisible ? 0.04 : 0.08
+        let levelThreshold: Float = anyVisualizerVisible ? 0.15 : 0.25
+        let grDB: Float = peaks.minLimGain < 0.999 ? max(0, -20.0 * log10f(max(peaks.minLimGain, 1e-4))) : 0
+        let nextGR = grDB > meter.gainReductionDB ? grDB : (meter.gainReductionDB * 0.72 + grDB * 0.28)
+        let settledGR: Float = nextGR < 0.02 ? 0 : nextGR
+        if abs(meter.gainReductionDB - settledGR) > grThreshold || (settledGR == 0 && meter.gainReductionDB != 0) {
+            meter.gainReductionDB = settledGR
+        }
+
+        let tpDB: Float = peaks.truePeak > 0.00002 ? max(-96, 20.0 * log10f(peaks.truePeak)) : -96
+        let smoothedTP: Float = tpDB > meter.truePeakDBTP ? tpDB : (meter.truePeakDBTP * 0.88 + tpDB * 0.12)
+        if abs(meter.truePeakDBTP - smoothedTP) > levelThreshold {
+            meter.truePeakDBTP = smoothedTP
+        }
+        if peaks.kSampleCount > 0 {
+            let meanSq = peaks.kEnergySum / Double(peaks.kSampleCount)
+            let blockLUFS: Float = meanSq > 1e-10 ? Float(max(-70.0, -0.691 + 10.0 * log10(meanSq))) : -70.0
+            let alpha: Float = blockLUFS > meter.shortTermLUFS ? 0.18 : 0.05
+            let nextLUFS = meter.shortTermLUFS * (1 - alpha) + blockLUFS * alpha
+            if abs(meter.shortTermLUFS - nextLUFS) > levelThreshold {
+                meter.shortTermLUFS = nextLUFS
+            }
+            if anyVisualizerVisible {
+                let nextDR = max(0, min(40, smoothedTP - nextLUFS))
+                if abs(meter.dynamicRangeDB - nextDR) > 0.2 {
+                    meter.dynamicRangeDB = nextDR
+                }
+            }
+        }
+
         if anyVisualizerVisible {
             let newL = min(max(peaks.outL, 0), 1)
             let newR = min(max(peaks.outR, 0), 1)
@@ -3851,14 +3882,6 @@ final class NativeAudioDSPService: ObservableObject {
                 meter.levelR = newR
             }
 
-            // Limiter Gain Reduction (dB) + 1.5s Clipping LED hold
-            let grDB: Float = peaks.minLimGain < 0.999 ? max(0, -20.0 * log10f(max(peaks.minLimGain, 1e-4))) : 0
-            let nextGR = grDB > meter.gainReductionDB ? grDB : (meter.gainReductionDB * 0.72 + grDB * 0.28)
-            let settledGR: Float = nextGR < 0.02 ? 0 : nextGR
-            if abs(meter.gainReductionDB - settledGR) > 0.04 || (settledGR == 0 && meter.gainReductionDB != 0) {
-                meter.gainReductionDB = settledGR
-            }
-
             if peaks.didClip {
                 clipHoldUntil = Date().addingTimeInterval(1.5)
                 if !meter.isClipping { meter.isClipping = true }
@@ -3866,25 +3889,6 @@ final class NativeAudioDSPService: ObservableObject {
                 meter.isClipping = false
             }
 
-            // 4× Oversampled True Peak (dBTP), Short-Term LUFS (BS.1770-4), True DR (Crest) & Phase Correlation
-            let tpDB: Float = peaks.truePeak > 0.00002 ? max(-96, 20.0 * log10f(peaks.truePeak)) : -96
-            let smoothedTP: Float = tpDB > meter.truePeakDBTP ? tpDB : (meter.truePeakDBTP * 0.88 + tpDB * 0.12)
-            if abs(meter.truePeakDBTP - smoothedTP) > 0.15 {
-                meter.truePeakDBTP = smoothedTP
-            }
-            if peaks.kSampleCount > 0 {
-                let meanSq = peaks.kEnergySum / Double(peaks.kSampleCount)
-                let blockLUFS: Float = meanSq > 1e-10 ? Float(max(-70.0, -0.691 + 10.0 * log10(meanSq))) : -70.0
-                let alpha: Float = blockLUFS > meter.shortTermLUFS ? 0.18 : 0.05
-                let nextLUFS = meter.shortTermLUFS * (1 - alpha) + blockLUFS * alpha
-                if abs(meter.shortTermLUFS - nextLUFS) > 0.15 {
-                    meter.shortTermLUFS = nextLUFS
-                }
-                let nextDR = max(0, min(40, smoothedTP - nextLUFS))
-                if abs(meter.dynamicRangeDB - nextDR) > 0.2 {
-                    meter.dynamicRangeDB = nextDR
-                }
-            }
             let denom = sqrt(peaks.corrL2 * peaks.corrR2)
             if denom > 1e-9 {
                 let corr = Float(max(-1.0, min(1.0, peaks.corrLR / denom)))

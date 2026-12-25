@@ -40,6 +40,7 @@ final class PlaybackState: ObservableObject {
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var skipNotice: String? = nil
+    @Published var audioFormatLabel: String = ""
 
     var currentTime: Double { clock.currentTime }
     var duration: Double { clock.duration }
@@ -83,6 +84,11 @@ final class PlaybackState: ObservableObject {
             artist = resolvedArtist
         }
 
+        if let newFormat = payload["audioFormatLabel"] as? String {
+            if newFormat != audioFormatLabel { audioFormatLabel = newFormat }
+        } else if !hasTrack && !audioFormatLabel.isEmpty {
+            audioFormatLabel = ""
+        }
         if let newAlbum = payload["album"] as? String, newAlbum != album {
             album = newAlbum
         }
