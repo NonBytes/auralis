@@ -43,6 +43,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var rootContainerView: NSView!
     private var ytmDSPBarView: NSView!
     private var externalDeckView: NSView?
+    private var localDeckView: NSView?
+    private var localPlayer: LocalLosslessPlayerService?
     private var webFocusTask: Task<Void, Never>?
     private let ytmDSPBarHeight: CGFloat = 76
     private let sourceSelection: ToolbarSourceSelection
@@ -246,8 +248,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             .store(in: &cancellables)
     }
 
+    func attachLocalPlayer(_ player: LocalLosslessPlayerService) {
+        self.localPlayer = player
+        if settings.activeMusicSource == .localFiles {
+            applyActiveMusicSourceUI(.localFiles)
+        }
+    }
+
     private func applyActiveMusicSourceUI(_ source: MusicSource) {
         let isYTM = (source == .youtubeMusic)
+        let isLocal = (source == .localFiles)
         backButton?.isEnabled = isYTM && playbackState.canGoBack
         forwardButton?.isEnabled = isYTM && playbackState.canGoForward
         reloadButton?.isEnabled = isYTM
@@ -255,9 +265,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         audioOnlyButton?.isEnabled = isYTM
 
         if isYTM {
-            // Keep HitSafeHostingView permanently mounted (zero addSubview/removeFromSuperview lag
-            // on rapid tab switches) while its hitTest override guarantees nil when hidden.
             externalDeckView?.isHidden = true
+            localDeckView?.isHidden = true
             dspService.isExternalDeckSpectrumVisible = false
             let bounds = rootContainerView.bounds
             let barHeight = ytmDSPBarHeight
@@ -270,18 +279,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             webViewController.view.isHidden = false
             webViewController.ensureInteractive()
 
-            // Settle WebKit first-responder focus after rapid clicks finish
             webFocusTask?.cancel()
             webFocusTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 70_000_000)
                 guard !Task.isCancelled, let self = self, self.settings.activeMusicSource == .youtubeMusic else { return }
                 self.window?.makeFirstResponder(self.webViewController.webView)
             }
+        } else if isLocal {
+            webFocusTask?.cancel()
+            webFocusTask = nil
+            webViewController.view.isHidden = true
+            ytmDSPBarView.isHidden = true
+            externalDeckView?.isHidden = true
+            dspService.isExternalDeckSpectrumVisible = true
+            ensureLocalDeckMounted()
+            if let deck = localDeckView {
+                if deck.frame != rootContainerView.bounds { deck.frame = rootContainerView.bounds }
+                deck.isHidden = false
+            }
         } else {
             webFocusTask?.cancel()
             webFocusTask = nil
             webViewController.view.isHidden = true
             ytmDSPBarView.isHidden = true
+            localDeckView?.isHidden = true
             ensureExternalDeckMounted()
             if let deck = externalDeckView {
                 if deck.frame != rootContainerView.bounds {
@@ -291,6 +312,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             }
             dspService.isExternalDeckSpectrumVisible = true
         }
+    }
+
+    private func ensureLocalDeckMounted() {
+        guard localDeckView == nil, let player = localPlayer else { return }
+        let deck = LocalLibraryDeckView(
+            player: player,
+            playbackState: playbackState,
+            settings: settings,
+            peqStore: peqStore,
+            dspService: dspService,
+            onTogglePEQ: onTogglePEQ,
+            onToggleLyrics: onToggleLyrics,
+            onToggleCinema: onToggleCinema,
+            onToggleStats: onToggleStats
+        )
+        let hosting = HitSafeHostingView(rootView: deck)
+        hosting.frame = rootContainerView.bounds
+        hosting.autoresizingMask = [.width, .height]
+        rootContainerView.addSubview(hosting)
+        self.localDeckView = hosting
     }
 
     private func ensureExternalDeckMounted() {
@@ -522,12 +563,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
             NSLayoutConstraint.activate([
-                hosting.widthAnchor.constraint(equalToConstant: 252),
+                hosting.widthAnchor.constraint(equalToConstant: 304),
                 hosting.heightAnchor.constraint(equalToConstant: 26)
             ])
             item.view = hosting
             item.label = "Music Source"
-            item.toolTip = "Switch Music Source (⌥⌘1 / ⌥⌘2 / ⌥⌘3)"
+            item.toolTip = "Switch Music Source (⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4)"
         case ToolbarID.transportControls:
             let hosting = NonDraggableHostingView(
                 rootView: ToolbarTransportControlsView(
@@ -679,7 +720,9 @@ private struct ToolbarSourceSwitcherView: View {
             ForEach(MusicSource.allCases) { src in
                 let isSelected = visualSelection == src
                 Text(src.shortName)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.8))
                     .frame(maxWidth: .infinity)
                     .frame(height: 22)
@@ -712,9 +755,9 @@ private struct ToolbarSourceSwitcherView: View {
         .padding(2)
         .background(Color.primary.opacity(0.07))
         .clipShape(Capsule())
-        .frame(width: 252, height: 26)
+        .frame(width: 304, height: 26)
         .onChange(of: selection.selected) { _, newSource in
-            // Keep pill synced when switched via shortcuts (⌥⌘1/2/3), Menu Bar, ⌘K, or Auto-Follow
+            // Keep pill synced when switched via shortcuts (⌥⌘1..4), Menu Bar, ⌘K, or Auto-Follow
             commitTask?.cancel()
             commitTask = nil
             if visualSelection != newSource {
@@ -738,8 +781,8 @@ private struct ToolbarSourceSwitcherView: View {
 /// Compact Toolbar Now-Playing + Transport Pill (`● App · Track` + `⏮ ⏸ ⏭ | 🔊`)
 /// separated cleanly from the tab switcher, always controlling whichever app is actively playing.
 private struct ToolbarTransportControlsView: View {
-    static let defaultWidth: CGFloat = 400
-    private static let leadingGap: CGFloat = 14
+    static let defaultWidth: CGFloat = 340
+    private static let leadingGap: CGFloat = 10
 
     @ObservedObject var router: PlaybackRouter
     let settings: AppSettings

@@ -73,12 +73,12 @@ struct HelpGuideView: View {
         GuideSection(
             id: "hub",
             icon: "music.note.house.fill",
-            title: "3-App Unified Music Hub",
+            title: "4-Source Unified Music Hub",
             items: [
                 GuideItem(
-                    name: "YouTube Music / Spotify / Apple Music",
-                    detail: "Switch tabs instantly using the top toolbar pill or shortcuts.",
-                    keys: "⌥⌘1 / ⌥⌘2 / ⌥⌘3"
+                    name: "YouTube Music / Spotify / Apple Music / Local Lossless",
+                    detail: "Switch tabs instantly using the top toolbar pill or shortcuts. Drag & drop FLAC, ALAC, WAV, AIFF, M4A, or MP3 files/folders into Local for Direct-to-DSP or Bit-Perfect playback with auto DAC sample-rate matching.",
+                    keys: "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4"
                 ),
                 GuideItem(
                     name: "Unified Toolbar Transport",
@@ -195,7 +195,7 @@ struct HelpGuideView: View {
                 ),
                 GuideItem(
                     name: "Scrobbling, Full Sync & CLI Companion",
-                    detail: "Optional ListenBrainz / Last.fm scrobbling, Discord Rich Presence, actionable song notifications (Play/Pause, Next, Bookmark), iCloud Drive Sync & JSON Backup (profiles, stats, track memories, bookmarks & ambient presets), Local API, and scripts/auralis-cli."
+                    detail: "Optional ListenBrainz / Last.fm scrobbling, Discord Rich Presence, actionable song notifications (Play/Pause, Next, Bookmark), iCloud Drive Sync & JSON Backup (profiles, stats, track memories, bookmarks & ambient presets), Local API, scripts/auralis-cli, auralis:// URL scheme, and extras/raycast Script Commands."
                 ),
                 GuideItem(
                     name: "Smart Dock & Menu Bar Audio Bars",
@@ -207,7 +207,7 @@ struct HelpGuideView: View {
 
     private static let shortcuts: [(action: String, keys: String)] = [
         ("Command Palette", "⌘K"),
-        ("Switch Music Source", "⌥⌘1 / ⌥⌘2 / ⌥⌘3"),
+        ("Switch Music Source", "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4"),
         ("Audio & EQ Studio", "⇧⌘E"),
         ("Swap PEQ Compare Slot (A ↔ B)", "⌘B"),
         ("Synced Lyrics", "⇧⌘K"),

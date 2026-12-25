@@ -410,6 +410,8 @@ struct StatsView: View {
             return ("Spotify", YTMTheme.green)
         case MusicSource.appleMusic.rawValue:
             return ("Apple Music", Color(red: 0.98, green: 0.22, blue: 0.36))
+        case MusicSource.localFiles.rawValue:
+            return ("Local", MusicSource.localFiles.accentColor)
         default:
             return nil
         }

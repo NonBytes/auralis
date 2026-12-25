@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mediaKeyService: MediaKeyService!
     private var nativeAudioDSPService: NativeAudioDSPService!
     private var externalPlayerBridge: ExternalPlayerBridge!
+    private var localPlayerService: LocalLosslessPlayerService!
     private var playbackRouter: PlaybackRouter!
     private var testToneGenerator = TestToneGeneratorService()
     private var ambientSoundService = AmbientSoundService()
@@ -100,6 +101,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             playbackState: playbackState
         )
 
+        localPlayerService = LocalLosslessPlayerService(
+            playbackState: playbackState,
+            dspService: nativeAudioDSPService
+        )
+        localPlayerService.onPlaybackStarted = { [weak self] in
+            self?.handleExclusivePlaybackStarted(from: .localFiles, externalInfo: nil)
+        }
+        playbackRouter.attachLocalPlayer(localPlayerService)
+
         mainWindowController = MainWindowController(
             webViewController: webViewController,
             playbackState: playbackState,
@@ -117,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenPreferences: { [weak self] in self?.openPreferences() },
             onOpenHelp: { [weak self] in self?.helpGuideWindowController.showAndFocus() }
         )
+        mainWindowController.attachLocalPlayer(localPlayerService)
 
         miniPlayerController = MiniPlayerController(
             playbackState: playbackState,
@@ -628,6 +639,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if active != .youtubeMusic {
             webViewController.pauseImmediate()
         }
+        if active != .localFiles {
+            localPlayerService?.pause()
+        }
         if active != .spotify {
             externalPlayerBridge.pauseAppIfRunning(.spotify)
         }
@@ -639,10 +653,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyMusicSourceState(_ source: MusicSource, notifyHUD: Bool) {
         lastAppliedMusicSource = source
         webViewController.isActiveSource = (source == .youtubeMusic)
+        localPlayerService?.isActiveSource = (source == .localFiles)
         externalPlayerBridge.setActiveSource(source)
 
         if source == .youtubeMusic {
             webViewController.forceSync()
+        } else if source == .localFiles {
+            localPlayerService?.syncToPlaybackStateIfActive()
         }
 
         // Apply per-app PEQ binding if configured for this music source
@@ -882,8 +899,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 title: "Switch App: \(src.displayName)",
                 subtitle: isCur ? "Currently active source" : "Route 64-bit DSP, Lyrics & HUD to \(src.displayName)",
                 category: "Source",
-                shortcutHint: src == .youtubeMusic ? "⌥⌘1" : (src == .spotify ? "⌥⌘2" : "⌥⌘3"),
-                keywords: "source app switch youtube music spotify apple music \(src.rawValue)",
+                shortcutHint: src.shortcutHint,
+                keywords: "source app switch youtube music spotify apple music local lossless flac \(src.rawValue)",
                 run: { [weak self] in self?.settings.activeMusicSource = src }
             ))
         }
@@ -1061,6 +1078,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     } else if srcRaw == MusicSource.appleMusic.rawValue {
                         self.settings.activeMusicSource = .appleMusic
                         self.externalPlayerBridge.searchInTargetApp(queryStr)
+                    } else if srcRaw == MusicSource.localFiles.rawValue {
+                        self.settings.activeMusicSource = .localFiles
+                        self.localPlayerService.searchQuery = ev.title
                     } else {
                         self.settings.activeMusicSource = .youtubeMusic
                         self.webViewController.openTrack(videoId: vid, fallbackSearch: queryStr)
@@ -1798,6 +1818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuSourceYouTubeMusic() { settings.activeMusicSource = .youtubeMusic }
     @objc func menuSourceSpotify() { settings.activeMusicSource = .spotify }
     @objc func menuSourceAppleMusic() { settings.activeMusicSource = .appleMusic }
+    @objc func menuSourceLocalFiles() { settings.activeMusicSource = .localFiles }
     @objc func menuShowMainWindow() { expandFromMiniPlayer() }
     @objc func menuOpenPermissions() { openPermissions() }
     @objc func menuToggleDesktopLyrics() { desktopLyricsController.toggle() }
@@ -1910,5 +1931,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(ambientItem)
 
         return menu
+    }
+
+    // MARK: - Custom URL Scheme (auralis://)
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let command = AuralisURLParser.parse(url) else { continue }
+            handleURLCommand(command)
+        }
+    }
+
+    private func handleURLCommand(_ command: AuralisURLCommand) {
+        switch command {
+        case .play: playbackRouter.play()
+        case .pause: playbackRouter.pause()
+        case .playPause: playbackRouter.playPause()
+        case .next: playbackRouter.nextTrack()
+        case .previous: playbackRouter.previousTrack()
+        case .volume(let v): playbackRouter.setVolume(v)
+        case .source(let src): settings.activeMusicSource = src
+        case .mood(let name): _ = moodModeService.apply(query: name)
+        case .ambient(let scene):
+            let q = scene.lowercased()
+            if q == "off" || q == "stop" {
+                ambientSoundService.stopAll()
+            } else if let match = AmbientScene.presets.first(where: { $0.id.lowercased() == q || $0.name.lowercased().contains(q) }) {
+                ambientSoundService.applyScene(match)
+            } else if let custom = ambientSoundService.customPresets.first(where: { $0.name.lowercased().contains(q) }) {
+                ambientSoundService.applyCustomPreset(custom)
+            }
+        case .duck(let enabled):
+            if let e = enabled {
+                if e { audioDuckService.duck() } else { audioDuckService.unduck() }
+            } else {
+                audioDuckService.toggle()
+            }
+        case .nightMode(let enabled):
+            if let e = enabled { settings.nightModeEnabled = e } else { settings.nightModeEnabled.toggle() }
+        case .peqToggle:
+            peqStore.isEnabled.toggle()
+        case .peqProfile(let name):
+            if let match = peqStore.allProfiles.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
+                peqStore.selectProfile(match)
+                peqStore.isEnabled = true
+            }
+        case .focusStart(let mins):
+            focusTimerService.startFocus(focusMinutes: mins, breakMinutes: max(1, mins / 5))
+        case .focusStop:
+            focusTimerService.cancel()
+        case .lyrics:
+            toggleLyrics()
+        case .desktopLyrics:
+            desktopLyricsController.toggle()
+        case .library(let tab):
+            libraryManagerWindowController.show(tab: tab)
+        case .stats:
+            toggleListeningStats()
+        case .show:
+            expandFromMiniPlayer()
+        }
     }
 }

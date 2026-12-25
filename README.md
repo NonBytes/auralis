@@ -21,13 +21,15 @@
 
 **Auralis** is a lightweight, 100% native macOS music hub and real-time 64-bit CoreAudio DSP studio built with Swift, AppKit, SwiftUI, Swift Charts, CoreAudio Process Taps, Accelerate, and `WKWebView` — with **no Electron** and **zero third-party package dependencies**.
 
-Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesive desktop experience while routing your music — or **all macOS audio** — through a studio-grade 64-bit Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
+Control **YouTube Music**, **Spotify**, **Apple Music**, and **Local Lossless files** from a single cohesive desktop experience while routing your music — or **all macOS audio** — through a studio-grade 64-bit Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
 
 ## Features
 
-### 3-App Unified Music Hub (`⌥⌘1` / `⌥⌘2` / `⌥⌘3`)
-- **YouTube Music, Spotify & Apple Music**: Instant source switcher with zero-flicker deck transitions, in-app Apple Music library/catalog search, and unified toolbar live transport controls (`● App · Track | ⏮ ⏸ ⏭ | 🔊`) that always control whichever app is playing across tabs.
-- **Smart Exclusive Playback & Auto-Follow**: Pressing play in any of the 3 apps automatically pauses the other two (never launching closed apps) and syncs Lyrics, Notch HUD, Mini Player, Media Keys, Listening Stats, and Discord RPC.
+### 4-Source Unified Music Hub (`⌥⌘1` / `⌥⌘2` / `⌥⌘3` / `⌥⌘4`)
+- **YouTube Music, Spotify, Apple Music & Local Lossless**: Instant source switcher with zero-flicker deck transitions, in-app Apple Music library/catalog search, and unified toolbar live transport controls (`● App · Track | ⏮ ⏸ ⏭ | 🔊`) that always control whichever source is playing across tabs.
+- **Local Lossless File Player (`⌥⌘4`)**: Native `AVAudioSourceNode` pull engine supporting **FLAC, ALAC, WAV, AIFF, M4A, MP3, AAC & CAF** with drag-and-drop file/folder import, persistent library, search & format filter chips (`All | Hi-Res | FLAC | ...`), shuffle/repeat, album artwork & ambient backdrop, live **Signal Path** readout, **Live Output Levels** (L/R peak meter with `-48 .. 0 dB` scale & `UNITY 0.0 dB` / `GR` / `CLIP`), **Library Overview** (format breakdown bar & Finder reveal), and **track spec tiles** (`Codec`, `Bit Depth`, `Sample Rate`, `Est. Bitrate`, `File Size`, `Channels`).
+- **Bit-Perfect Bypass & Auto-Match DAC Sample Rate**: Toggle direct Unity `0.0 dB` bypass for local playback while keeping the read-only **Live 64-bit FFT spectrum & peak meters** active, and automatically switch your CoreAudio output device's sample rate to match the playing track.
+- **Smart Exclusive Playback & Auto-Follow**: Pressing play in any source automatically pauses the others (never launching closed apps) and syncs Lyrics, Notch HUD, Mini Player, Media Keys, Listening Stats, and Discord RPC.
 
 ### 64-bit CoreAudio Process Tap DSP Studio (`⇧⌘E`)
 - **Flexible Audio Routing**:
@@ -42,13 +44,13 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
   - **Auto-EQ Curve Matcher (`Match`)**: Greedy peaking-filter optimizer + coordinate-descent refinement that fits EQ bands directly from measured FR CSV/TXT data (REW / squig.link) against `Harman Over-Ear 2018`, `Flat`, or `Warm Tilt` targets.
   - **Interactive Pro Graph**: Draggable nodes (`⌥-Drag` or scroll wheel for Q, double-click empty space to add a band), hover `Hz / dB` readout, **Pre-EQ & Post-EQ FFT**, **Peak Hold**, **Harman target overlay**, **Phase response (`±180°`)**, Slot A/B ghost curve (`⌘B`), live DAC sample-rate math, click-to-type numeric inputs, **Undo/Redo (`⌘Z` / `⇧⌘Z`)**, **Solo Band (`S`)**, headroom peak warning badge, **Equal-Loudness A/B Match (`EQ-L`)**, and **Drag & Drop `.txt`** import.
   - **AutoEQ Cloud Browser**: Instant search, **mini curve preview before applying**, and 1-click import across 8,850+ headphone/IEM correction profiles, plus batch folder `.txt` import, rename/duplicate/export `.txt`, and Menu Bar quick switcher.
-  - **Per-Device & Per-App Auto-PEQ Bindings**: Automatically applies your preferred EQ profile whenever you switch output devices, Hub sources (YouTube Music / Spotify / Apple Music), or external macOS apps (Chrome, VLC, TIDAL, etc.).
+  - **Per-Device & Per-App Auto-PEQ Bindings**: Automatically applies your preferred EQ profile whenever you switch output devices, Hub sources (YouTube Music / Spotify / Apple Music / Local Lossless), or external macOS apps (Chrome, VLC, TIDAL, etc.).
 - **64-bit Binaural Spatial Audio**: `Off | Studio | Cinema | Concert` modes with `Depth` plus 5 fine-tuning parameters (`Room Size`, `Stage Width`, `Decay / Air`, `Wall Damping`, `Vocal Focus`).
 - **Audiophile Toolkit & Listening Comfort**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, **Night Mode (Late-Night Soft Compressor)**, **Safe Listening Guard & Headphone Volume Cap** (via CoreAudio transport detection), **Audio Ducking (`⌃⌥D`)**, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator (**with optional Process Through Active PEQ** & safety limiter), and Double-Blind ABX Listening Test (with **Equal-Loudness Match**).
 - **Zero-Lag Controls**: Instant 0 ms optimistic Volume & Seek updates with precompiled AppleScript subroutines on a dedicated `userInteractive` queue for Spotify & Apple Music, plus throttled media-first JS updates for YouTube Music.
 
 ### Immersive Playback, Analytics & Productivity
-- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), **Peak Listening & 30-Day Top Artists insights**, Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all 3 apps via **Command Palette `⌘K`**).
+- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 4 sources with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), **Peak Listening & 30-Day Top Artists insights**, Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all streaming apps via **Command Palette `⌘K`**).
 - **Synced Lyrics (`⇧⌘K`), Dual-Line Desktop Lyrics & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with **persistent offline disk cache** (up to 500 tracks), per-track sync offset, **Romaji transliteration**, **bilingual translation (`TH / EN / JA / KO / ZH`)**, **hover-line Moment Bookmarks**, **`.lrc` export**, **All Bookmarks Browser**, and customizable **Click-Through Dual-Line Desktop Lyrics Overlay**; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
 - **Per-Track Auto-Memory & Quick Mood Modes**: Save per-song `Volume`, `Playback Speed`, `Intro/Outro Skip`, and `EQ Profile` (auto-applied on replay via the Track Memory Manager or `⌘K`), plus 1-click **Mood Modes** (`Coding`, `Late Night`, `Podcast`, `Cinema`, or custom) combining EQ, Night Mode, Spatial, Crossfeed, and Ambient.
 - **Offline Ambient Soundscapes Mixer**: Seamless looping **Rain, Brown Noise, Pink Noise, Wind, Ocean & Fireplace** mixer backed by real recorded [Pixabay soundscapes](Ambient/CREDITS.md) (streamed locally with low RAM and procedural synth fallback) plus 4 quick scenes (`Focus Rain`, `Deep Study`, `Cozy Night`, `Ocean Breeze`) and custom saved mixes.
@@ -111,7 +113,7 @@ cd auralis
 # Or build, install to /Applications/Auralis.app, and launch
 ./scripts/build-app.sh --install --open
 
-# Run unit tests (PEQ parser, math, FIR unity-gain, AutoEQMatcher, Cloud Sync merge)
+# Run unit tests (PEQ parser, math, FIR unity-gain, AutoEQMatcher, URL scheme, sample-rate matching, Cloud Sync merge)
 swift test
 ```
 
@@ -170,6 +172,15 @@ A zero-dependency CLI wrapper is also included at [`scripts/auralis-cli`](script
 ./scripts/auralis-cli focus start 25
 ```
 
+### Custom URL Scheme (`auralis://`) & Raycast
+
+Control Auralis from Raycast, Apple Shortcuts, Notion, Obsidian, or Terminal **without enabling the HTTP API**:
+
+- Playback: `auralis://play`, `pause`, `playpause`, `next`, `previous`, `volume/60`, `duck`
+- Sources & DSP: `auralis://source/spotify` (or `youtube`, `apple`, `local`), `mood/coding`, `ambient/focus-rain`, `nightmode`, `peq/toggle`, `peq/profile?name=HD%20800`
+- Timers & Views: `auralis://focus/start?minutes=25`, `focus/stop`, `lyrics`, `desktop-lyrics`, `library/bookmarks`, `stats`, `show`
+- Ready-to-use Raycast Script Commands live in [`extras/raycast/`](extras/raycast/README.md).
+
 ---
 
 ## Keyboard Shortcuts
@@ -178,7 +189,7 @@ A zero-dependency CLI wrapper is also included at [`scripts/auralis-cli`](script
 | Action | Shortcut |
 | --- | --- |
 | Command Palette | `⌘K` |
-| Switch YouTube Music / Spotify / Apple Music | `⌥⌘1` / `⌥⌘2` / `⌥⌘3` |
+| Switch YouTube Music / Spotify / Apple Music / Local Lossless | `⌥⌘1` / `⌥⌘2` / `⌥⌘3` / `⌥⌘4` |
 | Audio & PEQ Studio | `⇧⌘E` |
 | Swap PEQ Compare Slot (A ↔ B) | `⌘B` |
 | Toggle Synced Lyrics | `⇧⌘K` |

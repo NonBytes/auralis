@@ -368,7 +368,7 @@ final class ExternalPlayerBridge: ObservableObject {
             }
         case .appleMusic:
             performAppleMusicSearch(trimmed)
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             break
         }
     }
@@ -419,7 +419,7 @@ final class ExternalPlayerBridge: ObservableObject {
                 end tell
             end if
             """)
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             break
         }
     }
@@ -562,7 +562,7 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying.toggle()
             runScript("tell application \"Music\" to playpause")
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             break
         }
         onAnySourceStateChanged?()
@@ -578,7 +578,7 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying = true
             runScript("tell application \"Music\" to play")
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             break
         }
         onAnySourceStateChanged?()
@@ -594,7 +594,7 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying = false
             runScript("tell application \"Music\" to pause")
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             break
         }
         onAnySourceStateChanged?()
@@ -606,7 +606,7 @@ final class ExternalPlayerBridge: ObservableObject {
         switch target {
         case .spotify: runScript("tell application \"Spotify\" to next track")
         case .appleMusic: runScript("tell application \"Music\" to next track")
-        case .youtubeMusic: break
+        case .youtubeMusic, .localFiles: break
         }
         if target == activeSource { scheduleQuickRefresh() }
     }
@@ -616,7 +616,7 @@ final class ExternalPlayerBridge: ObservableObject {
         switch target {
         case .spotify: runScript("tell application \"Spotify\" to previous track")
         case .appleMusic: runScript("tell application \"Music\" to previous track")
-        case .youtubeMusic: break
+        case .youtubeMusic, .localFiles: break
         }
         if target == activeSource { scheduleQuickRefresh() }
     }
@@ -1035,7 +1035,7 @@ final class ExternalPlayerBridge: ObservableObject {
                 end try
             end tell
             """
-        case .youtubeMusic:
+        case .youtubeMusic, .localFiles:
             return nil
         }
     }

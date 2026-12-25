@@ -387,4 +387,124 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertEqual(merged.customAmbientPresets?.count, 1)
         XCTAssertEqual(MoodMode.builtIns.count, 4)
     }
+
+    func testURLSchemeParsingAllRoutes() {
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://playpause")!), .playPause)
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://volume/42")!), .volume(42))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://volume?value=150")!), .volume(100))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://source/spotify")!), .source(.spotify))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://source/apple")!), .source(.appleMusic))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://mood/late-night")!), .mood("late-night"))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://ambient/focus-rain")!), .ambient("focus-rain"))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://duck")!), .duck(nil))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://duck?enabled=true")!), .duck(true))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://nightmode?enabled=off")!), .nightMode(false))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://peq/profile?name=HD%20800")!), .peqProfile("HD 800"))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://focus/start?minutes=50")!), .focusStart(minutes: 50))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://focus/stop")!), .focusStop)
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://library/bookmarks")!), .library(.bookmarks))
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://stats")!), .stats)
+        XCTAssertNil(AuralisURLParser.parse(URL(string: "https://example.com/play")!))
+    }
+
+    func testGlobalHotKeyMapLegacyDecodeDefaults() throws {
+        let b = GlobalHotKeyBinding(keyCode: 49, modifiers: 6144)
+        let oldJSON = try JSONEncoder().encode([
+            "playPause": b,
+            "nextTrack": b,
+            "previousTrack": b,
+            "toggleMiniPlayer": b,
+            "toggleMainWindow": b
+        ])
+        let decoded = try JSONDecoder().decode(GlobalHotKeyMap.self, from: oldJSON)
+        XCTAssertEqual(decoded.toggleAmbientMixer, GlobalHotKeyMap.defaults.toggleAmbientMixer)
+        XCTAssertEqual(decoded.toggleDesktopLyrics, GlobalHotKeyMap.defaults.toggleDesktopLyrics)
+        XCTAssertEqual(decoded.toggleDuck, GlobalHotKeyMap.defaults.toggleDuck)
+    }
+
+    func testAppBackupPayloadLegacyDecodeDefaults() throws {
+        let profile = PEQProfile(name: "Flat", preamp: 0, bands: [])
+        let legacyJSON: [String: Any] = [
+            "version": 1,
+            "exportedAt": 0,
+            "appTheme": "system",
+            "alwaysOnTop": false,
+            "miniPlayerOnAllSpaces": true,
+            "confirmQuitWhenPlaying": true,
+            "showTrackInMenuBar": false,
+            "startHiddenInMenuBar": false,
+            "globalShortcutsEnabled": true,
+            "songNotificationsEnabled": true,
+            "sponsorBlockEnabled": true,
+            "autoSwitchPEQByDevice": true,
+            "autoPauseOnLock": true,
+            "autoPauseOnDeviceChange": true,
+            "dynamicHUDEnabled": true,
+            "perDeviceVolumeEnabled": false,
+            "savedDeviceVolumes": [:],
+            "skipSilenceEnabled": false,
+            "loudnessNormalizationEnabled": false,
+            "crossfeedMode": "off",
+            "stereoBalance": 0.0,
+            "monoAudioEnabled": false,
+            "stereoWidth": 1.0,
+            "tubeWarmth": 0.0,
+            "toneBassDB": 0.0,
+            "toneTrebleDB": 0.0,
+            "showSpectrumAnalyzer": true,
+            "globalHotKeys": try JSONSerialization.jsonObject(with: JSONEncoder().encode(GlobalHotKeyMap.defaults)),
+            "audioOnlyMode": false,
+            "playbackRate": 1.0,
+            "preservesPitch": true,
+            "lyricsAlwaysOnTop": false,
+            "lyricsFontSize": 18.0,
+            "lyricsShowRomanization": false,
+            "lyricsTrackOffsets": [:],
+            "discordRPCEnabled": false,
+            "discordClientID": "",
+            "peqEnabled": true,
+            "customProfiles": [],
+            "slotAProfile": try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)),
+            "slotBProfile": try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)),
+            "deviceBindings": [:],
+            "listeningEvents": []
+        ]
+        let data = try JSONSerialization.data(withJSONObject: legacyJSON)
+        let decoded = try JSONDecoder().decode(AppBackupPayload.self, from: data)
+        XCTAssertNil(decoded.nightModeEnabled)
+        XCTAssertNil(decoded.trackMemories)
+        XCTAssertNil(decoded.bookmarks)
+        XCTAssertNil(decoded.customAmbientPresets)
+        XCTAssertTrue(decoded.peqEnabled)
+    }
+
+    func testSampleRateMatchingAndMusicSourceHelpers() {
+        let ranges: [(min: Double, max: Double)] = [
+            (44_100, 44_100), (48_000, 48_000), (88_200, 88_200), (96_000, 96_000), (192_000, 192_000)
+        ]
+        XCTAssertEqual(NativeAudioDSPService.nearestSupportedSampleRate(target: 96_000, supportedRanges: ranges), 96_000)
+        XCTAssertEqual(NativeAudioDSPService.nearestSupportedSampleRate(target: 44_100, supportedRanges: [(48_000, 48_000), (88_200, 88_200), (96_000, 96_000)]), 88_200)
+        XCTAssertNil(NativeAudioDSPService.nearestSupportedSampleRate(target: 96_000, supportedRanges: []))
+
+        XCTAssertTrue(MusicSource.youtubeMusic.isBuiltInSource)
+        XCTAssertFalse(MusicSource.youtubeMusic.isExternalApp)
+        XCTAssertTrue(MusicSource.localFiles.isBuiltInSource)
+        XCTAssertFalse(MusicSource.localFiles.isExternalApp)
+        XCTAssertTrue(MusicSource.spotify.isExternalApp)
+        XCTAssertTrue(MusicSource.appleMusic.isExternalApp)
+        XCTAssertEqual(MusicSource.spotify.shortcutHint, "⌥⌘2")
+        XCTAssertEqual(MusicSource.localFiles.shortcutHint, "⌥⌘4")
+
+        let hiRes = LocalAudioTrack(filePath: "/tmp/test.flac", title: "Test", artist: "Artist", album: "Alb", duration: 245, sampleRate: 96_000, bitDepth: 24, channels: 2, codecLabel: "FLAC", fileSizeBytes: 28_730_982)
+        XCTAssertTrue(hiRes.isHiRes)
+        XCTAssertEqual(hiRes.formatBadge, "FLAC · 24-bit · 96 kHz")
+        XCTAssertEqual(hiRes.formattedDuration, "4:05")
+        XCTAssertEqual(hiRes.fileSizeLabel, "27.4 MB")
+        XCTAssertEqual(hiRes.estimatedBitrateLabel, "938 kbps")
+
+        let cdTrack = LocalAudioTrack(filePath: "/tmp/cd.m4a", title: "CD", artist: "Artist", album: "", duration: 180, sampleRate: 44_100, bitDepth: 16, channels: 2, codecLabel: "ALAC")
+        XCTAssertFalse(cdTrack.isHiRes)
+        XCTAssertEqual(cdTrack.formatBadge, "ALAC · 16-bit · 44.1 kHz")
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://source/local")!), .source(.localFiles))
+    }
 }

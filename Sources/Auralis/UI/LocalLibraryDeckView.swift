@@ -1,0 +1,1020 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LocalLibraryDeckView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var player: LocalLosslessPlayerService
+    @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var peqStore: PEQStore
+    @ObservedObject var dspService: NativeAudioDSPService
+
+    let onTogglePEQ: () -> Void
+    let onToggleLyrics: () -> Void
+    let onToggleCinema: () -> Void
+    let onToggleStats: () -> Void
+
+    @State private var isDropTargeted: Bool = false
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var hiResAmber: Color { MusicSource.localFiles.accentColor }
+
+    private var localDSPStatusOverride: (label: String, color: Color) {
+        let outName = dspService.currentOutputDeviceName
+        if let t = player.currentTrack {
+            if player.bitPerfectEnabled {
+                return ("Bit-Perfect Bypass · \(t.formattedSampleRate) → \(outName)", hiResAmber)
+            }
+            return ("Direct-to-DSP Active · \(t.formattedSampleRate) → \(outName)", YTMTheme.green)
+        }
+        return player.bitPerfectEnabled
+            ? ("Bit-Perfect Ready → \(outName)", hiResAmber)
+            : ("Direct-to-DSP Ready → \(outName)", YTMTheme.green)
+    }
+
+    var body: some View {
+        ZStack {
+            // Subtle ambient artwork backdrop (matches Spotify & Apple Music decks!)
+            ambientBackdrop
+
+            VStack(spacing: 14) {
+                headerBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+
+                HStack(alignment: .top, spacing: 18) {
+                    nowPlayingColumn
+                        .frame(width: 368)
+                        .frame(maxHeight: .infinity)
+
+                    libraryColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxHeight: .infinity)
+
+                DSPQuickStatusBarView(
+                    settings: settings,
+                    peqStore: peqStore,
+                    dspService: dspService,
+                    onOpenPEQ: onTogglePEQ,
+                    statusOverride: localDSPStatusOverride
+                )
+                .padding(.horizontal, 24)
+                .padding(.bottom, 22)
+            }
+
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(hiResAmber, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                    .background(hiResAmber.opacity(0.08).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous)))
+                    .overlay(
+                        VStack(spacing: 10) {
+                            Image(systemName: "opticaldisc.fill")
+                                .font(.system(size: 46, weight: .semibold))
+                                .foregroundStyle(hiResAmber)
+                            Text("Drop Lossless Files or Folders")
+                                .font(.system(size: 18, weight: .bold))
+                            Text("FLAC · ALAC · WAV · AIFF · M4A · MP3")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    )
+                    .padding(18)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onAppear {
+            if settings.activeMusicSource == .localFiles {
+                dspService.isExternalDeckSpectrumVisible = true
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
+        .tint(YTMTheme.red)
+    }
+
+    private var ambientBackdrop: some View {
+        GeometryReader { geo in
+            ZStack {
+                YTMTheme.canvas(colorScheme)
+
+                if let art = player.currentArtwork {
+                    Image(nsImage: AmbientBackdropCache.blurredImage(for: art))
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .opacity(isDark ? 0.24 : 0.13)
+                        .clipped()
+                } else {
+                    RadialGradient(
+                        colors: [
+                            hiResAmber.opacity(isDark ? 0.14 : 0.08),
+                            YTMTheme.red.opacity(isDark ? 0.08 : 0.04),
+                            Color.clear
+                        ],
+                        center: .topLeading,
+                        startRadius: 40,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.72
+                    )
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: - Header
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(hiResAmber)
+                    .frame(width: 9, height: 9)
+                Text("Local Lossless")
+                    .font(.system(size: 13.5, weight: .bold))
+                Text(player.bitPerfectEnabled ? "Bit-Perfect Bypass" : "Direct-to-DSP")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(player.bitPerfectEnabled ? hiResAmber : YTMTheme.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(Color.primary.opacity(0.07))
+                    .clipShape(Capsule())
+            }
+
+            if let msg = player.lastStatusMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("Filter library…", text: $player.searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .frame(width: 170)
+                if !player.searchQuery.isEmpty {
+                    Button { player.searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(YTMTheme.card(colorScheme))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(YTMTheme.cardBorder(colorScheme), lineWidth: 1))
+
+            YTMPillButton(title: "Add Files / Folder", icon: "plus", isAccent: true, height: 28) {
+                player.pickAndAddFiles()
+            }
+
+            if !player.tracks.isEmpty {
+                YTMPillIconButton(icon: "trash", isDestructive: true, size: 28, help: "Clear Local Library") {
+                    player.clearLibrary()
+                }
+            }
+        }
+    }
+
+    // MARK: - Left Column: Now Playing + Signal Path
+
+    private var nowPlayingColumn: some View {
+        VStack(spacing: 14) {
+            YTMCard(padding: 20) {
+                VStack(spacing: 15) {
+                    Group {
+                        if let art = player.currentArtwork {
+                            Image(nsImage: art)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            ZStack {
+                                LinearGradient(
+                                    colors: [hiResAmber.opacity(0.62), YTMTheme.red.opacity(0.58)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                VStack(spacing: 8) {
+                                    Image(systemName: "opticaldisc.fill")
+                                        .font(.system(size: 68, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.94))
+                                    if let t = player.currentTrack {
+                                        Text(t.codecLabel)
+                                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(.white.opacity(0.88))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 3)
+                                            .background(Color.black.opacity(0.22))
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 276, height: 276)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(isDark ? 0.45 : 0.18), radius: 18, x: 0, y: 8)
+
+                    VStack(spacing: 4) {
+                        Text(player.currentTrack?.title ?? "No Track Selected")
+                            .font(.system(size: 18, weight: .bold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                        Text(player.currentTrack?.artist ?? "Drop FLAC, ALAC, WAV, AIFF, M4A or MP3")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let track = player.currentTrack {
+                            if !track.album.isEmpty {
+                                Text(track.album)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary.opacity(0.8))
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: 6) {
+                                if track.isHiRes {
+                                    Text("HI-RES")
+                                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(hiResAmber)
+                                        .clipShape(Capsule())
+                                }
+                                Text(track.formatBadge)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+
+                    YTMScrubberBar(
+                        clock: playbackState.clock,
+                        barHeight: 4.5,
+                        showKnobOnScrub: true,
+                        onSeek: { player.seek(to: $0) }
+                    )
+
+                    // Transport row
+                    HStack(spacing: 16) {
+                        Button { player.toggleShuffle() } label: {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(player.shuffleEnabled ? YTMTheme.red : .secondary)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { player.previousTrack() } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 16.5))
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { player.playPause() } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(YTMTheme.red)
+                                    .frame(width: 46, height: 46)
+                                    .shadow(color: YTMTheme.red.opacity(0.32), radius: 10, x: 0, y: 3)
+                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .offset(x: player.isPlaying ? 0 : 1.5)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { player.nextTrack() } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 16.5))
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { player.cycleRepeatMode() } label: {
+                            Image(systemName: player.repeatMode.iconName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(player.repeatMode != .off ? YTMTheme.red : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Volume row
+                    HStack(spacing: 8) {
+                        Button { player.toggleMute() } label: {
+                            Image(systemName: (player.isMuted && !player.bitPerfectEnabled) ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(player.bitPerfectEnabled)
+
+                        YTMSlimSlider(
+                            value: Binding(
+                                get: { player.bitPerfectEnabled ? 100 : (player.isMuted ? 0 : player.volume) },
+                                set: { player.setVolume($0) }
+                            ),
+                            range: 0...100
+                        )
+                        .disabled(player.bitPerfectEnabled)
+                        .opacity(player.bitPerfectEnabled ? 0.45 : 1.0)
+
+                        Text(player.bitPerfectEnabled ? "100%" : "\(Int(round(player.isMuted ? 0 : player.volume)))%")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+
+                    Divider().opacity(0.35)
+
+                    // Flush-aligned Audiophile Mode Switches
+                    VStack(spacing: 8) {
+                        alignedToggleRow(
+                            title: "Bit-Perfect Bypass",
+                            subtitle: "Unity gain · no EQ or limiter",
+                            isOn: $player.bitPerfectEnabled
+                        )
+                        alignedToggleRow(
+                            title: "Auto-Match DAC Sample Rate",
+                            subtitle: "Follow native track clock",
+                            isOn: $player.autoSampleRateEnabled
+                        )
+                    }
+
+                    HStack(spacing: 6) {
+                        YTMPillButton(title: "Lyrics", icon: "quote.bubble", isAccent: settings.isLyricsActive, height: 24, action: onToggleLyrics)
+                        YTMPillButton(title: "Cinema", icon: "sparkles.tv", isAccent: settings.isCinemaActive, height: 24, action: onToggleCinema)
+                        YTMPillButton(title: "Stats", icon: "chart.bar.fill", height: 24, action: onToggleStats)
+                        if let t = player.currentTrack {
+                            YTMPillIconButton(icon: "folder", size: 24, help: "Reveal in Finder") {
+                                player.revealTrackInFinder(t)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+
+            // Signal Path Card (Audiophile Chain)
+            signalPathCard
+
+            // Card 1: Live Output Levels (Stereo Peak Meter)
+            liveOutputLevelsCard
+
+            // Card 2: Library Overview & Quick File Actions
+            libraryOverviewCard
+        }
+    }
+
+    private func alignedToggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(subtitle)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+        }
+    }
+
+    private var signalPathCard: some View {
+        YTMCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(player.bitPerfectEnabled ? hiResAmber : YTMTheme.green)
+                    Text("Signal Path")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Spacer()
+                    Text(player.bitPerfectEnabled ? "LOSSLESS BIT-PERFECT" : "64-BIT ENHANCED")
+                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(player.bitPerfectEnabled ? hiResAmber : YTMTheme.green)
+                }
+
+                signalStep(
+                    color: hiResAmber,
+                    label: "Source",
+                    value: player.currentTrack.map { "\($0.formatBadge) · \($0.channels == 1 ? "Mono" : "Stereo")" } ?? "Waiting for local file"
+                )
+                signalStep(
+                    color: player.bitPerfectEnabled ? hiResAmber : YTMTheme.red,
+                    label: "Engine",
+                    value: player.bitPerfectEnabled
+                        ? "Direct Bypass (Unity 0.0 dB)"
+                        : (peqStore.isEnabled ? "Direct DSP · \(peqStore.activeProfile.name)" : "Direct DSP · Flat")
+                        + (settings.spatialAudioMode != .off ? " · \(settings.spatialAudioMode.displayName)" : "")
+                )
+                signalStep(
+                    color: YTMTheme.green,
+                    label: "Output",
+                    value: dspService.currentOutputDeviceName
+                )
+            }
+        }
+    }
+
+    private var liveOutputLevelsCard: some View {
+        YTMCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(player.bitPerfectEnabled ? hiResAmber : YTMTheme.red)
+                    Text("Live Output Levels")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Spacer()
+                    if dspService.meter.isClipping {
+                        Text("CLIP")
+                            .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(YTMTheme.red)
+                            .clipShape(Capsule())
+                    } else {
+                        Text(player.bitPerfectEnabled ? "UNITY 0.0 dB" : String(format: "GR -%.1f dB", dspService.meter.gainReductionDB))
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                LocalStereoLevelMeter(meter: dspService.meter, accent: player.bitPerfectEnabled ? hiResAmber : YTMTheme.green)
+
+                HStack {
+                    Text("-48")
+                    Spacer()
+                    Text("-24")
+                    Spacer()
+                    Text("-12")
+                    Spacer()
+                    Text("-6")
+                    Spacer()
+                    Text("-3")
+                    Spacer()
+                    Text("0 dB")
+                }
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary.opacity(0.65))
+                .padding(.leading, 17)
+                .padding(.trailing, 38)
+                .padding(.top, -3)
+            }
+        }
+    }
+
+    private var libraryOverviewCard: some View {
+        YTMCard(padding: 14, fillHeight: true) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 6) {
+                    Image(systemName: "opticaldisc")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(hiResAmber)
+                    Text("Library Overview")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Spacer()
+                }
+
+                HStack(spacing: 8) {
+                    miniStatBox(label: "LIBRARY", value: "\(player.tracks.count) \(player.tracks.count == 1 ? "Track" : "Tracks")")
+                    miniStatBox(label: "HI-RES", value: "\(player.cachedHiResCount)")
+                    miniStatBox(label: "DURATION", value: ListeningStatsService.formatDurationLong(player.cachedTotalDuration))
+                }
+
+                if !player.tracks.isEmpty {
+                    formatBreakdownBar
+                }
+
+                HStack(spacing: 8) {
+                    let peqActive = peqStore.isEnabled && !player.bitPerfectEnabled
+                    Button(action: onTogglePEQ) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("PEQ Studio")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(peqActive ? .white : .primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(peqActive ? YTMTheme.red : Color.primary.opacity(0.07))
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        player.pickAndAddFiles()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Add Music")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(Color.primary.opacity(0.07))
+                        .clipShape(Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 0)
+
+                if let t = player.currentTrack {
+                    Button {
+                        player.revealTrackInFinder(t)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(hiResAmber)
+                            Text((t.filePath as NSString).abbreviatingWithTildeInPath)
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.secondary.opacity(0.7))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(isDark ? 0.05 : 0.04))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to reveal file in Finder")
+                }
+            }
+        }
+    }
+
+    private var formatBreakdownBar: some View {
+        let total = max(1, player.tracks.count)
+        let counts = player.cachedFormatBreakdown
+        let palette: [Color] = [hiResAmber, YTMTheme.red, YTMTheme.green, .blue, .purple]
+
+        return VStack(alignment: .leading, spacing: 5) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(Array(counts.enumerated()), id: \.element.codec) { idx, item in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(palette[idx % palette.count])
+                            .frame(width: max(8, geo.size.width * CGFloat(item.count) / CGFloat(total)))
+                    }
+                }
+            }
+            .frame(height: 6)
+
+            HStack(spacing: 10) {
+                ForEach(Array(counts.prefix(4).enumerated()), id: \.element.codec) { idx, item in
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(palette[idx % palette.count])
+                            .frame(width: 6, height: 6)
+                        Text("\(item.codec) \(item.percent)%")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(isDark ? 0.04 : 0.03))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func miniStatBox(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.secondary.opacity(0.8))
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(isDark ? 0.05 : 0.04))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func signalStep(color: Color, label: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color)
+                .frame(width: 6.5, height: 6.5)
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .leading)
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Right Column: Library + Live Visualizer + File Inspector
+
+    private var libraryColumn: some View {
+        YTMCard(padding: 0) {
+            VStack(spacing: 0) {
+                if !player.tracks.isEmpty {
+                    // Library summary & format filter bar
+                    HStack(spacing: 8) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(player.cachedFormatFilters, id: \.self) { chip in
+                                    let selected = player.selectedFormatFilter == chip
+                                    Button {
+                                        player.selectedFormatFilter = chip
+                                    } label: {
+                                        Text(chip)
+                                            .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                                            .foregroundStyle(selected ? .white : .primary.opacity(0.8))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(selected ? YTMTheme.red : Color.primary.opacity(0.06))
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 6)
+
+                        Text("\(player.tracks.count) \(player.tracks.count == 1 ? "track" : "tracks") · \(ListeningStatsService.formatDurationLong(player.cachedTotalDuration))")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().opacity(0.35)
+
+                    // Table header
+                    HStack(spacing: 10) {
+                        Text("#")
+                            .frame(width: 24, alignment: .center)
+                        Text("TITLE / ARTIST")
+                        Spacer()
+                        Text("FORMAT")
+                            .frame(width: 150, alignment: .trailing)
+                        Text("TIME")
+                            .frame(width: 46, alignment: .trailing)
+                        Spacer().frame(width: 44)
+                    }
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary.opacity(0.8))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+
+                    Divider().opacity(0.28)
+                }
+
+                let items = player.filteredTracks
+                if player.tracks.isEmpty {
+                    emptyLibraryView
+                } else if items.isEmpty {
+                    Text("No tracks match your filter")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { idx, track in
+                                trackRow(index: idx + 1, track: track)
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+
+                // Bottom visual anchor: Drop Hint + File Details + Unobstructed Live Spectrum
+                if !player.tracks.isEmpty {
+                    Divider().opacity(0.3)
+                    bottomInspectorAndVisualizer
+                }
+            }
+        }
+    }
+
+    private func trackRow(index: Int, track: LocalAudioTrack) -> some View {
+        let isCurrent = player.currentTrack?.id == track.id
+        return HStack(spacing: 10) {
+            Button {
+                player.playTrack(id: track.id)
+            } label: {
+                HStack(spacing: 10) {
+                    Group {
+                        if isCurrent {
+                            Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(YTMTheme.red)
+                        } else {
+                            Text("\(index)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 24, alignment: .center)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(track.title)
+                            .font(.system(size: 12.5, weight: isCurrent ? .bold : .semibold))
+                            .foregroundStyle(isCurrent ? YTMTheme.red : .primary)
+                            .lineLimit(1)
+                        Text(track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 5) {
+                        if track.isHiRes {
+                            Text("HI-RES")
+                                .font(.system(size: 8.5, weight: .heavy))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(hiResAmber)
+                                .clipShape(Capsule())
+                        }
+                        Text(track.formatBadge)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 150, alignment: .trailing)
+
+                    Text(track.formattedDuration)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 46, alignment: .trailing)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 2) {
+                Button { player.revealTrackInFinder(track) } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("Reveal in Finder")
+
+                Button { player.removeTrack(id: track.id) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("Remove from library")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(isCurrent ? YTMTheme.red.opacity(0.10) : (index % 2 == 0 ? Color.primary.opacity(0.02) : Color.clear))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var bottomInspectorAndVisualizer: some View {
+        VStack(spacing: 12) {
+            if player.tracks.count <= 6 {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus.circle.dashed")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(hiResAmber)
+                    Text("Drag & drop more FLAC, ALAC, WAV, AIFF, M4A, or MP3 files/folders anywhere here")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Browse…") { player.pickAndAddFiles() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(hiResAmber)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.10), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                )
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+            }
+
+            if let t = player.currentTrack {
+                // Track technical spec strip
+                HStack(spacing: 10) {
+                    specTile(title: "CODEC", value: t.codecLabel)
+                    specTile(title: "BIT DEPTH", value: t.bitDepth > 0 ? "\(t.bitDepth)-bit" : "Lossy")
+                    specTile(title: "SAMPLE RATE", value: t.formattedSampleRate)
+                    specTile(title: "EST. BITRATE", value: t.estimatedBitrateLabel)
+                    specTile(title: "FILE SIZE", value: t.fileSizeLabel)
+                    specTile(title: "CHANNELS", value: t.channels == 1 ? "Mono" : "Stereo (2.0)")
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, player.tracks.count <= 6 ? 0 : 12)
+            }
+
+            // Unobstructed full-width Live 64-bit FFT spectrum visualizer
+            LocalDeckSpectrumVisualizer(meter: dspService.meter, accent: player.bitPerfectEnabled ? hiResAmber : YTMTheme.red)
+                .frame(height: 118)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .allowsHitTesting(false)
+        }
+        .background(Color.primary.opacity(isDark ? 0.025 : 0.015))
+    }
+
+    private func specTile(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.secondary.opacity(0.8))
+            Text(value)
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(isDark ? 0.05 : 0.04))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var emptyLibraryView: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(hiResAmber.opacity(0.14))
+                    .frame(width: 72, height: 72)
+                Image(systemName: "opticaldisc.fill")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(hiResAmber)
+            }
+            Text("Your Local Lossless Library is empty")
+                .font(.system(size: 17, weight: .bold))
+            Text("Drag & drop FLAC, ALAC, WAV, AIFF, M4A, or MP3 files/folders here — or click Add Files / Folder.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            YTMPillButton(title: "Add Files / Folder", icon: "folder.badge.plus", isAccent: true, height: 32) {
+                player.pickAndAddFiles()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        var collected: [URL] = []
+        let group = DispatchGroup()
+        let lock = NSLock()
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                defer { group.leave() }
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    lock.lock()
+                    collected.append(url)
+                    lock.unlock()
+                } else if let url = item as? URL {
+                    lock.lock()
+                    collected.append(url)
+                    lock.unlock()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            if !collected.isEmpty {
+                player.addURLs(collected, autoPlayFirst: player.currentTrack == nil)
+            }
+        }
+        return true
+    }
+}
+
+private struct LocalDeckSpectrumVisualizer: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var meter: DSPMeterState
+    let accent: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let bins = meter.spectrumBins
+            let count = bins.count
+            guard count >= 2, size.width > 0, size.height > 0 else { return }
+
+            let barSpacing: CGFloat = 4
+            let totalSpacing = barSpacing * CGFloat(count - 1)
+            let barWidth = max(2, (size.width - totalSpacing) / CGFloat(count))
+            let maxBarHeight = size.height * 0.90
+            let cornerRadius = min(2.5, barWidth / 2)
+            let color = accent.opacity(colorScheme == .dark ? 0.34 : 0.24)
+
+            var bars = Path()
+            for i in 0..<count {
+                let level = CGFloat(min(max(bins[i], 0), 1))
+                let h = max(3, level * maxBarHeight)
+                let x = CGFloat(i) * (barWidth + barSpacing)
+                let rect = CGRect(x: x, y: size.height - h, width: barWidth, height: h)
+                bars.addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
+            }
+            context.fill(bars, with: .color(color))
+        }
+    }
+}
+
+private struct LocalStereoLevelMeter: View {
+    @ObservedObject var meter: DSPMeterState
+    let accent: Color
+
+    var body: some View {
+        VStack(spacing: 6) {
+            meterRow(channel: "L", level: CGFloat(min(max(meter.levelL, 0), 1)))
+            meterRow(channel: "R", level: CGFloat(min(max(meter.levelR, 0), 1)))
+        }
+    }
+
+    private func meterRow(channel: String, level: CGFloat) -> some View {
+        HStack(spacing: 7) {
+            Text(channel)
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 10, alignment: .leading)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.08))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.opacity(0.85), level > 0.90 ? YTMTheme.red : accent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(4, geo.size.width * level))
+                }
+            }
+            .frame(height: 7)
+
+            let db = level > 0.0005 ? max(-60, 20.0 * log10(Double(level))) : -60.0
+            let dbRounded = abs(db) < 0.5 ? 0 : Int(round(db))
+            Text(level > 0.0005 ? (dbRounded == 0 ? "0" : String(format: "%+d", dbRounded)) : "-∞")
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, alignment: .trailing)
+        }
+    }
+}

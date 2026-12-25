@@ -282,6 +282,7 @@ struct DSPQuickStatusBarView: View {
     @ObservedObject var peqStore: PEQStore
     @ObservedObject var dspService: NativeAudioDSPService
     let onOpenPEQ: () -> Void
+    var statusOverride: (label: String, color: Color)? = nil
 
     private var scopeLabel: String {
         switch settings.dspAudioScope {
@@ -289,7 +290,7 @@ struct DSPQuickStatusBarView: View {
             return "All Mac"
         case .selectedApps:
             let extra = settings.customAudioApps.count
-            return extra > 0 ? "Apps (3+\(extra))" : "Apps (3)"
+            return extra > 0 ? "Apps (4+\(extra))" : "Apps (4)"
         }
     }
 
@@ -306,14 +307,16 @@ struct DSPQuickStatusBarView: View {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(
-                                dspService.status.isHealthyActive
-                                    ? YTMTheme.green
-                                    : (dspService.status == .permissionRequired ? YTMTheme.red : (dspService.status == .bypassed ? Color.secondary.opacity(0.45) : .orange))
+                                statusOverride?.color ?? (
+                                    dspService.status.isHealthyActive
+                                        ? YTMTheme.green
+                                        : (dspService.status == .permissionRequired ? YTMTheme.red : (dspService.status == .bypassed ? Color.secondary.opacity(0.45) : .orange))
+                                )
                             )
                             .frame(width: 8, height: 8)
-                        Text(dspService.status.label)
+                        Text(statusOverride?.label ?? dspService.status.label)
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(dspService.status == .permissionRequired ? YTMTheme.red : .primary)
+                            .foregroundStyle((statusOverride == nil && dspService.status == .permissionRequired) ? YTMTheme.red : .primary)
                             .lineLimit(1)
                     }
                     .contentShape(Rectangle())

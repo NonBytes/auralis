@@ -153,7 +153,7 @@ private final class AccelerateSpectrumAnalyzer {
 
 /// Real-time safe stereo 64-bit DSP kernel executed inside CoreAudio's IOProc callback.
 /// Uses pre-allocated fixed-capacity buffers so the audio thread performs ZERO heap allocations.
-private final class RealTimeDSPKernel: @unchecked Sendable {
+final class RealTimeDSPKernel: @unchecked Sendable {
     static let maxBands = 24
     static let crossfeedDelayCap = 64
     static let spatialRingCap = 8192
@@ -1342,6 +1342,63 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
             os_unfair_lock_unlock(&peakLock)
         }
     }
+
+    /// Read-only passive peak + FFT capture for Bit-Perfect Bypass mode.
+    /// Never modifies a single output sample in `bufferList`.
+    func captureMonitorOnly(bufferList: UnsafePointer<AudioBufferList>) {
+        let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: bufferList))
+        guard abl.count >= 2,
+              let ptrL = abl[0].mData?.assumingMemoryBound(to: Float.self),
+              let ptrR = abl[1].mData?.assumingMemoryBound(to: Float.self) else { return }
+        let frames = Int(abl[0].mDataByteSize) / MemoryLayout<Float>.size
+        guard frames > 0 else { return }
+
+        var maxL: Float = 0
+        var maxR: Float = 0
+        var shouldWriteFFT = false
+        if os_unfair_lock_trylock(&fftLock) {
+            shouldWriteFFT = captureFFTEnabled
+            os_unfair_lock_unlock(&fftLock)
+        }
+        let fftCopyCount = shouldWriteFFT ? min(frames, Self.fftBlockScratchCap) : 0
+
+        for i in 0..<frames {
+            let l = ptrL[i]
+            let r = ptrR[i]
+            let al = abs(l)
+            let ar = abs(r)
+            if al > maxL { maxL = al }
+            if ar > maxR { maxR = ar }
+            if i < fftCopyCount {
+                fftBlockScratch[i] = 0.5 * (l + r)
+            }
+        }
+
+        if shouldWriteFFT && os_unfair_lock_trylock(&fftLock) {
+            if captureFFTEnabled {
+                let count = min(fftCopyCount, Self.fftRingSize)
+                let srcStart = fftCopyCount - count
+                let firstPart = min(count, Self.fftRingSize - fftWriteIdx)
+                fftRing.baseAddress!.advanced(by: fftWriteIdx)
+                    .update(from: fftBlockScratch.baseAddress!.advanced(by: srcStart), count: firstPart)
+                let secondPart = count - firstPart
+                if secondPart > 0 {
+                    fftRing.baseAddress!
+                        .update(from: fftBlockScratch.baseAddress!.advanced(by: srcStart + firstPart), count: secondPart)
+                }
+                fftWriteIdx = (fftWriteIdx + count) & Self.fftRingMask
+            }
+            os_unfair_lock_unlock(&fftLock)
+        }
+
+        if (maxL > 0 || maxR > 0), os_unfair_lock_trylock(&peakLock) {
+            if maxL > _inputPeakL { _inputPeakL = maxL }
+            if maxR > _inputPeakR { _inputPeakR = maxR }
+            if maxL > _outputPeakL { _outputPeakL = maxL }
+            if maxR > _outputPeakR { _outputPeakR = maxR }
+            os_unfair_lock_unlock(&peakLock)
+        }
+    }
 }
 
 // MARK: - Native CoreAudio Process Tap Service
@@ -1476,6 +1533,9 @@ final class NativeAudioDSPService: ObservableObject {
     private let settings: AppSettings
     private let playbackState: PlaybackState
     private let kernel = RealTimeDSPKernel()
+    /// Lazy dedicated 64-bit DSP kernel for Direct-to-DSP Local Lossless playback (zero Process Tap overhead).
+    private var directKernel: RealTimeDSPKernel?
+    private var directKernelSampleRate: Double = 48_000
     private let spectrumAnalyzer = AccelerateSpectrumAnalyzer()
     private let preSpectrumAnalyzer = AccelerateSpectrumAnalyzer()
     private var fftScratchBuffer = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.fftSize)
@@ -1518,7 +1578,11 @@ final class NativeAudioDSPService: ObservableObject {
     }()
 
     private var needsDSP: Bool {
-        peqStore.isEnabled
+        // Local Lossless plays through its own Direct-to-DSP kernel (no Process Tap required).
+        if settings.activeMusicSource == .localFiles && settings.dspAudioScope == .selectedApps {
+            return false
+        }
+        return peqStore.isEnabled
             || settings.firConvolutionEnabled
             || settings.loudnessNormalizationEnabled
             || settings.nightModeEnabled
@@ -1792,10 +1856,13 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func syncFFTCaptureFlag() {
+        let hasAudioPipeline = (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
+            || (settings.activeMusicSource == .localFiles && directKernel != nil)
         let shouldCapture = (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
-            && (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
+            && hasAudioPipeline
         let shouldCapturePre = shouldCapture && isMeteringVisible && settings.showPreEQSpectrum
         kernel.setFFTCaptureEnabled(shouldCapture, preEQEnabled: shouldCapturePre)
+        directKernel?.setFFTCaptureEnabled(shouldCapture, preEQEnabled: shouldCapturePre)
         if !shouldCapture {
             spectrumAnalyzer.reset()
             preSpectrumAnalyzer.reset()
@@ -1984,6 +2051,55 @@ final class NativeAudioDSPService: ObservableObject {
             toneTrebleDB: settings.toneTrebleDB,
             sampleRate: currentSampleRate
         )
+        if let dk = directKernel {
+            dk.updateParameters(
+                peqEnabled: peqStore.isEnabled,
+                preampDB: peqStore.activeProfile.preamp,
+                bands: peqStore.activeProfile.bands,
+                soloBandID: peqStore.soloBandID,
+                loudnessTrimDB: trimDB,
+                loudnessEnabled: settings.loudnessNormalizationEnabled,
+                nightModeEnabled: settings.nightModeEnabled,
+                crossfeedMode: settings.crossfeedMode,
+                balance: settings.stereoBalance,
+                mono: settings.monoAudioEnabled,
+                channelSwap: settings.channelSwapEnabled,
+                stereoWidth: settings.stereoWidth,
+                tubeWarmth: settings.tubeWarmth,
+                spatialMode: settings.spatialAudioMode,
+                spatialDepth: settings.spatialAudioDepth,
+                spatialRoomSize: settings.spatialRoomSize,
+                spatialWidth: settings.spatialWidth,
+                spatialDecay: settings.spatialDecay,
+                spatialBrightness: settings.spatialBrightness,
+                spatialVocalFocus: settings.spatialVocalFocus,
+                toneBassDB: settings.toneBassDB,
+                toneTrebleDB: settings.toneTrebleDB,
+                sampleRate: directKernelSampleRate
+            )
+        }
+    }
+
+    /// Creates (if needed) and returns the dedicated Direct-to-DSP 64-bit kernel for Local Lossless playback.
+    func makeDirectKernel(sampleRate: Double) -> RealTimeDSPKernel {
+        if directKernel == nil {
+            directKernel = RealTimeDSPKernel()
+        }
+        directKernelSampleRate = max(8_000, sampleRate)
+        pushDSPParameters()
+        syncFFTCaptureFlag()
+        updateMeterTimerSchedule()
+        return directKernel!
+    }
+
+    func updateDirectKernelSampleRate(_ sampleRate: Double) {
+        let sr = max(8_000, sampleRate)
+        guard directKernel != nil, abs(directKernelSampleRate - sr) > 1.0 else { return }
+        directKernelSampleRate = sr
+        directKernel?.resetStates()
+        pushDSPParameters()
+        syncFFTCaptureFlag()
+        updateMeterTimerSchedule()
     }
 
     func handleExternalTrackChanged() {
@@ -2517,6 +2633,76 @@ final class NativeAudioDSPService: ObservableObject {
         return 48_000
     }
 
+    /// Selects the exact matching sample rate when supported by the DAC, otherwise falls back
+    /// to the closest supported rate in the same integer family (e.g. 44.1→88.2 before 96) or overall nearest.
+    nonisolated static func nearestSupportedSampleRate(
+        target: Double,
+        supportedRanges: [(min: Double, max: Double)]
+    ) -> Double? {
+        guard target.isFinite, target >= 8_000, !supportedRanges.isEmpty else { return nil }
+        for r in supportedRanges where target >= r.min - 0.5 && target <= r.max + 0.5 {
+            return target
+        }
+        let candidates = supportedRanges.flatMap { [$0.min, $0.max] }.filter { $0 >= 8_000 }
+        guard !candidates.isEmpty else { return nil }
+        let is44kFamily = abs(target.truncatingRemainder(dividingBy: 44_100)) < 1.0
+        if is44kFamily,
+           let sameFamily = candidates
+            .filter({ abs($0.truncatingRemainder(dividingBy: 44_100)) < 1.0 && $0 >= target })
+            .min() {
+            return sameFamily
+        }
+        return candidates.min { abs($0 - target) < abs($1 - target) }
+    }
+
+    private func supportedSampleRateRanges(of deviceID: AudioDeviceID) -> [(min: Double, max: Double)] {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &addr, 0, nil, &dataSize) == noErr,
+              dataSize >= MemoryLayout<AudioValueRange>.size else { return [] }
+        let count = Int(dataSize) / MemoryLayout<AudioValueRange>.size
+        var rawRanges = [AudioValueRange](repeating: AudioValueRange(mMinimum: 0, mMaximum: 0), count: count)
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &dataSize, &rawRanges) == noErr else { return [] }
+        return rawRanges.map { (min: $0.mMinimum, max: $0.mMaximum) }
+    }
+
+    /// Switches the current default output DAC sample rate to match a hi-res lossless track (when supported),
+    /// and updates DSP filter coefficients to the new clock. Returns true when a match or switch succeeds.
+    @discardableResult
+    func matchOutputSampleRateIfNeeded(targetSampleRate: Double) -> Bool {
+        guard let info = defaultOutputDeviceInfo() else { return false }
+        let current = nominalSampleRate(of: info.id)
+        if abs(current - targetSampleRate) <= 1.0 {
+            if abs(currentSampleRate - current) > 1.0 {
+                currentSampleRate = current
+                pushDSPParameters()
+            }
+            return true
+        }
+        let ranges = supportedSampleRateRanges(of: info.id)
+        guard let chosen = Self.nearestSupportedSampleRate(target: targetSampleRate, supportedRanges: ranges) else {
+            return false
+        }
+        if abs(chosen - current) <= 1.0 { return true }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var newRate = Float64(chosen)
+        let status = AudioObjectSetPropertyData(info.id, &addr, 0, nil, UInt32(MemoryLayout<Float64>.size), &newRate)
+        if status == noErr {
+            currentSampleRate = chosen
+            pushDSPParameters()
+            return true
+        }
+        return false
+    }
+
     // MARK: - Tap + Aggregate Device Lifecycle
 
     private func startTapPipeline(mode: DSPAudioScope, processObjects: [AudioObjectID]) {
@@ -2629,14 +2815,18 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func teardownTapPipeline() {
-        meterTimer?.invalidate()
-        meterTimer = nil
+        let keepDirectLocalMeter = (settings.activeMusicSource == .localFiles && directKernel != nil)
         kernel.setFFTCaptureEnabled(false, preEQEnabled: false)
-        spectrumAnalyzer.reset()
-        preSpectrumAnalyzer.reset()
-        for i in 0..<peakHoldWork.count { peakHoldWork[i] = 0 }
-        meter.resetLevels()
-        meter.resetSpectrumIfNeeded()
+        if !keepDirectLocalMeter {
+            meterTimer?.invalidate()
+            meterTimer = nil
+            directKernel?.setFFTCaptureEnabled(false, preEQEnabled: false)
+            spectrumAnalyzer.reset()
+            preSpectrumAnalyzer.reset()
+            for i in 0..<peakHoldWork.count { peakHoldWork[i] = 0 }
+            meter.resetLevels()
+            meter.resetSpectrumIfNeeded()
+        }
         silentTicksWhilePlaying = 0
 
         if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) {
@@ -2665,7 +2855,9 @@ final class NativeAudioDSPService: ObservableObject {
         meterTimer?.invalidate()
         meterTimer = nil
 
-        guard aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) else { return }
+        let hasAudioPipeline = (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
+            || (settings.activeMusicSource == .localFiles && directKernel != nil)
+        guard hasAudioPipeline else { return }
 
         if anyVisualizerVisible {
             // Smooth ~22 fps metering + RTA FFT while PEQ Studio or Cinema Mode is open
@@ -2688,7 +2880,8 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func pollMetersAndFFT(intervalSeconds: Double) {
-        let peaks = kernel.consumePeaks()
+        let activeKernel = (settings.activeMusicSource == .localFiles ? directKernel : nil) ?? kernel
+        let peaks = activeKernel.consumePeaks()
         if anyVisualizerVisible {
             let newL = min(max(peaks.outL, 0), 1)
             let newR = min(max(peaks.outR, 0), 1)
@@ -2715,8 +2908,9 @@ final class NativeAudioDSPService: ObservableObject {
             }
 
             if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || settings.showSpectrumAnalyzer),
-               kernel.snapshotFFTSamples(into: &fftScratchBuffer) {
-                let bands = spectrumAnalyzer.computeBands(samples: fftScratchBuffer, sampleRate: currentSampleRate)
+               activeKernel.snapshotFFTSamples(into: &fftScratchBuffer) {
+                let fftSR = (settings.activeMusicSource == .localFiles && directKernel != nil) ? directKernelSampleRate : currentSampleRate
+                let bands = spectrumAnalyzer.computeBands(samples: fftScratchBuffer, sampleRate: fftSR)
                 let hasEnergy = bands.contains(where: { $0 > 0.002 })
                 if hasEnergy {
                     meter.spectrumBins = bands
@@ -2742,7 +2936,7 @@ final class NativeAudioDSPService: ObservableObject {
                 }
 
                 if isMeteringVisible && settings.showPreEQSpectrum,
-                   kernel.snapshotPreFFTSamples(into: &preFFTScratchBuffer) {
+                   activeKernel.snapshotPreFFTSamples(into: &preFFTScratchBuffer) {
                     let preBands = preSpectrumAnalyzer.computeBands(samples: preFFTScratchBuffer, sampleRate: currentSampleRate)
                     if preBands.contains(where: { $0 > 0.002 }) {
                         meter.preSpectrumBins = preBands

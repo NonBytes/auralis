@@ -133,6 +133,7 @@ final class AppMenuBuilder {
         sourceMenu.addItem(makeDelegateItem("YouTube Music", action: #selector(AppDelegate.menuSourceYouTubeMusic), key: "1", modifiers: [.command, .option]))
         sourceMenu.addItem(makeDelegateItem("Spotify", action: #selector(AppDelegate.menuSourceSpotify), key: "2", modifiers: [.command, .option]))
         sourceMenu.addItem(makeDelegateItem("Apple Music", action: #selector(AppDelegate.menuSourceAppleMusic), key: "3", modifiers: [.command, .option]))
+        sourceMenu.addItem(makeDelegateItem("Local Lossless", action: #selector(AppDelegate.menuSourceLocalFiles), key: "4", modifiers: [.command, .option]))
         sourceItem.submenu = sourceMenu
         viewMenu.addItem(sourceItem)
 

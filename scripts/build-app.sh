@@ -95,6 +95,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>Auralis uses CoreAudio process audio capture to apply your 64-bit Parametric EQ, AutoEQ, Spatial Audio, and Loudness Normalization across YouTube Music, Spotify, Apple Music, custom apps, or all macOS audio.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Auralis uses Automation to display now-playing track info, synced lyrics, and playback controls when Spotify or Apple Music is active.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.nonbytes.auralis.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>auralis</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 EOF
