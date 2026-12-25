@@ -15,6 +15,7 @@ struct LocalLibraryDeckView: View {
     let onToggleStats: () -> Void
 
     @State private var isDropTargeted: Bool = false
+    @State private var showWatchedFoldersPopover: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
     private var hiResAmber: Color { MusicSource.localFiles.accentColor }
@@ -46,13 +47,13 @@ struct LocalLibraryDeckView: View {
                 HStack(alignment: .top, spacing: 18) {
                     nowPlayingColumn
                         .frame(width: 368)
-                        .frame(maxHeight: .infinity)
+                        .frame(minHeight: 0, maxHeight: .infinity)
 
                     libraryColumn
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 }
                 .padding(.horizontal, 24)
-                .frame(maxHeight: .infinity)
+                .frame(minHeight: 0, maxHeight: .infinity)
 
                 DSPQuickStatusBarView(
                     settings: settings,
@@ -64,6 +65,8 @@ struct LocalLibraryDeckView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 22)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -136,8 +139,6 @@ struct LocalLibraryDeckView: View {
                 Circle()
                     .fill(hiResAmber)
                     .frame(width: 9, height: 9)
-                Text("Local Lossless")
-                    .font(.system(size: 13.5, weight: .bold))
                 Text(player.bitPerfectEnabled ? "Bit-Perfect Bypass" : "Direct-to-DSP")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(player.bitPerfectEnabled ? hiResAmber : YTMTheme.green)
@@ -194,10 +195,11 @@ struct LocalLibraryDeckView: View {
     // MARK: - Left Column: Now Playing + Signal Path
 
     private var nowPlayingColumn: some View {
-        VStack(spacing: 14) {
-            YTMCard(padding: 20) {
-                VStack(spacing: 15) {
-                    Group {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 14) {
+                YTMCard(padding: 18) {
+                    VStack(spacing: 14) {
+                        Group {
                         if let art = player.currentArtwork {
                             Image(nsImage: art)
                                 .resizable()
@@ -226,7 +228,7 @@ struct LocalLibraryDeckView: View {
                             }
                         }
                     }
-                    .frame(width: 276, height: 276)
+                    .frame(width: 248, height: 248)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -446,6 +448,8 @@ struct LocalLibraryDeckView: View {
 
             // Card 2: Library Overview & Quick File Actions
             libraryOverviewCard
+            }
+            .padding(.bottom, 4)
         }
     }
 
@@ -559,7 +563,7 @@ struct LocalLibraryDeckView: View {
     }
 
     private var libraryOverviewCard: some View {
-        YTMCard(padding: 14, fillHeight: true) {
+        YTMCard(padding: 14) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 6) {
                     Image(systemName: "opticaldisc")
@@ -617,7 +621,7 @@ struct LocalLibraryDeckView: View {
                     .buttonStyle(.plain)
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [UTType(filenameExtension: "m3u8") ?? .plainText, UTType(filenameExtension: "m3u") ?? .plainText]
@@ -627,7 +631,8 @@ struct LocalLibraryDeckView: View {
                         }
                     } label: {
                         Label("Import .m3u8", systemImage: "square.and.arrow.down")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .frame(height: 24)
                             .background(Color.primary.opacity(0.055))
@@ -644,7 +649,8 @@ struct LocalLibraryDeckView: View {
                         }
                     } label: {
                         Label("Export .m3u8", systemImage: "square.and.arrow.up")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .frame(height: 24)
                             .background(Color.primary.opacity(0.055))
@@ -653,6 +659,46 @@ struct LocalLibraryDeckView: View {
                     .buttonStyle(.plain)
                     .disabled(player.tracks.isEmpty)
                     .opacity(player.tracks.isEmpty ? 0.45 : 1.0)
+                }
+
+                HStack(spacing: 6) {
+                    Button {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [UTType(filenameExtension: "cue") ?? .plainText]
+                        panel.allowsMultipleSelection = true
+                        if panel.runModal() == .OK {
+                            player.addURLs(panel.urls, autoPlayFirst: player.currentTrack == nil)
+                        }
+                    } label: {
+                        Label("Import .cue", systemImage: "list.bullet.rectangle")
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                            .background(Color.primary.opacity(0.055))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showWatchedFoldersPopover.toggle()
+                    } label: {
+                        Label(
+                            player.watchedFolders.isEmpty ? "Watched" : "Watched (\(player.watchedFolders.count))",
+                            systemImage: player.watchedFolders.isEmpty ? "folder.badge.gearshape" : "eye.fill"
+                        )
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(player.watchedFolders.isEmpty ? Color.primary : hiResAmber)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background(player.watchedFolders.isEmpty ? Color.primary.opacity(0.055) : hiResAmber.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showWatchedFoldersPopover, arrowEdge: .top) {
+                        watchedFoldersPopover
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -685,6 +731,72 @@ struct LocalLibraryDeckView: View {
                 }
             }
         }
+    }
+
+    private var watchedFoldersPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Watched Music Folders")
+                        .font(.system(size: 12.5, weight: .bold))
+                    Text("Auto-imports new FLAC, DSD, WAV, ALAC & .cue files")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { player.pickAndAddWatchedFolder() } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(hiResAmber)
+                }
+                .buttonStyle(.plain)
+                .help("Add folder to watch")
+            }
+
+            if player.watchedFolders.isEmpty {
+                Text("No watched folders yet. Click + to monitor a folder automatically.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(player.watchedFolders, id: \.self) { path in
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(hiResAmber)
+                        Text((path as NSString).abbreviatingWithTildeInPath)
+                            .font(.system(size: 10, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button {
+                            player.removeWatchedFolder(path)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Stop watching folder")
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+            }
+
+            HStack {
+                Spacer()
+                YTMPillButton(title: "Rescan Now", icon: "arrow.clockwise", height: 24) {
+                    player.rescanWatchedFolders(silent: false)
+                }
+                .disabled(player.watchedFolders.isEmpty)
+                .opacity(player.watchedFolders.isEmpty ? 0.45 : 1.0)
+            }
+        }
+        .padding(12)
+        .frame(width: 310)
     }
 
     private var formatBreakdownBar: some View {
@@ -788,6 +900,26 @@ struct LocalLibraryDeckView: View {
 
                         Spacer(minLength: 6)
 
+                        YTMPillButton(
+                            title: player.isScanningReplayGain ? "Scanning…" : "Scan LUFS",
+                            icon: "waveform.badge.magnifyingglass",
+                            height: 22
+                        ) {
+                            player.scanMissingReplayGain(targetLUFS: settings.loudnessTargetLUFS.lufs)
+                        }
+                        .disabled(player.isScanningReplayGain || player.tracks.isEmpty)
+                        .opacity((player.isScanningReplayGain || player.tracks.isEmpty) ? 0.45 : 1.0)
+                        .help("Compute real EBU R128 / ITU-R BS.1770-4 LUFS & Peak ReplayGain tags for tracks missing tags")
+
+                        YTMSegmentedPill(
+                            items: LocalLibraryViewMode.allCases.map {
+                                YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                            },
+                            selection: $player.libraryViewMode,
+                            height: 22
+                        )
+                        .frame(width: 112)
+
                         Text("\(player.tracks.count) \(player.tracks.count == 1 ? "track" : "tracks") · \(ListeningStatsService.formatDurationLong(player.cachedTotalDuration))")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -798,24 +930,26 @@ struct LocalLibraryDeckView: View {
 
                     Divider().opacity(0.35)
 
-                    // Table header
-                    HStack(spacing: 10) {
-                        Text("#")
-                            .frame(width: 24, alignment: .center)
-                        Text("TITLE / ARTIST")
-                        Spacer()
-                        Text("FORMAT")
-                            .frame(width: 150, alignment: .trailing)
-                        Text("TIME")
-                            .frame(width: 46, alignment: .trailing)
-                        Spacer().frame(width: 44)
-                    }
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.secondary.opacity(0.8))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 7)
+                    if player.libraryViewMode == .tracks {
+                        // Table header
+                        HStack(spacing: 10) {
+                            Text("#")
+                                .frame(width: 24, alignment: .center)
+                            Text("TITLE / ARTIST")
+                            Spacer()
+                            Text("FORMAT")
+                                .frame(width: 150, alignment: .trailing)
+                            Text("TIME")
+                                .frame(width: 46, alignment: .trailing)
+                            Spacer().frame(width: 64)
+                        }
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary.opacity(0.8))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
 
-                    Divider().opacity(0.28)
+                        Divider().opacity(0.28)
+                    }
                 }
 
                 let items = player.filteredTracks
@@ -826,6 +960,16 @@ struct LocalLibraryDeckView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if player.libraryViewMode == .albums {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155, maximum: 210), spacing: 12)], spacing: 12) {
+                            ForEach(player.cachedAlbums) { album in
+                                albumCard(album)
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .frame(maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 4) {
@@ -881,6 +1025,15 @@ struct LocalLibraryDeckView: View {
                     Spacer(minLength: 6)
 
                     HStack(spacing: 5) {
+                        if let cueNum = track.cueTrackNumber, track.isCueTrack {
+                            Text(String(format: "CUE %02d", cueNum))
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(hiResAmber)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(hiResAmber.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
                         if track.isHiRes {
                             Text("HI-RES")
                                 .font(.system(size: 8.5, weight: .heavy))
@@ -906,6 +1059,16 @@ struct LocalLibraryDeckView: View {
             .buttonStyle(.plain)
 
             HStack(spacing: 2) {
+                let fav = player.isFavorite(track)
+                Button { player.toggleFavorite(track) } label: {
+                    Image(systemName: fav ? "star.fill" : "star")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(fav ? hiResAmber : .secondary.opacity(0.55))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(fav ? "Remove from Favorites" : "Add to Favorites")
+
                 Button { player.revealTrackInFinder(track) } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 10))
@@ -929,6 +1092,47 @@ struct LocalLibraryDeckView: View {
         .padding(.vertical, 8)
         .background(isCurrent ? hiResAmber.opacity(0.12) : (index % 2 == 0 ? Color.primary.opacity(0.02) : Color.clear))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func albumCard(_ album: LocalAlbumGroup) -> some View {
+        Button {
+            if let first = album.tracks.first {
+                player.playTrack(id: first.id)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                AlbumCoverThumbnail(url: album.representativeURL, accent: hiResAmber)
+                    .frame(height: 126)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(album.title)
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                        if album.isHiRes {
+                            Text("HR")
+                                .font(.system(size: 7.5, weight: .heavy))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(hiResAmber)
+                                .clipShape(Capsule())
+                        }
+                    }
+                    Text("\(album.artist) · \(album.tracks.count) tracks")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+            .background(Color.primary.opacity(isDark ? 0.05 : 0.035))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.06), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var bottomInspectorAndVisualizer: some View {
@@ -1077,6 +1281,44 @@ private struct LocalDeckSpectrumVisualizer: View {
                 bars.addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
             }
             context.fill(bars, with: .color(color))
+        }
+    }
+}
+
+private struct AlbumCoverThumbnail: View {
+    let url: URL?
+    let accent: Color
+    @State private var image: NSImage? = nil
+
+    var body: some View {
+        ZStack {
+            if let img = image {
+                Image(nsImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                LinearGradient(
+                    colors: [accent.opacity(0.45), Color.primary.opacity(0.14)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: "opticaldisc.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if let cached = LocalArtworkFallback.cachedFolderArtwork(for: url) {
+                image = cached
+                return
+            }
+            let loaded = await Task.detached(priority: .utility) {
+                LocalArtworkFallback.loadFolderArtwork(for: url)
+            }.value
+            if !Task.isCancelled {
+                image = loaded
+            }
         }
     }
 }

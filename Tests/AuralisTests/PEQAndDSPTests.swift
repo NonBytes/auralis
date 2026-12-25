@@ -815,4 +815,217 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertTrue(ReplayGainTags.detectMQAMarker(inFLACData: mqaFlac))
         XCTAssertFalse(ReplayGainTags.detectMQAMarker(inFLACData: cleanFlac))
     }
+
+    func testV173LimiterISO226CueAndFIRExport() throws {
+        // 1. Limiter ceiling accuracy
+        XCTAssertEqual(LimiterCeilingMode.db01.linearCeiling, pow(10.0, -0.1 / 20.0), accuracy: 1e-6)
+        XCTAssertEqual(LimiterCeilingMode.db10.linearCeiling, pow(10.0, -1.0 / 20.0), accuracy: 1e-6)
+        XCTAssertLessThan(LimiterCeilingMode.db20.linearCeiling, LimiterCeilingMode.db05.linearCeiling)
+
+        // 2. ISO 226 Equal-Loudness Contour
+        let ref = ISO226LoudnessContour.compile(levelPhon: 83.0, sampleRate: 48_000)
+        XCTAssertTrue(ref.stages.isEmpty)
+        XCTAssertEqual(ref.preampLinear, 1.0, accuracy: 1e-6)
+
+        let quiet = ISO226LoudnessContour.compile(levelPhon: 55.0, sampleRate: 48_000)
+        XCTAssertEqual(quiet.stages.count, 3)
+        XCTAssertLessThan(quiet.preampLinear, 1.0)
+        for st in quiet.stages {
+            XCTAssertTrue(st.b0.isFinite && st.a1.isFinite && st.a2.isFinite)
+        }
+
+        // 3. `.cue` Sheet Parser
+        let cueText = """
+        PERFORMER "Album Artist"
+        TITLE "Audiophile Image"
+        FILE "disc.flac" WAVE
+          TRACK 01 AUDIO
+            TITLE "Opening"
+            INDEX 01 00:00:00
+          TRACK 02 AUDIO
+            TITLE "Second Movement"
+            PERFORMER "Guest Vocalist"
+            INDEX 00 03:20:30
+            INDEX 01 03:22:37
+          TRACK 03 AUDIO
+            TITLE "Finale"
+            INDEX 01 07:00:00
+        """
+        let baseDir = URL(fileURLWithPath: "/Music/Album", isDirectory: true)
+        let cueTracks = CueSheetParser.parse(cueText, baseDirectory: baseDir)
+        XCTAssertEqual(cueTracks.count, 3)
+        XCTAssertEqual(cueTracks[0].title, "Opening")
+        XCTAssertEqual(cueTracks[0].performer, "Album Artist")
+        XCTAssertEqual(cueTracks[0].startSeconds, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(cueTracks[0].endSeconds ?? 0, 202.0 + 37.0 / 75.0, accuracy: 1e-4)
+        XCTAssertEqual(cueTracks[1].performer, "Guest Vocalist")
+        XCTAssertEqual(cueTracks[2].endSeconds, nil)
+
+        // Path-traversal, absolute-path & timestamp overflow checks inside `.cue`
+        let baseResolved = baseDir.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let evilCue = "FILE \"../../etc/passwd\" WAVE\nTRACK 01 AUDIO\nTITLE \"Bad\"\nINDEX 01 00:00:00"
+        let safeParsed = CueSheetParser.parse(evilCue, baseDirectory: baseDir)
+        XCTAssertTrue(safeParsed.isEmpty)
+        let absCue = "FILE \"/etc/passwd\" WAVE\nTRACK 01 AUDIO\nTITLE \"BadAbs\"\nINDEX 01 00:00:00"
+        let absSafe = CueSheetParser.parse(absCue, baseDirectory: baseDir)
+        XCTAssertEqual(absSafe.count, 1)
+        XCTAssertTrue(absSafe[0].audioFileURL.path.hasPrefix(baseResolved))
+        XCTAssertNil(CueSheetParser.parseTimestamp("99999999999999999:00:00"))
+        XCTAssertNil(CueSheetParser.parseTimestamp("60000:00:00"))
+        XCTAssertNotNil(CueSheetParser.parseTimestamp("120:59:74"))
+        // Out-of-order next track INDEX 01 must NOT drop the valid preceding track
+        let unorderedCue = "FILE \"disc.flac\" WAVE\nTRACK 01 AUDIO\nTITLE \"One\"\nINDEX 01 01:00:00\nTRACK 02 AUDIO\nTITLE \"Two\"\nINDEX 01 00:30:00"
+        let unorderedParsed = CueSheetParser.parse(unorderedCue, baseDirectory: baseDir)
+        XCTAssertEqual(unorderedParsed.count, 2)
+        XCTAssertEqual(unorderedParsed[0].title, "One")
+        XCTAssertNil(unorderedParsed[0].endSeconds)
+
+        // Dedup keys distinguish cue tracks sharing one image file
+        let t1 = LocalAudioTrack(
+            filePath: "/Music/Album/disc.flac", title: "A", artist: "X", album: "Y",
+            duration: 100, sampleRate: 44_100, bitDepth: 16, channels: 2, codecLabel: "FLAC",
+            cueStartSeconds: 0, cueEndSeconds: 100, cueTrackNumber: 1, cueSheetPath: "/Music/Album/disc.cue"
+        )
+        let t2 = LocalAudioTrack(
+            filePath: "/Music/Album/disc.flac", title: "B", artist: "X", album: "Y",
+            duration: 100, sampleRate: 44_100, bitDepth: 16, channels: 2, codecLabel: "FLAC",
+            cueStartSeconds: 100, cueEndSeconds: 200, cueTrackNumber: 2, cueSheetPath: "/Music/Album/disc.cue"
+        )
+        XCTAssertNotEqual(t1.dedupKey, t2.dedupKey)
+
+        // 4. Linear-Phase FIR .wav Exporter (flat unity gain + valid WAV file)
+        let flatProfile = PEQProfile(name: "Flat", preamp: 0, bands: [])
+        let (irL, irR) = LinearPhaseFIRExporter.synthesizeStereoIR(
+            profile: flatProfile,
+            peqEnabled: true,
+            msebEnabled: false,
+            msebSettings: .neutral,
+            iso226Enabled: false,
+            iso226LevelPhon: 83,
+            toneBassDB: 0,
+            toneTrebleDB: 0,
+            aaFilterMode: .off,
+            config: LinearPhaseFIRExportConfig(sampleRate: 48_000, tapCount: 4096)
+        )
+        XCTAssertEqual(irL.count, 4096)
+        XCTAssertEqual(irL, irR)
+        // Impulse peak should be centered at N/2 (true linear-phase) and DC sum ≈ 1.0 (0 dB)
+        let center = 4096 / 2
+        XCTAssertGreaterThan(irL[center], 0.95)
+        let dcSum = irL.reduce(0, +)
+        XCTAssertEqual(dcSum, 1.0, accuracy: 0.05)
+
+        let tmpWAV = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auralis-fir-export-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tmpWAV) }
+        let writtenTaps = try LinearPhaseFIRExporter.exportWAV(
+            to: tmpWAV,
+            profile: PEQProfile(name: "Warm", preamp: -3, bands: [PEQBand(enabled: true, type: .peaking, frequency: 1000, gain: 3, q: 1.0)]),
+            peqEnabled: true,
+            msebEnabled: true,
+            msebSettings: MSEBSettings.presets[1].settings,
+            iso226Enabled: true,
+            iso226LevelPhon: 62,
+            toneBassDB: 1.0,
+            toneTrebleDB: 0.0,
+            aaFilterMode: .minPhase,
+            config: LinearPhaseFIRExportConfig(sampleRate: 48_000, tapCount: 4096)
+        )
+        XCTAssertEqual(writtenTaps, 4096)
+        let exportedFile = try AVAudioFile(forReading: tmpWAV)
+        XCTAssertEqual(exportedFile.length, 4096)
+        XCTAssertEqual(exportedFile.processingFormat.sampleRate, 48_000, accuracy: 1.0)
+        XCTAssertEqual(exportedFile.processingFormat.channelCount, 2)
+    }
+
+    func testProAudioAddonsTiltShareEBUAndArtwork() throws {
+        // 1. Tilt EQ compiles cleanly and stays flat at 0
+        XCTAssertTrue(TiltEQCompiler.compile(tiltDB: 0, sampleRate: 48_000).stages.isEmpty)
+        let bright = TiltEQCompiler.compile(tiltDB: 4.0, sampleRate: 48_000)
+        XCTAssertEqual(bright.stages.count, 2)
+        XCTAssertLessThan(bright.preampLinear, 1.0)
+
+        // 2. Loudness target LUFS offset ordering
+        XCTAssertEqual(LoudnessTargetLUFS.db14.makeupOffsetLinear, 1.0, accuracy: 1e-6)
+        XCTAssertLessThan(LoudnessTargetLUFS.db23.makeupOffsetLinear, LoudnessTargetLUFS.db16.makeupOffsetLinear)
+
+        // 3. PEQ Share Link round-trip + URL scheme parser + QR generation
+        let prof = PEQProfile(
+            name: "AirPods Max Warm",
+            preamp: -2.5,
+            bands: [
+                PEQBand(enabled: true, type: .lowShelf, frequency: 105, gain: 3.0, q: 0.71, slope: 12, channel: .stereo),
+                PEQBand(enabled: true, type: .peaking, frequency: 3200, gain: -2.0, q: 1.8, slope: 12, channel: .mid)
+            ]
+        )
+        guard let link = PEQShareLinkCodec.encode(profile: prof) else {
+            return XCTFail("Expected valid share link")
+        }
+        XCTAssertTrue(link.hasPrefix("auralis://eq?data="))
+        let decoded = PEQShareLinkCodec.decode(from: link)
+        XCTAssertEqual(decoded?.name, "AirPods Max Warm")
+        XCTAssertEqual(decoded?.preamp ?? 0, -2.5, accuracy: 0.05)
+        XCTAssertEqual(decoded?.bands.count, 2)
+        XCTAssertEqual(decoded?.bands[1].channel, .mid)
+        // URL scheme parser handles `auralis://eq?data=...`
+        if let url = URL(string: link), case .peqImportShare(let payload) = AuralisURLParser.parse(url) {
+            XCTAssertNotNil(PEQShareLinkCodec.decodeBase64URLPayload(payload))
+        } else {
+            XCTFail("Expected AuralisURLParser to parse peqImportShare")
+        }
+        // Oversized or garbage input safely rejected
+        XCTAssertNil(PEQShareLinkCodec.decode(from: "not-a-valid-payload"))
+        XCTAssertNil(PEQShareLinkCodec.decode(from: String(repeating: "a", count: 20_000)))
+        XCTAssertNotNil(PEQShareLinkCodec.generateQRCode(for: link, size: 128))
+        // Render QR PNG and decode it back cleanly using native CoreImage CIDetector
+        if let pngData = PEQShareLinkCodec.renderQRPNGData(for: link, pixelSize: 480) {
+            let qrURL = FileManager.default.temporaryDirectory.appendingPathComponent("auralis-qr-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: qrURL) }
+            try pngData.write(to: qrURL)
+            let qrDecoded = PEQShareLinkCodec.decodeFromQRImage(at: qrURL)
+            XCTAssertEqual(qrDecoded?.name, "AirPods Max Warm")
+            XCTAssertEqual(qrDecoded?.bands.count, 2)
+        } else {
+            XCTFail("Failed to render QR PNG")
+        }
+
+        // 4. Built-in EBU R128 scanner on synthetic -12 dBFS 1 kHz sine WAV
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("auralis-ebu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let wavURL = tmpDir.appendingPathComponent("tone.wav")
+        let sr = 48_000.0
+        let totalFrames = 48_000 // 1 second
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2)!
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(totalFrames))!
+        buf.frameLength = AVAudioFrameCount(totalFrames)
+        let amp = Float(pow(10.0, -12.0 / 20.0))
+        for i in 0..<totalFrames {
+            let s = sin(Float(2.0 * Double.pi * 1000.0 * Double(i) / sr)) * amp
+            buf.floatChannelData![0][i] = s
+            buf.floatChannelData![1][i] = s
+        }
+        do {
+            var writeSettings = fmt.settings
+            writeSettings[AVLinearPCMIsNonInterleaved] = false
+            let file = try AVAudioFile(forWriting: wavURL, settings: writeSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buf)
+        }
+
+        let scanRes = EBU128Scanner.scan(url: wavURL, targetLUFS: -18.0)
+        XCTAssertNotNil(scanRes)
+        if let r = scanRes {
+            // 1 kHz stereo sine at -12 dBFS ≈ -9..-12 LUFS; gain relative to -18 LUFS must be negative
+            XCTAssertLessThan(r.integratedLUFS, -6.0)
+            XCTAssertGreaterThan(r.integratedLUFS, -18.0)
+            XCTAssertLessThan(r.tags.trackGainDB ?? 0, 0.0)
+            XCTAssertEqual(r.truePeakLinear, Double(amp), accuracy: 0.02)
+        }
+
+        // 5. Folder artwork fallback detects `cover.jpg` safely
+        let coverURL = tmpDir.appendingPathComponent("cover.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: coverURL)
+        XCTAssertEqual(LocalArtworkFallback.findFolderArtworkURL(for: wavURL)?.lastPathComponent, "cover.jpg")
+    }
 }

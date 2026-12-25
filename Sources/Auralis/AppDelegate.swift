@@ -2023,6 +2023,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 peqStore.selectProfile(match)
                 peqStore.isEnabled = true
             }
+        case .peqImportShare(let encoded):
+            if let imported = PEQShareLinkCodec.decodeBase64URLPayload(encoded) {
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = "Import Shared EQ Profile?"
+                alert.informativeText = "Profile: \(imported.name)\nBands: \(imported.bands.count) · Preamp: \(String(format: "%+.1f dB", imported.preamp))\n\nImporting will save it as a custom profile and enable PEQ."
+                alert.addButton(withTitle: "Import & Enable")
+                alert.addButton(withTitle: "Cancel")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    peqStore.selectProfile(imported)
+                    peqStore.saveAsCustomProfile(name: imported.name)
+                    peqStore.isEnabled = true
+                }
+            }
         case .focusStart(let mins):
             focusTimerService.startFocus(focusMinutes: mins, breakMinutes: max(1, mins / 5))
         case .focusStop:

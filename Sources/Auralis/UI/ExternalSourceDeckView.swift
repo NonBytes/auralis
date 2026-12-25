@@ -44,10 +44,6 @@ struct ExternalSourceDeckView: View {
                         Circle()
                             .fill(source.accentColor)
                             .frame(width: 9, height: 9)
-                        Text(source.displayName)
-                            .font(.system(size: 13.5, weight: .bold))
-                            .lineLimit(1)
-                            .frame(width: 86, alignment: .leading)
                         Text(externalBridge.isTargetAppRunning ? "Connected" : "Not Running")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(externalBridge.isTargetAppRunning ? YTMTheme.green : .secondary)
@@ -1039,7 +1035,7 @@ private struct TidalAudiophilePanel: View {
 
             HStack(spacing: 12) {
                 // Signal Path + PEQ Bypass + Helper Status + DAC Sample Rate Chips
-                YTMCard(padding: 12) {
+                YTMCard(padding: 12, fillHeight: true) {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 6) {
                             Image(systemName: "waveform.path.ecg")
@@ -1076,6 +1072,8 @@ private struct TidalAudiophilePanel: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
+
+                        Spacer(minLength: 0)
 
                         HStack(spacing: 6) {
                             Button {
@@ -1159,7 +1157,7 @@ private struct TidalAudiophilePanel: View {
                 .frame(maxWidth: .infinity)
 
                 // Live L/R Output Levels + Mini Spectrum + Dynamic Range Telemetry Card
-                YTMCard(padding: 12) {
+                YTMCard(padding: 12, fillHeight: true) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "chart.bar.xaxis")
@@ -1203,6 +1201,7 @@ private struct TidalAudiophilePanel: View {
                 }
                 .frame(width: 290)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 880)
         .onAppear {

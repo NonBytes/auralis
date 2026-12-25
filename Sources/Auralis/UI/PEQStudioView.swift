@@ -22,6 +22,8 @@ struct PEQStudioView: View {
     @State private var showFIRSheet: Bool = false
     @State private var showMatcherSheet: Bool = false
     @State private var showMSEBSheet: Bool = false
+    @State private var showScopeSheet: Bool = false
+    @State private var showShareSheet: Bool = false
     @State private var showGuideSheet: Bool = false
     @State private var showProfilePicker: Bool = false
     @State private var showDeviceBindingsPopover: Bool = false
@@ -39,6 +41,11 @@ struct PEQStudioView: View {
     @State private var showPreampEditor: Bool = false
     @State private var preampInputText: String = ""
 
+    private var showBluetoothHeadTrackingInfo: Bool {
+        guard case .active = dspService.status else { return false }
+        return dspService.isBluetoothOutputActive
+    }
+
     private var isDark: Bool { colorScheme == .dark }
 
     private var canvasBackground: Color { YTMTheme.canvas(colorScheme) }
@@ -49,6 +56,30 @@ struct PEQStudioView: View {
         VStack(spacing: 10) {
             headerBar
             engineAndDeviceBar
+
+            if showBluetoothHeadTrackingInfo {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.blue)
+                    Text("Bluetooth output: If using AirPods Spatialize Stereo, set it to Fixed or Off in Control Center to avoid brief crackle at song start.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.blue.opacity(isDark ? 0.12 : 0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.blue.opacity(0.24), lineWidth: 1)
+                )
+                .padding(.horizontal, 14)
+            }
 
             if settings.peqStudioMode == .simple {
                 SimpleEQView(
@@ -209,6 +240,7 @@ struct PEQStudioView: View {
         .sheet(isPresented: $showFIRSheet) {
             FIRConvolutionSheetView(
                 settings: settings,
+                peqStore: peqStore,
                 dspService: dspService,
                 onClose: { showFIRSheet = false }
             )
@@ -228,6 +260,24 @@ struct PEQStudioView: View {
             MSEBSheetView(
                 settings: settings,
                 onClose: { showMSEBSheet = false }
+            )
+        }
+        .sheet(isPresented: $showScopeSheet) {
+            ProVisualizerSheetView(
+                settings: settings,
+                dspService: dspService,
+                meter: dspService.meter,
+                onClose: { showScopeSheet = false }
+            )
+        }
+        .sheet(isPresented: $showShareSheet) {
+            PEQShareSheetView(
+                peqStore: peqStore,
+                onClose: { showShareSheet = false },
+                onImported: { msg in
+                    showShareSheet = false
+                    flashStatus(msg)
+                }
             )
         }
         .sheet(isPresented: $showGuideSheet) {
@@ -1131,6 +1181,15 @@ struct PEQStudioView: View {
                 }
                 .help("HiBy-style MSEB (MageSound Eight-Ball) perceptual sound character tuner")
 
+                YTMPillButton(title: "Scope", icon: "scope", height: 24) {
+                    showScopeSheet = true
+                }
+                .help("Vectorscope (Goniometer), Waterfall Spectrogram & Safe L/R Balance Test")
+
+                YTMPillIconButton(icon: "qrcode", size: 24, help: "Share / Import EQ Profile (QR & auralis://eq link)") {
+                    showShareSheet = true
+                }
+
                 YTMPillButton(title: "Auto-Preamp", icon: "wand.and.stars", height: 24) {
                     peqStore.applyAutoPreamp(sampleRate: dspService.liveSampleRate)
                     flashStatus(String(format: "Auto-Preamp: %.1f dB", peqStore.activeProfile.preamp))
@@ -1440,6 +1499,187 @@ struct PEQStudioView: View {
                     )
                     .frame(width: 156)
                     .help("Triangular PDF dither before output (reduces low-level quantization distortion)")
+                }
+            }
+
+            Divider().opacity(0.4)
+
+            // Row 2c: ISO 226 Equal-Loudness Contour + Limiter Ceiling + De-Esser + Sub-Bass Exciter
+            HStack(spacing: 12) {
+                YTMToggleChip(
+                    title: "ISO 226",
+                    icon: "ear.badge.waveform",
+                    isOn: $settings.iso226Enabled
+                )
+                .help("ISO 226 (Fletcher-Munson) equal-loudness compensation for low-volume listening")
+
+                if settings.iso226Enabled {
+                    HStack(spacing: 5) {
+                        YTMSlimSlider(
+                            value: $settings.iso226LevelPhon,
+                            range: ISO226LoudnessContour.minPhon...ISO226LoudnessContour.maxPhon,
+                            accentColor: YTMTheme.red
+                        )
+                        .frame(width: 66)
+                        Text("\(Int(round(settings.iso226LevelPhon)))p")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, alignment: .trailing)
+                    }
+                    .help("Listening level in phon (83p = flat reference, 45p = quiet late-night contour)")
+                }
+
+                Divider().frame(height: 16)
+
+                HStack(spacing: 5) {
+                    Text("De-Ess")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSlimSlider(
+                        value: Binding(
+                            get: { settings.deEsserAmount },
+                            set: { settings.deEsserAmount = round($0 * 100) / 100 }
+                        ),
+                        range: 0.0...1.0
+                    )
+                    .frame(width: 62)
+                    Button { settings.deEsserAmount = 0.0 } label: {
+                        Text(settings.deEsserAmount < 0.01 ? "Off" : "\(Int(round(settings.deEsserAmount * 100)))%")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(settings.deEsserAmount >= 0.01 ? YTMTheme.red : .secondary)
+                            .frame(width: 30, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dynamic ~6.5 kHz split-band de-esser — click to turn off")
+                }
+
+                Divider().frame(height: 16)
+
+                HStack(spacing: 5) {
+                    Text("Sub Exc")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSlimSlider(
+                        value: Binding(
+                            get: { settings.subBassExciterAmount },
+                            set: { settings.subBassExciterAmount = round($0 * 100) / 100 }
+                        ),
+                        range: 0.0...1.0
+                    )
+                    .frame(width: 62)
+                    Button { settings.subBassExciterAmount = 0.0 } label: {
+                        Text(settings.subBassExciterAmount < 0.01 ? "Off" : "\(Int(round(settings.subBassExciterAmount * 100)))%")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(settings.subBassExciterAmount >= 0.01 ? YTMTheme.red : .secondary)
+                            .frame(width: 30, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Psychoacoustic sub-bass harmonic exciter (<95 Hz → warm 95–260 Hz harmonics)")
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 6) {
+                    Text("Ceiling")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSegmentedPill(
+                        items: LimiterCeilingMode.allCases.map {
+                            YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                        },
+                        selection: $settings.limiterCeilingMode,
+                        height: 24
+                    )
+                    .frame(width: 176)
+                    .help(settings.limiterCeilingMode.description)
+                }
+            }
+
+            Divider().opacity(0.4)
+
+            // Row 2d: Tilt EQ + 3-Band Stereo Imager + Transient Shaper + LUFS Target
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Text("Tilt")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSlimSlider(
+                        value: Binding(
+                            get: { settings.tiltEQDB },
+                            set: { settings.tiltEQDB = abs($0) < 0.2 ? 0.0 : round($0 * 2) / 2 }
+                        ),
+                        range: -6.0...6.0,
+                        bipolarCenter: 0
+                    )
+                    .frame(width: 64)
+                    Button { settings.tiltEQDB = 0 } label: {
+                        Text(String(format: "%+.1f", settings.tiltEQDB))
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(abs(settings.tiltEQDB) > 0.05 ? YTMTheme.red : .secondary)
+                            .frame(width: 30, alignment: .trailing)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Single-knob spectral Tilt EQ (-6 warm ↔ +6 bright) — click to reset")
+                }
+
+                Divider().frame(height: 16)
+
+                HStack(spacing: 5) {
+                    Text("Imager")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("L").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
+                    YTMSlimSlider(value: $settings.imagerLowWidth, range: 0.0...2.0, bipolarCenter: 1.0).frame(width: 40)
+                    Text("M").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
+                    YTMSlimSlider(value: $settings.imagerMidWidth, range: 0.0...2.0, bipolarCenter: 1.0).frame(width: 40)
+                    Text("H").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
+                    YTMSlimSlider(value: $settings.imagerHighWidth, range: 0.0...2.0, bipolarCenter: 1.0).frame(width: 40)
+                    Button("1×") {
+                        settings.imagerLowWidth = 1.0
+                        settings.imagerMidWidth = 1.0
+                        settings.imagerHighWidth = 1.0
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .help("Reset 3-band stereo imager widths to 100%")
+                }
+
+                Divider().frame(height: 16)
+
+                HStack(spacing: 5) {
+                    Text("Trans")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("A").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
+                    YTMSlimSlider(value: $settings.transientAttack, range: -1.0...1.0, bipolarCenter: 0).frame(width: 40)
+                    Text("S").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.secondary)
+                    YTMSlimSlider(value: $settings.transientSustain, range: -1.0...1.0, bipolarCenter: 0).frame(width: 40)
+                    Button("0") {
+                        settings.transientAttack = 0
+                        settings.transientSustain = 0
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .help("Reset Transient Shaper Attack & Sustain")
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 5) {
+                    Text("LUFS")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSegmentedPill(
+                        items: LoudnessTargetLUFS.allCases.map {
+                            YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                        },
+                        selection: $settings.loudnessTargetLUFS,
+                        height: 22
+                    )
+                    .frame(width: 152)
+                    .help(settings.loudnessTargetLUFS.description)
                 }
             }
 

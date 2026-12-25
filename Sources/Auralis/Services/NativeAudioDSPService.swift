@@ -260,7 +260,7 @@ final class RealTimeDSPKernel: @unchecked Sendable {
     private var activeDitherAmplitude: Double = 0.0
     private var ditherPRNG = FastTPDFPRNG()
 
-    private static let maxExtraStages = 16 // up to 11 MSEB + 4 Antialiasing LPF + spare
+    static let maxExtraStages = 28 // up to 11 MSEB + 3 ISO 226 + 2 Tilt + 4 Antialiasing LPF + spare
     private let pendingExtraCoeffs: UnsafeMutablePointer<BiquadCoefficients>
     private let activeExtraCoeffs: UnsafeMutablePointer<BiquadCoefficients>
     private let extraStates: UnsafeMutablePointer<StereoBiquadState>
@@ -268,6 +268,86 @@ final class RealTimeDSPKernel: @unchecked Sendable {
     private var activeExtraCount: Int = 0
     private var pendingExtraPreamp: Double = 1.0
     private var activeExtraPreamp: Double = 1.0
+
+    // 3-Band Stereo Imager (1-pole crossovers @ 220 Hz and 3.2 kHz)
+    private var pendingImagerLow: Double = 1.0
+    private var pendingImagerMid: Double = 1.0
+    private var pendingImagerHigh: Double = 1.0
+    private var activeImagerLow: Double = 1.0
+    private var activeImagerMid: Double = 1.0
+    private var activeImagerHigh: Double = 1.0
+    private var pendingImagerLoAlpha: Double = 0.028
+    private var pendingImagerHiAlpha: Double = 0.34
+    private var activeImagerLoAlpha: Double = 0.028
+    private var activeImagerHiAlpha: Double = 0.34
+    private var imgLoStateL: Double = 0, imgLoStateR: Double = 0
+    private var imgHiStateL: Double = 0, imgHiStateR: Double = 0
+
+    // Transient Shaper (fast vs slow envelope differential)
+    private var pendingTransientAtk: Double = 0.0
+    private var pendingTransientSus: Double = 0.0
+    private var activeTransientAtk: Double = 0.0
+    private var activeTransientSus: Double = 0.0
+    private var trFastEnv: Double = 0.0
+    private var trSlowEnv: Double = 0.0
+    private var pendingTrFastAtk: Double = 0.08
+    private var pendingTrFastRel: Double = 0.002
+    private var pendingTrSlowAtk: Double = 0.004
+    private var pendingTrSlowRel: Double = 0.0005
+    private var activeTrFastAtk: Double = 0.08
+    private var activeTrFastRel: Double = 0.002
+    private var activeTrSlowAtk: Double = 0.004
+    private var activeTrSlowRel: Double = 0.0005
+
+    // Loudness Normalization target offset (relative to -14 LUFS)
+    private var pendingLoudnessTargetOffset: Double = 1.0
+    private var activeLoudnessTargetOffset: Double = 1.0
+
+    // Lightweight stereo Vectorscope / Goniometer ring buffer (256 frames)
+    static let scopeSize = 256
+    static let scopeMask = 255
+    private let scopeRingL: UnsafeMutablePointer<Float>
+    private let scopeRingR: UnsafeMutablePointer<Float>
+    private var scopeWriteIdx: Int = 0
+    private var scopeLock = os_unfair_lock()
+    private var captureScopeEnabled: Bool = false
+
+    // Adjustable True-Peak Limiter ceiling (default -0.5 dBTP)
+    private var pendingLimiterCeiling: Double = 0.9440608762859234
+    private var activeLimiterCeiling: Double = 0.9440608762859234
+
+    // Dedicated Dynamic De-Esser (~6.5 kHz band-pass sidechain detector)
+    private var pendingDeEsserAmount: Double = 0.0
+    private var activeDeEsserAmount: Double = 0.0
+    private var pendingDeEssDetCoeffs: BiquadCoefficients = .identity
+    private var activeDeEssDetCoeffs: BiquadCoefficients = .identity
+    private var pendingDeEssAttack: Double = 0.986
+    private var activeDeEssAttack: Double = 0.986
+    private var pendingDeEssRelease: Double = 0.99965
+    private var activeDeEssRelease: Double = 0.99965
+    private var deEssDetState = StereoBiquadState()
+    private var deEssEnv: Double = 0.0
+    private var deEssGain: Double = 1.0
+    private var deEssHpStateL: Double = 0.0
+    private var deEssHpStateR: Double = 0.0
+    private var pendingDeEssSplitAlpha: Double = 0.45
+    private var activeDeEssSplitAlpha: Double = 0.45
+
+    // Psychoacoustic Sub-Bass Harmonic Exciter (synthesizes 2nd/3rd harmonics from <95 Hz, band-limited 95–260 Hz)
+    private var pendingExciterAmount: Double = 0.0
+    private var activeExciterAmount: Double = 0.0
+    private var pendingExciterLPAlpha: Double = 0.012
+    private var activeExciterLPAlpha: Double = 0.012
+    private var pendingExciterBPAlpha: Double = 0.034
+    private var activeExciterBPAlpha: Double = 0.034
+    private var excSubLpL: Double = 0.0
+    private var excSubLpR: Double = 0.0
+    private var excHarmLpL: Double = 0.0
+    private var excHarmLpR: Double = 0.0
+    private var excDcPrevInL: Double = 0.0
+    private var excDcPrevOutL: Double = 0.0
+    private var excDcPrevInR: Double = 0.0
+    private var excDcPrevOutR: Double = 0.0
 
     // ITU-R BS.1770-4 K-weighting + 4× True Peak + Phase Correlation state (audio thread only)
     private var pendingKS1 = AudiophileMeterMath.KFilterCoeffs()
@@ -360,6 +440,10 @@ final class RealTimeDSPKernel: @unchecked Sendable {
     private var compEnvelope: Double = 0.0
     private var compGainCurrent: Double = 1.0
     private var limiterGain: Double = 1.0
+    // Click-free 12 ms linear fade-in ramp after a CoreAudio Tap restart / resetStates()
+    private var tapFadeInGain: Double = 1.0
+    private var pendingTapFadeInStep: Double = 1.0 / 576.0
+    private var activeTapFadeInStep: Double = 1.0 / 576.0
 
     // Live metering + Gain Reduction / Clipping
     private var peakLock = os_unfair_lock()
@@ -400,6 +484,8 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         fftBlockScratch = .allocate(capacity: Self.fftBlockScratchCap)
         preFFTRing = .allocate(capacity: Self.fftRingSize)
         preFFTBlockScratch = .allocate(capacity: Self.fftBlockScratchCap)
+        scopeRingL = .allocate(capacity: Self.scopeSize)
+        scopeRingR = .allocate(capacity: Self.scopeSize)
 
         pendingCoeffs.initialize(repeating: .identity)
         activeCoeffs.initialize(repeating: .identity)
@@ -424,9 +510,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         fftBlockScratch.initialize(repeating: 0)
         preFFTRing.initialize(repeating: 0)
         preFFTBlockScratch.initialize(repeating: 0)
+        scopeRingL.initialize(repeating: 0, count: Self.scopeSize)
+        scopeRingR.initialize(repeating: 0, count: Self.scopeSize)
     }
 
     deinit {
+        scopeRingL.deallocate()
+        scopeRingR.deallocate()
         pendingCoeffs.deallocate()
         activeCoeffs.deallocate()
         pendingMasks.deallocate()
@@ -450,6 +540,33 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         fftBlockScratch.deallocate()
         preFFTRing.deallocate()
         preFFTBlockScratch.deallocate()
+    }
+
+    func setScopeCaptureEnabled(_ enabled: Bool) {
+        os_unfair_lock_lock(&scopeLock)
+        captureScopeEnabled = enabled
+        os_unfair_lock_unlock(&scopeLock)
+    }
+
+    func snapshotScopeSamples(intoL destL: inout [Float], intoR destR: inout [Float]) -> Bool {
+        if destL.count != Self.scopeSize { destL = [Float](repeating: 0, count: Self.scopeSize) }
+        if destR.count != Self.scopeSize { destR = [Float](repeating: 0, count: Self.scopeSize) }
+        os_unfair_lock_lock(&scopeLock)
+        let enabled = captureScopeEnabled
+        let wIdx = scopeWriteIdx
+        if enabled {
+            let tail = Self.scopeSize - wIdx
+            destL.withUnsafeMutableBufferPointer { dst in
+                dst.baseAddress!.update(from: scopeRingL.advanced(by: wIdx), count: tail)
+                if wIdx > 0 { dst.baseAddress!.advanced(by: tail).update(from: scopeRingL, count: wIdx) }
+            }
+            destR.withUnsafeMutableBufferPointer { dst in
+                dst.baseAddress!.update(from: scopeRingR.advanced(by: wIdx), count: tail)
+                if wIdx > 0 { dst.baseAddress!.advanced(by: tail).update(from: scopeRingR, count: wIdx) }
+            }
+        }
+        os_unfair_lock_unlock(&scopeLock)
+        return enabled
     }
 
     func setFFTCaptureEnabled(_ enabled: Bool, preEQEnabled: Bool = false) {
@@ -523,7 +640,19 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         ditherMode: TPDFDitherMode = .off,
         msebEnabled: Bool = false,
         msebSettings: MSEBSettings = .neutral,
+        iso226Enabled: Bool = false,
+        iso226LevelPhon: Double = ISO226LoudnessContour.referencePhon,
         aaFilterMode: AntialiasingFilterMode = .off,
+        limiterCeilingMode: LimiterCeilingMode = .db05,
+        deEsserAmount: Double = 0.0,
+        subBassExciterAmount: Double = 0.0,
+        tiltEQDB: Double = 0.0,
+        imagerLowWidth: Double = 1.0,
+        imagerMidWidth: Double = 1.0,
+        imagerHighWidth: Double = 1.0,
+        transientAttack: Double = 0.0,
+        transientSustain: Double = 0.0,
+        loudnessTargetLUFS: LoudnessTargetLUFS = .db14,
         stereoWidth: Double,
         tubeWarmth: Double,
         spatialMode: SpatialAudioMode,
@@ -700,13 +829,29 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         pendingKS1 = kCoeffs.stage1
         pendingKS2 = kCoeffs.stage2
 
-        // Compile HiBy-style MSEB (10 perceptual sliders) + Low-Pass Antialiasing / Reconstruction Filter
+        // Compile HiBy-style MSEB (10 perceptual sliders) + ISO 226 Loudness Contour + Low-Pass Antialiasing Filter
         var extraCount = 0
         var extraPreamp = 1.0
         if msebEnabled && !msebSettings.isNeutral {
             let compiled = msebSettings.compile(sampleRate: sr)
-            extraPreamp = compiled.preampLinear
+            extraPreamp *= compiled.preampLinear
             for c in compiled.stages where extraCount < Self.maxExtraStages {
+                pendingExtraCoeffs[extraCount] = c
+                extraCount += 1
+            }
+        }
+        if iso226Enabled {
+            let iso = ISO226LoudnessContour.compile(levelPhon: iso226LevelPhon, sampleRate: sr)
+            extraPreamp *= iso.preampLinear
+            for c in iso.stages where extraCount < Self.maxExtraStages {
+                pendingExtraCoeffs[extraCount] = c
+                extraCount += 1
+            }
+        }
+        if abs(tiltEQDB) > 0.05 {
+            let tilt = TiltEQCompiler.compile(tiltDB: tiltEQDB, sampleRate: sr)
+            extraPreamp *= tilt.preampLinear
+            for c in tilt.stages where extraCount < Self.maxExtraStages {
                 pendingExtraCoeffs[extraCount] = c
                 extraCount += 1
             }
@@ -717,6 +862,37 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         }
         pendingExtraCount = extraCount
         pendingExtraPreamp = extraPreamp
+
+        pendingLimiterCeiling = limiterCeilingMode.linearCeiling
+
+        let deAmt = min(max(deEsserAmount.isFinite ? deEsserAmount : 0.0, 0.0), 1.0)
+        pendingDeEsserAmount = deAmt
+        pendingDeEssDetCoeffs = BiquadCoefficients.computeBandPass(frequency: min(6_500.0, sr * 0.42), q: 2.0, sampleRate: sr)
+        pendingDeEssAttack = exp(-1.0 / (0.0015 * sr))
+        pendingDeEssRelease = exp(-1.0 / (0.060 * sr))
+        pendingDeEssSplitAlpha = 1.0 - exp(-2.0 * Double.pi * min(4_200.0, sr * 0.40) / sr)
+
+        let exAmt = min(max(subBassExciterAmount.isFinite ? subBassExciterAmount : 0.0, 0.0), 1.0)
+        pendingExciterAmount = exAmt
+        pendingExciterLPAlpha = 1.0 - exp(-2.0 * Double.pi * 95.0 / sr)
+        pendingExciterBPAlpha = 1.0 - exp(-2.0 * Double.pi * 260.0 / sr)
+
+        pendingImagerLow = min(max(imagerLowWidth.isFinite ? imagerLowWidth : 1.0, 0.0), 2.0)
+        pendingImagerMid = min(max(imagerMidWidth.isFinite ? imagerMidWidth : 1.0, 0.0), 2.0)
+        pendingImagerHigh = min(max(imagerHighWidth.isFinite ? imagerHighWidth : 1.0, 0.0), 2.0)
+        pendingImagerLoAlpha = 1.0 - exp(-2.0 * Double.pi * 220.0 / sr)
+        pendingImagerHiAlpha = 1.0 - exp(-2.0 * Double.pi * min(3_200.0, sr * 0.40) / sr)
+
+        pendingTransientAtk = min(max(transientAttack.isFinite ? transientAttack : 0.0, -1.0), 1.0)
+        pendingTransientSus = min(max(transientSustain.isFinite ? transientSustain : 0.0, -1.0), 1.0)
+        pendingTrFastAtk = 1.0 - exp(-1.0 / (0.002 * sr))
+        pendingTrFastRel = 1.0 - exp(-1.0 / (0.035 * sr))
+        pendingTrSlowAtk = 1.0 - exp(-1.0 / (0.025 * sr))
+        pendingTrSlowRel = 1.0 - exp(-1.0 / (0.180 * sr))
+
+        pendingLoudnessTargetOffset = loudnessTargetLUFS.makeupOffsetLinear
+        pendingTapFadeInStep = 1.0 / max(1.0, 0.012 * sr)
+
         hasPendingUpdate = true
         os_unfair_lock_unlock(&lock)
     }
@@ -750,6 +926,22 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         dcPrevOutL = 0
         dcPrevInR = 0
         dcPrevOutR = 0
+        deEssDetState = StereoBiquadState()
+        deEssEnv = 0
+        deEssGain = 1.0
+        deEssHpStateL = 0
+        deEssHpStateR = 0
+        excSubLpL = 0
+        excSubLpR = 0
+        excHarmLpL = 0
+        excHarmLpR = 0
+        excDcPrevInL = 0
+        excDcPrevOutL = 0
+        excDcPrevInR = 0
+        excDcPrevOutR = 0
+        imgLoStateL = 0; imgLoStateR = 0
+        imgHiStateL = 0; imgHiStateR = 0
+        trFastEnv = 0; trSlowEnv = 0
         monoMakerLpState = 0
         k1StateL = StereoBiquadState()
         k2StateL = StereoBiquadState()
@@ -758,6 +950,7 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         compEnvelope = 0
         compGainCurrent = 1.0
         limiterGain = 1.0
+        tapFadeInGain = 0.0
         os_unfair_lock_unlock(&lock)
     }
 
@@ -856,6 +1049,28 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 }
                 activeExtraCount = pendingExtraCount
                 activeExtraPreamp = pendingExtraPreamp
+                activeLimiterCeiling = pendingLimiterCeiling
+                activeDeEsserAmount = pendingDeEsserAmount
+                activeDeEssDetCoeffs = pendingDeEssDetCoeffs
+                activeDeEssAttack = pendingDeEssAttack
+                activeDeEssRelease = pendingDeEssRelease
+                activeDeEssSplitAlpha = pendingDeEssSplitAlpha
+                activeExciterAmount = pendingExciterAmount
+                activeExciterLPAlpha = pendingExciterLPAlpha
+                activeExciterBPAlpha = pendingExciterBPAlpha
+                activeImagerLow = pendingImagerLow
+                activeImagerMid = pendingImagerMid
+                activeImagerHigh = pendingImagerHigh
+                activeImagerLoAlpha = pendingImagerLoAlpha
+                activeImagerHiAlpha = pendingImagerHiAlpha
+                activeTransientAtk = pendingTransientAtk
+                activeTransientSus = pendingTransientSus
+                activeTrFastAtk = pendingTrFastAtk
+                activeTrFastRel = pendingTrFastRel
+                activeTrSlowAtk = pendingTrSlowAtk
+                activeTrSlowRel = pendingTrSlowRel
+                activeLoudnessTargetOffset = pendingLoudnessTargetOffset
+                activeTapFadeInStep = pendingTapFadeInStep
                 activeCaptureFFT = pendingCaptureFFT
                 activeCapturePreFFT = pendingCapturePreFFT
                 hasPendingUpdate = false
@@ -988,9 +1203,30 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         let compKnee = nightModeEnabled ? 14.0 : 12.0
         let compHalfKnee = compKnee * 0.5
         let invTwoCompKnee = 1.0 / (2.0 * compKnee)
-        let effectiveMakeup = nightModeEnabled ? (makeup * 1.32) : makeup
+        let effectiveMakeup = (nightModeEnabled ? (makeup * 1.32) : makeup) * activeLoudnessTargetOffset
         let dynamicsEnabled = loudnessEnabled || nightModeEnabled
-        let ceiling = 0.944
+        let ceiling = activeLimiterCeiling
+        let imgLoW = activeImagerLow, imgMidW = activeImagerMid, imgHiW = activeImagerHigh
+        let imgActive = abs(imgLoW - 1.0) > 0.01 || abs(imgMidW - 1.0) > 0.01 || abs(imgHiW - 1.0) > 0.01
+        let imgLoA = activeImagerLoAlpha, imgHiA = activeImagerHiAlpha
+        let trAtkAmt = activeTransientAtk, trSusAmt = activeTransientSus
+        let trActive = abs(trAtkAmt) > 0.01 || abs(trSusAmt) > 0.01
+        let trFA = activeTrFastAtk, trFR = activeTrFastRel
+        let trSA = activeTrSlowAtk, trSR = activeTrSlowRel
+        let deEsserAmt = activeDeEsserAmount
+        let deEsserOn = deEsserAmt >= 0.01
+        let deEssThreshLin = deEsserOn ? pow(10.0, (-16.0 - deEsserAmt * 18.0) / 20.0) : 1.0
+        let deEssInvSpan = 1.0 / max(deEssThreshLin * 3.0, 1e-5)
+        let deEssMaxCutDB = -2.0 - deEsserAmt * 10.0
+        let deEssC = activeDeEssDetCoeffs
+        let deEssAtk = activeDeEssAttack
+        let deEssRel = activeDeEssRelease
+        let deEssAlpha = activeDeEssSplitAlpha
+        var deEssTargetGain: Double = 1.0
+        let exciterAmt = activeExciterAmount
+        let exciterOn = exciterAmt >= 0.01
+        let excLP = activeExciterLPAlpha
+        let excBP = activeExciterBPAlpha
         let cfMask = Self.crossfeedDelayCap - 1
 
         var maxInL: Float = 0
@@ -1375,6 +1611,92 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             if (polarityMode & 1) != 0 { xL = -xL }
             if (polarityMode & 2) != 0 { xR = -xR }
 
+            // 3c-2. 3-Band Stereo Imager (Low <220Hz, Mid 220Hz-3.2kHz, High >3.2kHz)
+            if imgActive && !monoEnabled {
+                imgLoStateL += imgLoA * (xL - imgLoStateL)
+                imgLoStateR += imgLoA * (xR - imgLoStateR)
+                imgHiStateL += imgHiA * (xL - imgHiStateL)
+                imgHiStateR += imgHiA * (xR - imgHiStateR)
+                let loL = imgLoStateL, loR = imgLoStateR
+                let hiL = xL - imgHiStateL, hiR = xR - imgHiStateR
+                let midL = xL - loL - hiL, midR = xR - loR - hiR
+                let loM = 0.5 * (loL + loR), loS = 0.5 * (loL - loR) * imgLoW
+                let mM = 0.5 * (midL + midR), mS = 0.5 * (midL - midR) * imgMidW
+                let hiM = 0.5 * (hiL + hiR), hiS = 0.5 * (hiL - hiR) * imgHiW
+                xL = (loM + loS) + (mM + mS) + (hiM + hiS)
+                xR = (loM - loS) + (mM - mS) + (hiM - hiS)
+            }
+
+            // 3c-3. Transient Shaper (differential fast vs slow envelope attack/sustain control)
+            if trActive {
+                let det = max(abs(xL), abs(xR))
+                trFastEnv += (det > trFastEnv ? trFA : trFR) * (det - trFastEnv)
+                trSlowEnv += (det > trSlowEnv ? trSA : trSR) * (det - trSlowEnv)
+                let diff = trFastEnv - trSlowEnv
+                let norm = max(trSlowEnv, 0.02)
+                var trGain = 1.0
+                if diff > 0 {
+                    trGain += trAtkAmt * min(1.0, diff / norm) * 0.75
+                } else {
+                    trGain += trSusAmt * max(-1.0, diff / norm) * 0.55
+                }
+                let clampedG = min(max(trGain, 0.25), 2.2)
+                xL *= clampedG
+                xR *= clampedG
+            }
+
+            // 3d. Psychoacoustic Sub-Bass Harmonic Exciter (synthesizes subtle 2nd/3rd harmonics from <95 Hz)
+            if exciterOn {
+                excSubLpL += excLP * (xL - excSubLpL)
+                excSubLpR += excLP * (xR - excSubLpR)
+                // Soft asymmetric waveshaper generates musical warm even+odd harmonics
+                let drvL = excSubLpL * (1.5 + exciterAmt * 2.2)
+                let drvR = excSubLpR * (1.5 + exciterAmt * 2.2)
+                let harmL = tanh(drvL + 0.14 * drvL * drvL)
+                let harmR = tanh(drvR + 0.14 * drvR * drvR)
+                // DC blocker removes offset from 2nd-harmonic term
+                let dcHL = harmL - excDcPrevInL + 0.996 * excDcPrevOutL
+                excDcPrevInL = harmL
+                excDcPrevOutL = dcHL
+                let dcHR = harmR - excDcPrevInR + 0.996 * excDcPrevOutR
+                excDcPrevInR = harmR
+                excDcPrevOutR = dcHR
+                // Low-pass at 260 Hz so generated harmonics sit in punchy upper-bass without harshness
+                excHarmLpL += excBP * (dcHL - excHarmLpL)
+                excHarmLpR += excBP * (dcHR - excHarmLpR)
+                let blend = exciterAmt * 0.28
+                xL += excHarmLpL * blend
+                xR += excHarmLpR * blend
+            }
+
+            // 3e. Dedicated Split-Band Dynamic De-Esser (~6.5 kHz sidechain detector, reduces harsh sibilance only)
+            if deEsserOn {
+                let scIn = 0.5 * (xL + xR)
+                let scOut = deEssC.b0 * scIn + deEssDetState.z1L
+                deEssDetState.z1L = deEssC.b1 * scIn - deEssC.a1 * scOut + deEssDetState.z2L
+                deEssDetState.z2L = deEssC.b2 * scIn - deEssC.a2 * scOut
+                let scAbs = abs(scOut)
+                let eCoeff = scAbs > deEssEnv ? deEssAtk : deEssRel
+                deEssEnv = eCoeff * deEssEnv + (1.0 - eCoeff) * scAbs
+                // Update gain reduction target every 8 samples (saves ~85% of per-sample pow() CPU)
+                if (i & 7) == 0 {
+                    if deEssEnv > deEssThreshLin {
+                        let overRatio = min(1.0, (deEssEnv - deEssThreshLin) * deEssInvSpan)
+                        deEssTargetGain = pow(10.0, (deEssMaxCutDB * overRatio) / 20.0)
+                    } else {
+                        deEssTargetGain = 1.0
+                    }
+                }
+                deEssGain += (deEssTargetGain - deEssGain) * (deEssTargetGain < deEssGain ? 0.18 : 0.012)
+                // Split high band (>4.2 kHz) and attenuate only sibilant energy
+                deEssHpStateL += deEssAlpha * (xL - deEssHpStateL)
+                deEssHpStateR += deEssAlpha * (xR - deEssHpStateR)
+                let hiL = xL - deEssHpStateL
+                let hiR = xR - deEssHpStateR
+                xL = deEssHpStateL + hiL * deEssGain
+                xR = deEssHpStateR + hiR * deEssGain
+            }
+
             smoothedBalance += (targetBalance - smoothedBalance) * 0.002
             if abs(smoothedBalance) > 0.0005 {
                 let gainL = min(1.0, 1.0 - smoothedBalance)
@@ -1419,6 +1741,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             if limiterGain < blockMinLimGainD { blockMinLimGainD = limiterGain }
             xL *= limiterGain
             xR *= limiterGain
+
+            // Click-free ~12 ms soft fade-in after CoreAudio Tap start/restart (deferred until nonzero audio arrives)
+            if tapFadeInGain < 1.0 && (tapFadeInGain > 0.0 || abs(xL) > 1e-5 || abs(xR) > 1e-5) {
+                tapFadeInGain = min(1.0, tapFadeInGain + activeTapFadeInStep)
+                xL *= tapFadeInGain
+                xR *= tapFadeInGain
+            }
 
             // Optional Triangular PDF dither (16-bit / 24-bit) right before Float32 output
             if ditherAmp > 0 {
@@ -1513,6 +1842,30 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         }
 
         // Bulk-copy FFT scratch into ring under a microsecond lock (never held during DSP math)
+        if frames >= 2 && os_unfair_lock_trylock(&scopeLock) {
+            if captureScopeEnabled && frames >= 2 {
+                let step = max(1, frames / 64)
+                var idx = 0
+                var w = scopeWriteIdx
+                while idx < frames {
+                    let sL: Float
+                    let sR: Float
+                    if outIsInterleaved {
+                        sL = outPtr0[idx * outChannels]
+                        sR = outChannels > 1 ? outPtr0[idx * outChannels + 1] : sL
+                    } else {
+                        sL = outPtr0[idx]
+                        sR = outPtr1 != nil ? outPtr1![idx] : sL
+                    }
+                    scopeRingL[w] = sL
+                    scopeRingR[w] = sR
+                    w = (w + 1) & Self.scopeMask
+                    idx += step
+                }
+                scopeWriteIdx = w
+            }
+            os_unfair_lock_unlock(&scopeLock)
+        }
         if fftCopyCount > 0 && os_unfair_lock_trylock(&fftLock) {
             if captureFFTEnabled {
                 let count = min(fftCopyCount, Self.fftRingSize)
@@ -1619,6 +1972,22 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             }
         }
 
+        if frames >= 2 && os_unfair_lock_trylock(&scopeLock) {
+            if captureScopeEnabled {
+                let step = max(1, frames / 64)
+                var idx = 0
+                var w = scopeWriteIdx
+                while idx < frames {
+                    scopeRingL[w] = ptrL[idx]
+                    scopeRingR[w] = ptrR[idx]
+                    w = (w + 1) & Self.scopeMask
+                    idx += step
+                }
+                scopeWriteIdx = w
+            }
+            os_unfair_lock_unlock(&scopeLock)
+        }
+
         if shouldWriteFFT && os_unfair_lock_trylock(&fftLock) {
             if captureFFTEnabled {
                 let count = min(fftCopyCount, Self.fftRingSize)
@@ -1698,6 +2067,8 @@ struct DiscoverableAudioApp: Identifiable, Hashable {
 @MainActor
 final class DSPMeterState: ObservableObject {
     static let emptySpectrum = [Float](repeating: 0, count: AccelerateSpectrumAnalyzer.displayBands)
+    static let emptyScope = [Float](repeating: 0, count: RealTimeDSPKernel.scopeSize)
+    static let maxWaterfallRows = 32
 
     @Published var levelL: Float = 0
     @Published var levelR: Float = 0
@@ -1710,6 +2081,9 @@ final class DSPMeterState: ObservableObject {
     @Published var spectrumBins: [Float] = emptySpectrum
     @Published var preSpectrumBins: [Float] = emptySpectrum
     @Published var peakHoldBins: [Float] = emptySpectrum
+    @Published var scopeL: [Float] = emptyScope
+    @Published var scopeR: [Float] = emptyScope
+    @Published var waterfallRows: [[Float]] = []
 
     func resetLevels() {
         if levelL != 0 { levelL = 0 }
@@ -1743,6 +2117,7 @@ final class NativeAudioDSPService: ObservableObject {
     @Published private(set) var isRequestingAudioPermission: Bool = false
     @Published private(set) var currentOutputDeviceUID: String = ""
     @Published private(set) var currentOutputDeviceName: String = "System Output"
+    @Published private(set) var isBluetoothOutputActive: Bool = false
     @Published private(set) var availableOutputDevices: [AudioOutputDevice] = []
     @Published private(set) var liveSampleRate: Double = 48_000
     @Published private(set) var firMetadata: FIRImpulseMetadata? = nil
@@ -1804,9 +2179,21 @@ final class NativeAudioDSPService: ObservableObject {
         }
     }
 
-    private var anyVisualizerVisible: Bool {
-        isMeteringVisible || isCinemaSpectrumVisible || isExternalDeckSpectrumVisible
+    /// Set while the Vectorscope / Waterfall Spectrogram sheet is open.
+    var isScopeVisible: Bool = false {
+        didSet {
+            guard isScopeVisible != oldValue else { return }
+            syncFFTCaptureFlag()
+            updateMeterTimerSchedule()
+        }
     }
+
+    private var anyVisualizerVisible: Bool {
+        isMeteringVisible || isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || isScopeVisible
+    }
+
+    private var scopeScratchL = [Float](repeating: 0, count: RealTimeDSPKernel.scopeSize)
+    private var scopeScratchR = [Float](repeating: 0, count: RealTimeDSPKernel.scopeSize)
 
     private let peqStore: PEQStore
     private let settings: AppSettings
@@ -1837,6 +2224,7 @@ final class NativeAudioDSPService: ObservableObject {
     private var meterTimer: Timer?
     private var emptyProcessTeardownTask: Task<Void, Never>?
     private var safeRestartTask: Task<Void, Never>?
+    private var restartGeneration: UInt64 = 0
     private var processListDebounceTask: Task<Void, Never>?
     private var sourceSwitchHealAttempts: Int = 0
     private var startRetryAttempts: Int = 0
@@ -1873,7 +2261,17 @@ final class NativeAudioDSPService: ObservableObject {
             || settings.polarityInvertMode != .off
             || settings.tpdfDitherMode != .off
             || (settings.msebEnabled && !settings.msebSettings.isNeutral)
+            || settings.iso226Enabled
             || settings.aaFilterMode != .off
+            || settings.deEsserAmount >= 0.01
+            || settings.subBassExciterAmount >= 0.01
+            || abs(settings.tiltEQDB) > 0.05
+            || abs(settings.imagerLowWidth - 1.0) > 0.01
+            || abs(settings.imagerMidWidth - 1.0) > 0.01
+            || abs(settings.imagerHighWidth - 1.0) > 0.01
+            || abs(settings.transientAttack) > 0.01
+            || abs(settings.transientSustain) > 0.01
+            || isScopeVisible
             || abs(settings.stereoWidth - 1.0) > 0.005
             || settings.tubeWarmth > 0.005
             || settings.spatialAudioMode != .off
@@ -1892,6 +2290,7 @@ final class NativeAudioDSPService: ObservableObject {
         if let outInfo = defaultOutputDeviceInfo() {
             self.currentOutputDeviceUID = outInfo.uid
             self.currentOutputDeviceName = outInfo.name
+            self.isBluetoothOutputActive = isBluetoothDevice(outInfo.id)
         }
         refreshAvailableOutputDevices()
 
@@ -2120,8 +2519,7 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     func stopAndCleanup() {
-        safeRestartTask?.cancel()
-        safeRestartTask = nil
+        cancelPendingRestart()
         processListDebounceTask?.cancel()
         processListDebounceTask = nil
         emptyProcessTeardownTask?.cancel()
@@ -2142,11 +2540,13 @@ final class NativeAudioDSPService: ObservableObject {
     private func syncFFTCaptureFlag() {
         let hasAudioPipeline = (aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
             || (settings.activeMusicSource == .localFiles && directKernel != nil)
-        let shouldCapture = (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
+        let shouldCapture = (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || isScopeVisible || (isMeteringVisible && settings.showSpectrumAnalyzer))
             && hasAudioPipeline
         let shouldCapturePre = shouldCapture && isMeteringVisible && settings.showPreEQSpectrum
         kernel.setFFTCaptureEnabled(shouldCapture, preEQEnabled: shouldCapturePre)
         directKernel?.setFFTCaptureEnabled(shouldCapture, preEQEnabled: shouldCapturePre)
+        kernel.setScopeCaptureEnabled(isScopeVisible && hasAudioPipeline)
+        directKernel?.setScopeCaptureEnabled(isScopeVisible && hasAudioPipeline)
         if !shouldCapture {
             spectrumAnalyzer.reset()
             preSpectrumAnalyzer.reset()
@@ -2244,22 +2644,35 @@ final class NativeAudioDSPService: ObservableObject {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest3(
-            settings.$dspAudioScope,
+        settings.$dspAudioScope
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self = self else { return }
+                self.silentTicksWhilePlaying = 0
+                self.externalTrackSilentTicks = 0
+                self.sourceSwitchHealAttempts = 0
+                self.reconcilePipeline()
+                self.updateMeterTimerSchedule()
+            }
+            .store(in: &cancellables)
+
+        Publishers.CombineLatest(
             settings.$customAudioApps,
             settings.$excludedSystemAudioApps
         )
         .dropFirst()
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] _, _, _ in
+        .sink { [weak self] _, _ in
             guard let self = self else { return }
             self.silentTicksWhilePlaying = 0
             self.externalTrackSilentTicks = 0
             self.sourceSwitchHealAttempts = 0
-            if self.needsDSP {
-                self.reconcilePipeline()
-                self.updateMeterTimerSchedule()
-            }
+            // Explicit capture/exclusion list edits must force-sync live tap membership
+            // so removing an app takes effect immediately even while another app is playing.
+            self.reconcilePipeline(forceMembershipSync: true)
+            self.updateMeterTimerSchedule()
         }
         .store(in: &cancellables)
 
@@ -2268,15 +2681,13 @@ final class NativeAudioDSPService: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self = self else { return }
-                // Unified 3-app / System-Wide Process Tap is already active across all sources.
-                // Skip expensive synchronous CoreAudio process enumeration on rapid tab switches!
                 self.silentTicksWhilePlaying = 0
                 self.externalTrackSilentTicks = 0
                 self.sourceSwitchHealAttempts = 0
                 if self.needsDSP {
-                    if self.aggregateDeviceID == AudioObjectID(kAudioObjectUnknown) {
-                        self.reconcilePipeline()
-                    }
+                    // Never force-rebuild a live Process Tap just for browsing another tab;
+                    // only sync membership when a new app actually starts outputting audio.
+                    self.reconcilePipeline()
                     self.updateMeterTimerSchedule()
                     self.pushDSPParameters()
                 }
@@ -2302,6 +2713,58 @@ final class NativeAudioDSPService: ObservableObject {
             settings.$msebEnabled,
             settings.$msebSettings,
             settings.$aaFilterMode
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
+
+        Publishers.CombineLatest4(
+            settings.$iso226Enabled,
+            settings.$iso226LevelPhon,
+            settings.$deEsserAmount,
+            settings.$subBassExciterAmount
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
+
+        settings.$limiterCeilingMode
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.pushDSPParameters()
+            }
+            .store(in: &cancellables)
+
+        Publishers.CombineLatest4(
+            settings.$tiltEQDB,
+            settings.$imagerLowWidth,
+            settings.$imagerMidWidth,
+            settings.$imagerHighWidth
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
+
+        Publishers.CombineLatest3(
+            settings.$transientAttack,
+            settings.$transientSustain,
+            settings.$loudnessTargetLUFS
         )
         .dropFirst()
         .receive(on: DispatchQueue.main)
@@ -2348,45 +2811,13 @@ final class NativeAudioDSPService: ObservableObject {
             processTapTrimDB = trimDB
         }
 
-        kernel.updateParameters(
-            peqEnabled: peqStore.isEnabled,
-            preampDB: peqStore.activeProfile.preamp,
-            bands: peqStore.activeProfile.bands,
-            soloBandID: peqStore.soloBandID,
-            loudnessTrimDB: processTapTrimDB,
-            loudnessEnabled: settings.loudnessNormalizationEnabled,
-            nightModeEnabled: settings.nightModeEnabled,
-            crossfeedMode: settings.crossfeedMode,
-            balance: settings.stereoBalance,
-            mono: settings.monoAudioEnabled,
-            channelSwap: settings.channelSwapEnabled,
-            monoMakerEnabled: settings.monoMakerEnabled,
-            monoMakerCutoffHz: settings.monoMakerCutoffHz,
-            polarityMode: settings.polarityInvertMode,
-            ditherMode: settings.tpdfDitherMode,
-            msebEnabled: settings.msebEnabled,
-            msebSettings: settings.msebSettings,
-            aaFilterMode: settings.aaFilterMode,
-            stereoWidth: settings.stereoWidth,
-            tubeWarmth: settings.tubeWarmth,
-            spatialMode: settings.spatialAudioMode,
-            spatialDepth: settings.spatialAudioDepth,
-            spatialRoomSize: settings.spatialRoomSize,
-            spatialWidth: settings.spatialWidth,
-            spatialDecay: settings.spatialDecay,
-            spatialBrightness: settings.spatialBrightness,
-            spatialVocalFocus: settings.spatialVocalFocus,
-            toneBassDB: settings.toneBassDB,
-            toneTrebleDB: settings.toneTrebleDB,
-            sampleRate: currentSampleRate
-        )
-        if let dk = directKernel {
-            dk.updateParameters(
+        func applyParams(to target: RealTimeDSPKernel, trim: Double, sampleRate: Double) {
+            target.updateParameters(
                 peqEnabled: peqStore.isEnabled,
                 preampDB: peqStore.activeProfile.preamp,
                 bands: peqStore.activeProfile.bands,
                 soloBandID: peqStore.soloBandID,
-                loudnessTrimDB: trimDB,
+                loudnessTrimDB: trim,
                 loudnessEnabled: settings.loudnessNormalizationEnabled,
                 nightModeEnabled: settings.nightModeEnabled,
                 crossfeedMode: settings.crossfeedMode,
@@ -2399,7 +2830,19 @@ final class NativeAudioDSPService: ObservableObject {
                 ditherMode: settings.tpdfDitherMode,
                 msebEnabled: settings.msebEnabled,
                 msebSettings: settings.msebSettings,
+                iso226Enabled: settings.iso226Enabled,
+                iso226LevelPhon: settings.iso226LevelPhon,
                 aaFilterMode: settings.aaFilterMode,
+                limiterCeilingMode: settings.limiterCeilingMode,
+                deEsserAmount: settings.deEsserAmount,
+                subBassExciterAmount: settings.subBassExciterAmount,
+                tiltEQDB: settings.tiltEQDB,
+                imagerLowWidth: settings.imagerLowWidth,
+                imagerMidWidth: settings.imagerMidWidth,
+                imagerHighWidth: settings.imagerHighWidth,
+                transientAttack: settings.transientAttack,
+                transientSustain: settings.transientSustain,
+                loudnessTargetLUFS: settings.loudnessTargetLUFS,
                 stereoWidth: settings.stereoWidth,
                 tubeWarmth: settings.tubeWarmth,
                 spatialMode: settings.spatialAudioMode,
@@ -2411,8 +2854,13 @@ final class NativeAudioDSPService: ObservableObject {
                 spatialVocalFocus: settings.spatialVocalFocus,
                 toneBassDB: settings.toneBassDB,
                 toneTrebleDB: settings.toneTrebleDB,
-                sampleRate: directKernelSampleRate
+                sampleRate: sampleRate
             )
+        }
+
+        applyParams(to: kernel, trim: processTapTrimDB, sampleRate: currentSampleRate)
+        if let dk = directKernel {
+            applyParams(to: dk, trim: trimDB, sampleRate: directKernelSampleRate)
         }
     }
 
@@ -2439,16 +2887,20 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     func handleExternalTrackChanged() {
-        // Flush filter states cleanly on Apple Music / Spotify track switches and verify live audio flow
-        kernel.resetStates()
+        // Do NOT call kernel.resetStates() on live track transitions — zeroing active biquad, FIR,
+        // crossfeed, and spatial FDN buffers while TIDAL/Spotify/Apple Music audio is already flowing
+        // (especially gapless/crossfaded intros) causes audible pops/crackles on every song change.
         externalTrackSilentTicks = 0
+        silentTicksWhilePlaying = 0
         if needsDSP {
             if aggregateDeviceID == AudioObjectID(kAudioObjectUnknown) {
                 reconcilePipeline()
             } else {
-                // Ensure sample rate matches in case Apple Music Lossless changed output rate
+                // Only attaches a new Process Tap if another app genuinely started outputting audio.
+                reconcilePipeline()
+                // Ensure sample rate matches in case Apple Music / TIDAL Lossless changed output rate
                 let newSR = nominalSampleRate(of: aggregateDeviceID)
-                if abs(newSR - currentSampleRate) > 1.0 {
+                if newSR >= 8_000, abs(newSR - currentSampleRate) > 1.0 {
                     currentSampleRate = newSR
                     pushDSPParameters()
                 }
@@ -2457,34 +2909,67 @@ final class NativeAudioDSPService: ObservableObject {
         }
     }
 
-    private func scheduleSafeTapRestart(delayMs: UInt64 = 120) {
+    private func cancelPendingRestart() {
+        restartGeneration &+= 1
         safeRestartTask?.cancel()
-        teardownTapPipeline()
+        safeRestartTask = nil
+    }
+
+    private func scheduleSafeTapRestart(delayMs: UInt64 = 120) {
+        cancelPendingRestart()
         guard needsDSP else {
+            teardownTapPipeline()
             status = .bypassed
             return
         }
         guard settings.audioCapturePermissionConfirmed else {
+            teardownTapPipeline()
             status = .permissionRequired
             return
         }
+        let gen = restartGeneration
+        // Coalesce overlapping CoreAudio listener triggers: keep task ownership until completion
+        // and guard every await with `restartGeneration` so two pipelines can never overlap.
         safeRestartTask = Task { [weak self] in
+            defer {
+                if let self, self.restartGeneration == gen {
+                    self.safeRestartTask = nil
+                }
+            }
             if delayMs > 0 {
                 try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
             }
-            guard !Task.isCancelled, let self = self else { return }
-            self.safeRestartTask = nil
+            guard !Task.isCancelled, let self = self, self.restartGeneration == gen else { return }
             guard self.needsDSP else {
+                self.teardownTapPipeline()
                 self.status = .bypassed
                 return
             }
             let mode = self.settings.dspAudioScope
-            switch mode {
+            let switchingTopology = (self.aggregateDeviceID != AudioObjectID(kAudioObjectUnknown))
+                && (self.activeTapMode != mode)
+            self.teardownTapPipeline()
+            // When flipping between System-Wide (global tap) and Selected Apps (mixdown tap),
+            // give coreaudiod a brief settle window to release the old CATapDescription cleanly
+            // before registering the new topology; otherwise audio can bypass until PEQ is toggled.
+            if switchingTopology {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled,
+                      self.restartGeneration == gen,
+                      self.needsDSP,
+                      self.settings.audioCapturePermissionConfirmed else {
+                    return
+                }
+            }
+            // Guard against starting a duplicate pipeline if another call raced ahead.
+            guard self.aggregateDeviceID == AudioObjectID(kAudioObjectUnknown) else { return }
+            let currentMode = self.settings.dspAudioScope
+            switch currentMode {
             case .systemWide:
                 let excluded = self.findExcludedSystemAudioProcesses()
                 self.startTapPipeline(mode: .systemWide, processObjects: excluded)
             case .selectedApps:
-                let targets = self.findSelectedAudioProcesses()
+                let targets = self.findSelectedAudioProcessesDetailed().map(\.objID)
                 guard !targets.isEmpty else {
                     self.status = .waitingForPlayback
                     return
@@ -2494,10 +2979,9 @@ final class NativeAudioDSPService: ObservableObject {
         }
     }
 
-    private func reconcilePipeline() {
+    private func reconcilePipeline(forceMembershipSync: Bool = false) {
         guard needsDSP else {
-            safeRestartTask?.cancel()
-            safeRestartTask = nil
+            cancelPendingRestart()
             emptyProcessTeardownTask?.cancel()
             emptyProcessTeardownTask = nil
             teardownTapPipeline()
@@ -2507,8 +2991,7 @@ final class NativeAudioDSPService: ObservableObject {
 
         // Wait until the user explicitly approves via our Permissions screen before triggering macOS's TCC popup.
         guard settings.audioCapturePermissionConfirmed else {
-            safeRestartTask?.cancel()
-            safeRestartTask = nil
+            cancelPendingRestart()
             emptyProcessTeardownTask?.cancel()
             emptyProcessTeardownTask = nil
             teardownTapPipeline()
@@ -2534,13 +3017,13 @@ final class NativeAudioDSPService: ObservableObject {
             if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) {
                 scheduleSafeTapRestart(delayMs: 120)
             } else {
-                safeRestartTask?.cancel()
-                safeRestartTask = nil
+                cancelPendingRestart()
                 startTapPipeline(mode: .systemWide, processObjects: excluded)
             }
 
         case .selectedApps:
-            let targetProcesses = findSelectedAudioProcesses()
+            let detailed = findSelectedAudioProcessesDetailed()
+            let targetProcesses = detailed.map(\.objID)
             guard !targetProcesses.isEmpty else {
                 // Debounce teardown so brief HAL resets during track switches never drop the tap
                 if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) {
@@ -2549,7 +3032,7 @@ final class NativeAudioDSPService: ObservableObject {
                             try? await Task.sleep(nanoseconds: 1_500_000_000)
                             guard !Task.isCancelled, let self = self else { return }
                             self.emptyProcessTeardownTask = nil
-                            if self.settings.dspAudioScope == .selectedApps && self.findSelectedAudioProcesses().isEmpty {
+                            if self.settings.dspAudioScope == .selectedApps && self.findSelectedAudioProcessesDetailed().isEmpty {
                                 self.teardownTapPipeline()
                                 self.status = .waitingForPlayback
                             }
@@ -2565,18 +3048,24 @@ final class NativeAudioDSPService: ObservableObject {
             emptyProcessTeardownTask = nil
 
             let targetSet = Set(targetProcesses)
-            if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown)
-                && activeTapMode == .selectedApps
-                && targetSet == tappedProcessObjects {
-                pushDSPParameters()
-                return
+            if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) && activeTapMode == .selectedApps {
+                if targetSet == tappedProcessObjects {
+                    pushDSPParameters()
+                    return
+                }
+                // Only rebuild a live Process Tap when membership sync is explicitly requested
+                // (e.g. tab switch) or a genuinely new *actively playing* process appears.
+                let newActive = detailed.filter { $0.isRunningOutput && !tappedProcessObjects.contains($0.objID) }
+                if !forceMembershipSync && newActive.isEmpty {
+                    pushDSPParameters()
+                    return
+                }
             }
 
             if aggregateDeviceID != AudioObjectID(kAudioObjectUnknown) {
                 scheduleSafeTapRestart(delayMs: 120)
             } else {
-                safeRestartTask?.cancel()
-                safeRestartTask = nil
+                cancelPendingRestart()
                 startTapPipeline(mode: .selectedApps, processObjects: targetProcesses)
             }
         }
@@ -2698,35 +3187,45 @@ final class NativeAudioDSPService: ObservableObject {
         return false
     }
 
-    private func findSelectedAudioProcesses() -> [AudioObjectID] {
+    private func findSelectedAudioProcessesDetailed() -> [(objID: AudioObjectID, bundleID: String, isRunningOutput: Bool)] {
         let myPID = getpid()
+        let activeSource = settings.activeMusicSource
         let customIDs = Set(settings.customAudioApps.map(\.bundleID))
         var respCache: [pid_t: String] = [:]
-        var matched: [AudioObjectID] = []
+        var matched: [(AudioObjectID, String, Bool)] = []
 
         for entry in allCoreAudioProcessObjects() {
             if entry.pid == myPID { continue }
 
-            // 1. Built-in 4-App Music Hub (YouTube Music WebKit + Spotify + Apple Music + TIDAL)
+            // 1. Built-in 4-App Music Hub: only include the currently active tab (pre-armed for instant Play)
+            //    or a hub process actively outputting audio (`isRunningOutput`). Idle background music apps
+            //    are excluded so CATapDescription(stereoMixdownOfProcesses:) never sums/interferes with them.
             if entry.bundleID == "com.apple.WebKit.GPU" || entry.bundleID == "com.apple.WebKit.WebContent" {
-                if let fn = responsiblePidFn, fn(entry.pid) == myPID {
-                    matched.append(entry.objID)
+                if (activeSource == .youtubeMusic || entry.isRunningOutput),
+                   let fn = responsiblePidFn, fn(entry.pid) == myPID {
+                    matched.append((entry.objID, entry.bundleID, entry.isRunningOutput))
                     continue
                 }
             } else if entry.bundleID == "com.spotify.client" || entry.bundleID.hasPrefix("com.spotify.client.") {
-                matched.append(entry.objID)
+                if activeSource == .spotify || entry.isRunningOutput {
+                    matched.append((entry.objID, entry.bundleID, entry.isRunningOutput))
+                }
                 continue
             } else if entry.bundleID == "com.apple.Music" || entry.bundleID == "com.apple.iTunes" {
-                matched.append(entry.objID)
+                if activeSource == .appleMusic || entry.isRunningOutput {
+                    matched.append((entry.objID, entry.bundleID, entry.isRunningOutput))
+                }
                 continue
             } else if entry.bundleID == "com.tidal.desktop" || entry.bundleID.hasPrefix("com.tidal.desktop.") {
-                matched.append(entry.objID)
+                if activeSource == .tidal || entry.isRunningOutput {
+                    matched.append((entry.objID, entry.bundleID, entry.isRunningOutput))
+                }
                 continue
             }
 
             // 2. User-selected Custom Apps (including Safari/Chrome/Arc/TIDAL/Discord helper processes)
             if processMatchesBundleIDs(pid: entry.pid, bundleID: entry.bundleID, targetBundleIDs: customIDs, respCache: &respCache) {
-                matched.append(entry.objID)
+                matched.append((entry.objID, entry.bundleID, entry.isRunningOutput))
             }
         }
 
@@ -2973,6 +3472,55 @@ final class NativeAudioDSPService: ObservableObject {
         return 48_000
     }
 
+    private func isBluetoothDevice(_ deviceID: AudioDeviceID) -> Bool {
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &transport) == noErr else {
+            return false
+        }
+        return transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    /// Requests a larger IO buffer on Bluetooth outputs to reduce CoreAudio Process Tap dropouts
+    /// (especially when macOS Spatialize Stereo / Head Tracking is active).
+    private func setPreferredBufferFrameSize(_ targetFrames: UInt32, on deviceID: AudioDeviceID) {
+        var rangeAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSizeRange,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var range = AudioValueRange()
+        var rangeSize = UInt32(MemoryLayout<AudioValueRange>.size)
+        var clamped = targetFrames
+        if AudioObjectGetPropertyData(deviceID, &rangeAddr, 0, nil, &rangeSize, &range) == noErr,
+           range.mMaximum >= range.mMinimum, range.mMinimum > 0 {
+            clamped = UInt32(max(range.mMinimum, min(range.mMaximum, Double(targetFrames))))
+        }
+
+        var bufAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var isSettable: DarwinBoolean = false
+        guard AudioObjectIsPropertySettable(deviceID, &bufAddr, &isSettable) == noErr,
+              isSettable.boolValue else { return }
+        _ = AudioObjectSetPropertyData(
+            deviceID,
+            &bufAddr,
+            0,
+            nil,
+            UInt32(MemoryLayout<UInt32>.size),
+            &clamped
+        )
+    }
+
     /// Selects the exact matching sample rate when supported by the DAC, otherwise falls back
     /// to the closest supported rate in the same integer family (e.g. 44.1→88.2 before 96) or overall nearest.
     nonisolated static func nearestSupportedSampleRate(
@@ -3070,6 +3618,10 @@ final class NativeAudioDSPService: ObservableObject {
     // MARK: - Tap + Aggregate Device Lifecycle
 
     private func startTapPipeline(mode: DSPAudioScope, processObjects: [AudioObjectID]) {
+        guard aggregateDeviceID == AudioObjectID(kAudioObjectUnknown),
+              tapID == AudioObjectID(kAudioObjectUnknown) else {
+            return
+        }
         guard #available(macOS 14.2, *) else {
             status = .error("Requires macOS 14.2 or newer")
             return
@@ -3097,6 +3649,24 @@ final class NativeAudioDSPService: ObservableObject {
             handleTransientStartFailure("Process tap failed (\(tapStatus))")
             return
         }
+        // Validate Process Tap ASBD before assuming stereo Float32 layout in the IOProc.
+        var fmtAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioTapPropertyFormat,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var tapASBD = AudioStreamBasicDescription()
+        var fmtSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        if AudioObjectGetPropertyData(newTapID, &fmtAddr, 0, nil, &fmtSize, &tapASBD) == noErr {
+            let isFloat32 = (tapASBD.mFormatID == kAudioFormatLinearPCM)
+                && ((tapASBD.mFormatFlags & kAudioFormatFlagIsFloat) != 0)
+                && (tapASBD.mBitsPerChannel == 32)
+            guard isFloat32, tapASBD.mChannelsPerFrame >= 1, tapASBD.mSampleRate >= 8_000 else {
+                AudioHardwareDestroyProcessTap(newTapID)
+                handleTransientStartFailure("Unsupported tap audio format")
+                return
+            }
+        }
         self.tapID = newTapID
         self.activeTapMode = mode
         self.tappedProcessObjects = Set(processObjects)
@@ -3120,7 +3690,7 @@ final class NativeAudioDSPService: ObservableObject {
             kAudioAggregateDeviceTapListKey: [
                 [
                     kAudioSubTapUIDKey: tapUUID,
-                    // Tap shares the exact HAL clock of outInfo.uid; disabling redundant drift-SRC prevents crackling on 44.1kHz Apple Music streams
+                    // Tap shares the exact HAL clock of outInfo.uid; disabling redundant drift-SRC prevents crackling
                     kAudioSubTapDriftCompensationKey: false
                 ]
             ]
@@ -3133,6 +3703,14 @@ final class NativeAudioDSPService: ObservableObject {
             return
         }
         self.aggregateDeviceID = newAggID
+
+        // Give Bluetooth outputs extra IO buffer headroom (1024 frames ≈ 21 ms @ 48 kHz)
+        // to minimize CoreAudio Process Tap dropouts on track starts and head-tracked links.
+        let isBT = isBluetoothDevice(outInfo.id)
+        self.isBluetoothOutputActive = isBT
+        if isBT {
+            setPreferredBufferFrameSize(1024, on: newAggID)
+        }
 
         currentSampleRate = nominalSampleRate(of: newAggID)
         kernel.resetStates()
@@ -3231,7 +3809,9 @@ final class NativeAudioDSPService: ObservableObject {
                 Task { @MainActor in self?.pollMetersAndFFT(intervalSeconds: interval) }
             }
             meterTimer?.tolerance = 0.015
-        } else if (!hasVerifiedSignalOnce || settings.skipSilenceEnabled || settings.activeMusicSource != .youtubeMusic) && playbackState.isPlaying {
+        } else if playbackState.isPlaying {
+            // Keep a lightweight 0.5s watchdog active for every playing source (including YouTube Music)
+            // so a dead/stale Process Tap can always self-heal even when visualizers & skip-silence are off.
             meterTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollMetersAndFFT(intervalSeconds: 0.5) }
             }
@@ -3299,13 +3879,21 @@ final class NativeAudioDSPService: ObservableObject {
                 }
             }
 
-            if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || settings.showSpectrumAnalyzer),
+            if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || isScopeVisible || settings.showSpectrumAnalyzer),
                activeKernel.snapshotFFTSamples(into: &fftScratchBuffer) {
                 let fftSR = (settings.activeMusicSource == .localFiles && directKernel != nil) ? directKernelSampleRate : currentSampleRate
                 let bands = spectrumAnalyzer.computeBands(samples: fftScratchBuffer, sampleRate: fftSR)
                 let hasEnergy = bands.contains(where: { $0 > 0.002 })
                 if hasEnergy {
                     meter.spectrumBins = bands
+                    if isScopeVisible {
+                        var rows = meter.waterfallRows
+                        rows.append(bands)
+                        if rows.count > DSPMeterState.maxWaterfallRows {
+                            rows.removeFirst(rows.count - DSPMeterState.maxWaterfallRows)
+                        }
+                        meter.waterfallRows = rows
+                    }
                     if isMeteringVisible && settings.showSpectrumPeakHold {
                         var changed = false
                         for i in 0..<bands.count {
@@ -3336,6 +3924,11 @@ final class NativeAudioDSPService: ObservableObject {
                         meter.preSpectrumBins = DSPMeterState.emptySpectrum
                     }
                 }
+            }
+            if isScopeVisible,
+               activeKernel.snapshotScopeSamples(intoL: &scopeScratchL, intoR: &scopeScratchR) {
+                meter.scopeL = scopeScratchL
+                meter.scopeR = scopeScratchR
             }
         }
 
@@ -3373,11 +3966,16 @@ final class NativeAudioDSPService: ObservableObject {
 
         if playbackState.isPlaying && !playbackState.isMuted && playbackState.volume > 5 {
             if peaks.inL < 0.00005 && peaks.inR < 0.00005 {
+                let dur = playbackState.duration
+                let pos = playbackState.currentTime
+                // Skip auto-heal only during natural track-end fade-outs; never block healing at song start
+                // so a stale/dead tap after switching YouTube Music tracks recovers fast instead of staying silent.
+                let inOutroFade = dur > 10.0 && pos >= dur - 4.0
                 silentTicksWhilePlaying += 1
-                // Auto-heal tap if HAL stream started/restarted silently after switching apps or tracks
-                if hasVerifiedSignalOnce || sourceSwitchHealAttempts < 2 {
+                if !inOutroFade && (hasVerifiedSignalOnce || sourceSwitchHealAttempts < 2) {
                     externalTrackSilentTicks += 1
-                    if Double(externalTrackSilentTicks) * intervalSeconds >= 1.2 {
+                    let healThreshold: Double = hasVerifiedSignalOnce ? 2.5 : 1.8
+                    if Double(externalTrackSilentTicks) * intervalSeconds >= healThreshold {
                         externalTrackSilentTicks = 0
                         silentTicksWhilePlaying = 0
                         if !hasVerifiedSignalOnce {
@@ -3386,7 +3984,7 @@ final class NativeAudioDSPService: ObservableObject {
                         scheduleSafeTapRestart(delayMs: 120)
                         return
                     }
-                } else if Double(silentTicksWhilePlaying) * intervalSeconds >= 2.5 {
+                } else if !hasVerifiedSignalOnce && Double(silentTicksWhilePlaying) * intervalSeconds >= 3.0 {
                     status = .permissionRequired
                 }
             } else {
@@ -3397,9 +3995,6 @@ final class NativeAudioDSPService: ObservableObject {
                 if case .permissionRequired = status {
                     let outName = defaultOutputDeviceInfo()?.name ?? "Output"
                     status = .active(sampleRate: Int(round(currentSampleRate)), outputName: outName)
-                }
-                if !anyVisualizerVisible && !settings.skipSilenceEnabled && settings.activeMusicSource == .youtubeMusic {
-                    updateMeterTimerSchedule()
                 }
             }
         } else {
@@ -3428,6 +4023,7 @@ final class NativeAudioDSPService: ObservableObject {
                     let changed = (!oldUID.isEmpty && newInfo.uid != oldUID)
                     self.currentOutputDeviceUID = newInfo.uid
                     self.currentOutputDeviceName = newInfo.name
+                    self.isBluetoothOutputActive = self.isBluetoothDevice(newInfo.id)
                     if changed {
                         self.onOutputDeviceChanged?(oldUID, newInfo.uid, newInfo.name)
                     }
@@ -3476,7 +4072,8 @@ final class NativeAudioDSPService: ObservableObject {
                 }
                 self.processListDebounceTask?.cancel()
                 self.processListDebounceTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    // Debounce briefly (300ms) so track-switch churn settles without leaving new streams silent
+                    try? await Task.sleep(nanoseconds: 300_000_000)
                     guard !Task.isCancelled, let self = self, self.needsDSP else { return }
                     self.reconcilePipeline()
                 }

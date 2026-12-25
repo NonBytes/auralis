@@ -474,3 +474,235 @@ final class FIRConvolutionEngine: @unchecked Sendable {
         vDSP_fft_zrip(setup, &split, 1, Self.log2N, FFTDirection(FFT_FORWARD))
     }
 }
+
+// MARK: - Linear-Phase FIR .wav Exporter (Active PEQ + MSEB + ISO 226 + Tone + AA LPF)
+
+struct LinearPhaseFIRExportConfig: Equatable, Sendable {
+    var sampleRate: Double = 48_000
+    var tapCount: Int = 4096 // 4096 or 8192
+    var includeMSEB: Bool = true
+    var includeISO226: Bool = true
+    var includeToneAndAA: Bool = true
+}
+
+enum LinearPhaseFIRExporter {
+    static let supportedSampleRates: [Double] = [44_100, 48_000, 96_000]
+    static let supportedTapCounts: [Int] = [4096, 8192]
+
+    /// Generates stereo zero-phase-derived (centered) Blackman-Harris windowed Linear-Phase FIR taps
+    /// matching the combined magnitude response of the active PEQ profile and optional DSP stages.
+    static func synthesizeStereoIR(
+        profile: PEQProfile,
+        peqEnabled: Bool,
+        msebEnabled: Bool,
+        msebSettings: MSEBSettings,
+        iso226Enabled: Bool,
+        iso226LevelPhon: Double,
+        toneBassDB: Double,
+        toneTrebleDB: Double,
+        aaFilterMode: AntialiasingFilterMode,
+        config: LinearPhaseFIRExportConfig
+    ) -> (left: [Float], right: [Float]) {
+        let tapCount = config.tapCount >= 8192 ? 8192 : 4096
+        let halfN = tapCount / 2
+        let log2N = vDSP_Length(tapCount == 8192 ? 13 : 12)
+        let sr = max(8_000, config.sampleRate)
+
+        var stagesL: [BiquadCoefficients] = []
+        var stagesR: [BiquadCoefficients] = []
+        var globalPreampDB: Double = 0.0
+
+        if peqEnabled {
+            globalPreampDB += profile.preamp
+            for band in profile.bands where band.enabled {
+                let c = BiquadCoefficients.compute(band: band, sampleRate: sr)
+                let count = band.stageCount
+                for _ in 0..<count {
+                    switch band.channel {
+                    case .stereo, .mid:
+                        stagesL.append(c)
+                        stagesR.append(c)
+                    case .left:
+                        stagesL.append(c)
+                    case .right:
+                        stagesR.append(c)
+                    case .side:
+                        break
+                    }
+                }
+            }
+        }
+
+        if config.includeMSEB && msebEnabled && !msebSettings.isNeutral {
+            let compiled = msebSettings.compile(sampleRate: sr)
+            stagesL.append(contentsOf: compiled.stages)
+            stagesR.append(contentsOf: compiled.stages)
+            globalPreampDB += 20.0 * log10(max(compiled.preampLinear, 1e-6))
+        }
+
+        if config.includeISO226 && iso226Enabled {
+            let iso = ISO226LoudnessContour.compile(levelPhon: iso226LevelPhon, sampleRate: sr)
+            stagesL.append(contentsOf: iso.stages)
+            stagesR.append(contentsOf: iso.stages)
+            globalPreampDB += 20.0 * log10(max(iso.preampLinear, 1e-6))
+        }
+
+        if config.includeToneAndAA {
+            if abs(toneBassDB) > 0.05 {
+                let c = BiquadCoefficients.compute(band: PEQBand(type: .lowShelf, frequency: 105, gain: toneBassDB, q: 0.71), sampleRate: sr)
+                stagesL.append(c)
+                stagesR.append(c)
+            }
+            if abs(toneTrebleDB) > 0.05 {
+                let c = BiquadCoefficients.compute(band: PEQBand(type: .highShelf, frequency: 8500, gain: toneTrebleDB, q: 0.71), sampleRate: sr)
+                stagesL.append(c)
+                stagesR.append(c)
+            }
+            let aaStages = aaFilterMode.biquadStages(sampleRate: sr)
+            stagesL.append(contentsOf: aaStages)
+            stagesR.append(contentsOf: aaStages)
+        }
+
+        let magAtBin: ([BiquadCoefficients], Int) -> Float = { stages, k in
+            let omega = (2.0 * Double.pi * Double(k)) / Double(tapCount)
+            let cos1 = cos(-omega), sin1 = sin(-omega)
+            let cos2 = cos(-2.0 * omega), sin2 = sin(-2.0 * omega)
+            var db = globalPreampDB
+            for c in stages {
+                db += c.magnitudeDB(cos1: cos1, sin1: sin1, cos2: cos2, sin2: sin2)
+            }
+            let clampedDB = min(max(db, -60.0), 24.0)
+            return Float(pow(10.0, clampedDB / 20.0))
+        }
+
+        // Precompute 4-term Blackman-Harris window (sidelobes < -92 dB)
+        var window = [Float](repeating: 0, count: tapCount)
+        let denom = Double(max(1, tapCount - 1))
+        for n in 0..<tapCount {
+            let x = (2.0 * Double.pi * Double(n)) / denom
+            let w = 0.35875 - 0.48829 * cos(x) + 0.14128 * cos(2.0 * x) - 0.01168 * cos(3.0 * x)
+            window[n] = Float(w)
+        }
+
+        guard let fftSetup = vDSP_create_fftsetup(log2N, FFTRadix(kFFTRadix2)) else {
+            return ([Float](repeating: 0, count: tapCount), [Float](repeating: 0, count: tapCount))
+        }
+        defer { vDSP_destroy_fftsetup(fftSetup) }
+
+        func buildChannel(_ stages: [BiquadCoefficients]) -> [Float] {
+            var real = [Float](repeating: 0, count: halfN)
+            var imag = [Float](repeating: 0, count: halfN)
+
+            // vDSP packed format: DC in real[0], Nyquist in imag[0]
+            real[0] = magAtBin(stages, 0)
+            imag[0] = magAtBin(stages, halfN)
+            for k in 1..<halfN {
+                real[k] = magAtBin(stages, k)
+                imag[k] = 0
+            }
+
+            var time = [Float](repeating: 0, count: tapCount)
+            real.withUnsafeMutableBufferPointer { rBuf in
+                imag.withUnsafeMutableBufferPointer { iBuf in
+                    var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                    vDSP_fft_zrip(fftSetup, &split, 1, log2N, FFTDirection(FFT_INVERSE))
+                    time.withUnsafeMutableBytes { rawBytes in
+                        let cPtr = rawBytes.bindMemory(to: DSPComplex.self).baseAddress!
+                        vDSP_ztoc(&split, 1, cPtr, 2, vDSP_Length(halfN))
+                    }
+                }
+            }
+
+            // vDSP_fft_zrip inverse scaling for a hand-packed unit real spectrum is 1 / N
+            let invScale = Float(1.0 / Double(tapCount))
+            var out = [Float](repeating: 0, count: tapCount)
+            for n in 0..<tapCount {
+                let srcIdx = (n + halfN) % tapCount
+                out[n] = time[srcIdx] * invScale * window[n]
+            }
+            return out
+        }
+
+        var left = buildChannel(stagesL)
+        var right = (stagesL == stagesR) ? left : buildChannel(stagesR)
+
+        // Safety clamp strictly if any peak exceeds 0.99 FS (preserving exact L/R balance)
+        var maxPeak: Float = 0
+        for i in 0..<tapCount {
+            let p = max(abs(left[i]), abs(right[i]))
+            if p > maxPeak { maxPeak = p }
+        }
+        if maxPeak > 0.99 {
+            let norm = 0.99 / maxPeak
+            for i in 0..<tapCount {
+                left[i] *= norm
+                right[i] *= norm
+            }
+        }
+        return (left, right)
+    }
+
+    /// Writes synthesized stereo Linear-Phase FIR taps to a 32-bit float `.wav` file atomically.
+    @discardableResult
+    static func exportWAV(
+        to destinationURL: URL,
+        profile: PEQProfile,
+        peqEnabled: Bool,
+        msebEnabled: Bool,
+        msebSettings: MSEBSettings,
+        iso226Enabled: Bool,
+        iso226LevelPhon: Double,
+        toneBassDB: Double,
+        toneTrebleDB: Double,
+        aaFilterMode: AntialiasingFilterMode,
+        config: LinearPhaseFIRExportConfig
+    ) throws -> Int {
+        let (left, right) = synthesizeStereoIR(
+            profile: profile,
+            peqEnabled: peqEnabled,
+            msebEnabled: msebEnabled,
+            msebSettings: msebSettings,
+            iso226Enabled: iso226Enabled,
+            iso226LevelPhon: iso226LevelPhon,
+            toneBassDB: toneBassDB,
+            toneTrebleDB: toneTrebleDB,
+            aaFilterMode: aaFilterMode,
+            config: config
+        )
+        let tapCount = left.count
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: config.sampleRate, channels: 2, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(tapCount)),
+              let ch0 = buffer.floatChannelData?[0],
+              let ch1 = buffer.floatChannelData?[1] else {
+            throw NSError(domain: "AuralisFIRExport", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create WAV audio buffer"])
+        }
+        buffer.frameLength = AVAudioFrameCount(tapCount)
+        left.withUnsafeBufferPointer { ch0.update(from: $0.baseAddress!, count: tapCount) }
+        right.withUnsafeBufferPointer { ch1.update(from: $0.baseAddress!, count: tapCount) }
+
+        let tmpURL = destinationURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(destinationURL.lastPathComponent).tmp-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: config.sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        do {
+            let file = try AVAudioFile(forWriting: tmpURL, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            _ = try fm.replaceItemAt(destinationURL, withItemAt: tmpURL, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: tmpURL, to: destinationURL)
+        }
+        return tapCount
+    }
+}

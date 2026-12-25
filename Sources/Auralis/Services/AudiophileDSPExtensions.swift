@@ -673,3 +673,264 @@ extension ReplayGainTags {
             || data.range(of: Data("MQA_ENCODER".utf8)) != nil
     }
 }
+
+// MARK: - Adjustable True-Peak Limiter Ceiling
+
+enum LimiterCeilingMode: String, Codable, CaseIterable, Identifiable {
+    case db01 = "-0.1"
+    case db05 = "-0.5"
+    case db10 = "-1.0"
+    case db20 = "-2.0"
+
+    var id: String { rawValue }
+
+    var label: String { "\(rawValue)" }
+
+    var fullLabel: String { "\(rawValue) dBTP" }
+
+    var ceilingDB: Double {
+        switch self {
+        case .db01: return -0.1
+        case .db05: return -0.5
+        case .db10: return -1.0
+        case .db20: return -2.0
+        }
+    }
+
+    var linearCeiling: Double {
+        pow(10.0, ceilingDB / 20.0)
+    }
+
+    var description: String {
+        switch self {
+        case .db01: return "Maximum loudness (-0.1 dBTP) for well-mastered lossless tracks"
+        case .db05: return "Balanced default safety ceiling (-0.5 dBTP)"
+        case .db10: return "Recommended for Bluetooth AAC / AirPods Max & hot masters (-1.0 dBTP)"
+        case .db20: return "Extra inter-sample headroom for lossy transcodes (-2.0 dBTP)"
+        }
+    }
+}
+
+// MARK: - ISO 226 (Fletcher-Munson) Equal-Loudness Contour Compensation
+
+enum ISO226LoudnessContour {
+    static let referencePhon: Double = 83.0
+    static let minPhon: Double = 45.0
+    static let maxPhon: Double = 83.0
+
+    /// Compiles ISO 226:2003-inspired low-volume equal-loudness compensation into 64-bit biquad stages
+    /// plus conservative anti-clip preamp trim. At 83 phon (reference level) it returns flat/bypass.
+    static func compile(levelPhon: Double, sampleRate: Double) -> (stages: [BiquadCoefficients], preampLinear: Double) {
+        let clamped = min(max(levelPhon.isFinite ? levelPhon : referencePhon, minPhon), maxPhon)
+        let attenuation = referencePhon - clamped // 0 dB at 83 phon ... 38 dB quieter at 45 phon
+        guard attenuation > 0.5 else { return ([], 1.0) }
+
+        let sr = max(sampleRate, 8_000)
+        // Perceptual curves scaled cleanly across 0...1 (0 = 83 phon reference, 1 = 45 phon late-night whisper)
+        let t = attenuation / (referencePhon - minPhon)
+        // ISO 226 shows sub-bass sensitivity drops sharply at low SPL (~+10.5 dB low shelf @ 85 Hz)
+        // and high-frequency sensitivity drops modestly (~+4.2 dB high shelf @ 10.5 kHz) with a gentle
+        // 3.5 kHz ear-canal dip avoidance so vocals never turn harsh.
+        let subBassGainDB = min(11.0, t * 10.5)
+        let midBassGainDB = min(4.0, t * 3.2)
+        let airGainDB = min(4.5, t * 4.0)
+
+        var stages: [BiquadCoefficients] = []
+        let subBand = PEQBand(enabled: true, type: .lowShelf, frequency: min(82.0, sr * 0.45), gain: subBassGainDB, q: 0.68)
+        stages.append(BiquadCoefficients.compute(band: subBand, sampleRate: sr))
+
+        if midBassGainDB > 0.15 {
+            let mbBand = PEQBand(enabled: true, type: .peaking, frequency: min(175.0, sr * 0.45), gain: midBassGainDB, q: 0.72)
+            stages.append(BiquadCoefficients.compute(band: mbBand, sampleRate: sr))
+        }
+        if airGainDB > 0.15 {
+            let hfBand = PEQBand(enabled: true, type: .highShelf, frequency: min(10_500.0, sr * 0.46), gain: airGainDB, q: 0.65)
+            stages.append(BiquadCoefficients.compute(band: hfBand, sampleRate: sr))
+        }
+
+        // Conservative headroom trim keeps boosted quiet playback clean without tripping the limiter
+        let preampDB = -min((subBassGainDB + midBassGainDB * 0.45) * 0.65, 9.0)
+        return (stages, pow(10.0, preampDB / 20.0))
+    }
+}
+
+// MARK: - `.cue` Sheet Parser for Single-File Lossless Albums (FLAC / WAV / AIFF)
+
+struct CueSheetTrack: Equatable, Sendable {
+    var trackNumber: Int
+    var title: String
+    var performer: String
+    var album: String
+    var audioFileURL: URL
+    var startSeconds: Double
+    var endSeconds: Double? // nil means play until end of underlying audio file
+}
+
+enum CueSheetParser {
+    static let maxMinutes = 59_999 // ~1,000 hours; prevents Int overflow in mm * 60 + ss & CD-frame math
+
+    /// Converts `MM:SS:FF` (CD frames = 75 fps) into exact seconds with strict overflow bounds.
+    static func parseTimestamp(_ raw: String) -> Double? {
+        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+        guard parts.count == 3,
+              let mm = Int(parts[0]), mm >= 0, mm <= maxMinutes,
+              let ss = Int(parts[1]), ss >= 0, ss < 60,
+              let ff = Int(parts[2]), ff >= 0, ff < 75 else {
+            return nil
+        }
+        let whole = mm.multipliedReportingOverflow(by: 60)
+        guard !whole.overflow else { return nil }
+        let totalSec = whole.partialValue.addingReportingOverflow(ss)
+        guard !totalSec.overflow else { return nil }
+        return Double(totalSec.partialValue) + Double(ff) / 75.0
+    }
+
+    /// Resolves a `.cue` FILE reference strictly within `baseDirectory`, resolving symlinks on every branch.
+    private static func resolveSafeAudioURL(_ rawFileName: String, baseDirectory: URL) -> URL? {
+        let cleanName = rawFileName.replacingOccurrences(of: "\\", with: "/")
+        guard !cleanName.isEmpty, !cleanName.contains("\0") else { return nil }
+        let baseStd = baseDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let basePrefix = baseStd.path.hasSuffix("/") ? baseStd.path : (baseStd.path + "/")
+
+        let candidate: URL
+        if cleanName.hasPrefix("/") {
+            let leaf = URL(fileURLWithPath: cleanName).lastPathComponent
+            guard !leaf.isEmpty, leaf != ".", leaf != ".." else { return nil }
+            candidate = baseStd.appendingPathComponent(leaf).standardizedFileURL.resolvingSymlinksInPath()
+        } else {
+            candidate = baseStd.appendingPathComponent(cleanName).standardizedFileURL.resolvingSymlinksInPath()
+        }
+        guard candidate.path.hasPrefix(basePrefix) else { return nil }
+        return candidate
+    }
+
+    /// Reads a `.cue` file safely (<= 2 MB regular file, UTF-8 with ISO-Latin-1 fallback).
+    static func readAndParse(from cueURL: URL) -> [CueSheetTrack] {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: cueURL.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let size = (attrs[.size] as? NSNumber)?.int64Value,
+              size > 0 && size <= 2 * 1024 * 1024,
+              let data = try? Data(contentsOf: cueURL) else {
+            return []
+        }
+        let text = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1)
+            ?? ""
+        return parse(text, baseDirectory: cueURL.deletingLastPathComponent())
+    }
+
+    /// Parses standard `.cue` sheet syntax including multi-FILE discs, quoted names, and INDEX 01 timestamps.
+    static func parse(_ content: String, baseDirectory: URL) -> [CueSheetTrack] {
+        var albumTitle = ""
+        var albumPerformer = ""
+        var currentFileURL: URL?
+
+        struct DraftTrack {
+            var number: Int
+            var title: String = ""
+            var performer: String = ""
+            var fileURL: URL
+            var startSeconds: Double?
+        }
+
+        var drafts: [DraftTrack] = []
+        var activeDraft: DraftTrack?
+
+        func flushDraft() {
+            guard let d = activeDraft else { return }
+            drafts.append(d)
+            activeDraft = nil
+        }
+
+        func unquote(_ s: String) -> String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.count >= 2, t.hasPrefix("\""), t.hasSuffix("\"") {
+                return String(t.dropFirst().dropLast())
+            }
+            return t
+        }
+
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let upper = line.uppercased()
+
+            if upper.hasPrefix("FILE ") {
+                flushDraft()
+                // Format: FILE "Album Image.flac" WAVE  (or unquoted filename)
+                let rest = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                let fileName: String
+                if rest.hasPrefix("\""), let endQ = rest.dropFirst().firstIndex(of: "\"") {
+                    fileName = String(rest[rest.index(after: rest.startIndex)..<endQ])
+                } else {
+                    fileName = String(rest.split(separator: " ").first ?? "")
+                }
+                if !fileName.isEmpty {
+                    currentFileURL = resolveSafeAudioURL(fileName, baseDirectory: baseDirectory)
+                }
+            } else if upper.hasPrefix("TRACK ") {
+                flushDraft()
+                let parts = line.split(whereSeparator: \.isWhitespace)
+                guard parts.count >= 3,
+                      parts[2].uppercased() == "AUDIO",
+                      let num = Int(parts[1]),
+                      let fileURL = currentFileURL else { continue }
+                activeDraft = DraftTrack(number: num, fileURL: fileURL)
+            } else if upper.hasPrefix("TITLE ") {
+                let value = unquote(String(line.dropFirst(6)))
+                if activeDraft != nil {
+                    activeDraft?.title = value
+                } else {
+                    albumTitle = value
+                }
+            } else if upper.hasPrefix("PERFORMER ") {
+                let value = unquote(String(line.dropFirst(10)))
+                if activeDraft != nil {
+                    activeDraft?.performer = value
+                } else {
+                    albumPerformer = value
+                }
+            } else if upper.hasPrefix("INDEX ") {
+                let parts = line.split(whereSeparator: \.isWhitespace)
+                guard parts.count >= 3, let ts = parseTimestamp(String(parts[2])) else { continue }
+                if parts[1] == "01" {
+                    activeDraft?.startSeconds = ts
+                } else if parts[1] == "00", activeDraft?.startSeconds == nil {
+                    activeDraft?.startSeconds = ts
+                }
+            }
+        }
+        flushDraft()
+
+        var results: [CueSheetTrack] = []
+        results.reserveCapacity(drafts.count)
+        for i in drafts.indices {
+            let d = drafts[i]
+            let rawStart = d.startSeconds ?? 0.0
+            guard rawStart.isFinite, rawStart >= 0.0 else { continue }
+            var end: Double? = nil
+            if i + 1 < drafts.count,
+               drafts[i + 1].fileURL == d.fileURL,
+               let nextStart = drafts[i + 1].startSeconds,
+               nextStart.isFinite,
+               nextStart > rawStart {
+                end = nextStart
+            }
+            let trackTitle = d.title.isEmpty ? "Track \(String(format: "%02d", d.number))" : d.title
+            let trackArtist = !d.performer.isEmpty ? d.performer : (!albumPerformer.isEmpty ? albumPerformer : "Unknown Artist")
+            results.append(
+                CueSheetTrack(
+                    trackNumber: d.number,
+                    title: trackTitle,
+                    performer: trackArtist,
+                    album: albumTitle,
+                    audioFileURL: d.fileURL,
+                    startSeconds: rawStart,
+                    endSeconds: end
+                )
+            )
+        }
+        return results
+    }
+}

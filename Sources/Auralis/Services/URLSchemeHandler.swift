@@ -15,6 +15,7 @@ enum AuralisURLCommand: Equatable {
     case nightMode(Bool?)
     case peqToggle
     case peqProfile(String)
+    case peqImportShare(String)
     case focusStart(minutes: Int)
     case focusStop
     case lyrics
@@ -86,6 +87,9 @@ enum AuralisURLParser {
             return .nightMode(parseBool(firstArg ?? query["enabled"]))
         case "peq", "eq":
             let sub = (firstArg ?? "").lowercased()
+            if let data = query["data"], !data.isEmpty {
+                return .peqImportShare(data)
+            }
             if sub == "profile", let name = query["name"], !name.isEmpty {
                 return .peqProfile(name)
             }

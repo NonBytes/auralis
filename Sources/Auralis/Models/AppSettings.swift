@@ -76,6 +76,18 @@ final class AppSettings: ObservableObject {
         static let msebSettings = "msebSettings"
         static let aaFilterMode = "aaFilterMode"
         static let dsdGainMode = "dsdGainMode"
+        static let limiterCeilingMode = "limiterCeilingMode"
+        static let iso226Enabled = "iso226Enabled"
+        static let iso226LevelPhon = "iso226LevelPhon"
+        static let deEsserAmount = "deEsserAmount"
+        static let subBassExciterAmount = "subBassExciterAmount"
+        static let tiltEQDB = "tiltEQDB"
+        static let imagerLowWidth = "imagerLowWidth"
+        static let imagerMidWidth = "imagerMidWidth"
+        static let imagerHighWidth = "imagerHighWidth"
+        static let transientAttack = "transientAttack"
+        static let transientSustain = "transientSustain"
+        static let loudnessTargetLUFS = "loudnessTargetLUFS"
         static let stereoWidth = "stereoWidth"
         static let tubeWarmth = "tubeWarmth"
         static let spatialAudioMode = "spatialAudioMode"
@@ -214,6 +226,18 @@ final class AppSettings: ObservableObject {
     }
     @Published var aaFilterMode: AntialiasingFilterMode { didSet { defaults.set(aaFilterMode.rawValue, forKey: Keys.aaFilterMode) } }
     @Published var dsdGainMode: DSDGainMode { didSet { defaults.set(dsdGainMode.rawValue, forKey: Keys.dsdGainMode) } }
+    @Published var limiterCeilingMode: LimiterCeilingMode { didSet { defaults.set(limiterCeilingMode.rawValue, forKey: Keys.limiterCeilingMode) } }
+    @Published var iso226Enabled: Bool { didSet { defaults.set(iso226Enabled, forKey: Keys.iso226Enabled) } }
+    @Published var iso226LevelPhon: Double { didSet { defaults.set(iso226LevelPhon, forKey: Keys.iso226LevelPhon) } }
+    @Published var deEsserAmount: Double { didSet { defaults.set(deEsserAmount, forKey: Keys.deEsserAmount) } }
+    @Published var subBassExciterAmount: Double { didSet { defaults.set(subBassExciterAmount, forKey: Keys.subBassExciterAmount) } }
+    @Published var tiltEQDB: Double { didSet { defaults.set(tiltEQDB, forKey: Keys.tiltEQDB) } }
+    @Published var imagerLowWidth: Double { didSet { defaults.set(imagerLowWidth, forKey: Keys.imagerLowWidth) } }
+    @Published var imagerMidWidth: Double { didSet { defaults.set(imagerMidWidth, forKey: Keys.imagerMidWidth) } }
+    @Published var imagerHighWidth: Double { didSet { defaults.set(imagerHighWidth, forKey: Keys.imagerHighWidth) } }
+    @Published var transientAttack: Double { didSet { defaults.set(transientAttack, forKey: Keys.transientAttack) } }
+    @Published var transientSustain: Double { didSet { defaults.set(transientSustain, forKey: Keys.transientSustain) } }
+    @Published var loudnessTargetLUFS: LoudnessTargetLUFS { didSet { defaults.set(loudnessTargetLUFS.rawValue, forKey: Keys.loudnessTargetLUFS) } }
     @Published var stereoWidth: Double { didSet { defaults.set(stereoWidth, forKey: Keys.stereoWidth) } }
     @Published var tubeWarmth: Double { didSet { defaults.set(tubeWarmth, forKey: Keys.tubeWarmth) } }
     @Published var spatialAudioMode: SpatialAudioMode { didSet { defaults.set(spatialAudioMode.rawValue, forKey: Keys.spatialAudioMode) } }
@@ -462,6 +486,18 @@ final class AppSettings: ObservableObject {
             Keys.msebEnabled: false,
             Keys.aaFilterMode: AntialiasingFilterMode.off.rawValue,
             Keys.dsdGainMode: DSDGainMode.db6.rawValue,
+            Keys.limiterCeilingMode: LimiterCeilingMode.db05.rawValue,
+            Keys.iso226Enabled: false,
+            Keys.iso226LevelPhon: 65.0,
+            Keys.deEsserAmount: 0.0,
+            Keys.subBassExciterAmount: 0.0,
+            Keys.tiltEQDB: 0.0,
+            Keys.imagerLowWidth: 1.0,
+            Keys.imagerMidWidth: 1.0,
+            Keys.imagerHighWidth: 1.0,
+            Keys.transientAttack: 0.0,
+            Keys.transientSustain: 0.0,
+            Keys.loudnessTargetLUFS: LoudnessTargetLUFS.db14.rawValue,
             Keys.stereoWidth: 1.0,
             Keys.tubeWarmth: 0.0,
             Keys.spatialAudioMode: SpatialAudioMode.off.rawValue,
@@ -569,6 +605,26 @@ final class AppSettings: ObservableObject {
         }
         self.aaFilterMode = AntialiasingFilterMode(rawValue: defaults.string(forKey: Keys.aaFilterMode) ?? "") ?? .off
         self.dsdGainMode = DSDGainMode(rawValue: defaults.string(forKey: Keys.dsdGainMode) ?? "") ?? .db6
+        self.limiterCeilingMode = LimiterCeilingMode(rawValue: defaults.string(forKey: Keys.limiterCeilingMode) ?? "") ?? .db05
+        self.iso226Enabled = defaults.bool(forKey: Keys.iso226Enabled)
+        let savedPhon = defaults.double(forKey: Keys.iso226LevelPhon)
+        self.iso226LevelPhon = savedPhon.isFinite ? min(max(savedPhon, ISO226LoudnessContour.minPhon), ISO226LoudnessContour.maxPhon) : 65.0
+        self.deEsserAmount = min(max(defaults.double(forKey: Keys.deEsserAmount), 0.0), 1.0)
+        self.subBassExciterAmount = min(max(defaults.double(forKey: Keys.subBassExciterAmount), 0.0), 1.0)
+        let savedTilt = defaults.double(forKey: Keys.tiltEQDB)
+        self.tiltEQDB = savedTilt.isFinite ? min(max(savedTilt, -6.0), 6.0) : 0.0
+        let imL = defaults.double(forKey: Keys.imagerLowWidth)
+        let imM = defaults.double(forKey: Keys.imagerMidWidth)
+        let imH = defaults.double(forKey: Keys.imagerHighWidth)
+        self.imagerLowWidth = (imL.isFinite && imL >= 0.0 && imL <= 2.0) ? imL : 1.0
+        self.imagerMidWidth = (imM.isFinite && imM >= 0.0 && imM <= 2.0) ? imM : 1.0
+        self.imagerHighWidth = (imH.isFinite && imH >= 0.0 && imH <= 2.0) ? imH : 1.0
+        let trAtk = defaults.double(forKey: Keys.transientAttack)
+        let trSus = defaults.double(forKey: Keys.transientSustain)
+        self.transientAttack = trAtk.isFinite ? min(max(trAtk, -1.0), 1.0) : 0.0
+        self.transientSustain = trSus.isFinite ? min(max(trSus, -1.0), 1.0) : 0.0
+        let lufsRaw = defaults.integer(forKey: Keys.loudnessTargetLUFS)
+        self.loudnessTargetLUFS = LoudnessTargetLUFS(rawValue: lufsRaw) ?? .db14
         let w = defaults.double(forKey: Keys.stereoWidth)
         self.stereoWidth = (w >= 0.5 && w <= 1.5) ? w : 1.0
         self.tubeWarmth = min(max(defaults.double(forKey: Keys.tubeWarmth), 0.0), 1.0)

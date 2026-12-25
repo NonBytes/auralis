@@ -623,15 +623,16 @@ final class ExternalPlayerBridge: ObservableObject {
         case .tidal:
             let wasPlaying = lastTidalIsPlaying || (cachedSnapshotBySource[.tidal]?["isPlaying"] as? Bool == true)
             markTidalPausedOptimistically()
-            // Never fire global `media-control pause` when TIDAL isn't actively playing;
-            // prefer active MediaRemote check, then targeted System Events Playback -> Pause.
-            guard wasPlaying else { return }
             let helper = tidalHelper
+            // Never trust a stale `wasPlaying == false` cache alone: verify live MediaRemote ownership
+            // so a background TIDAL stream cannot keep playing and sum into YouTube Music's mixdown tap.
             scriptQueue.async { [weak self] in
                 if let helper, TidalMediaBridge.isTidalActiveClient(helper: helper) {
                     TidalMediaBridge.sendCommand("pause", helper: helper, requireTidalActiveClient: false)
-                } else {
+                } else if wasPlaying {
                     _ = TidalMediaBridge.sendMenuBarCommand("pause")
+                } else {
+                    return
                 }
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 450_000_000)
