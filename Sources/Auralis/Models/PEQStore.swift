@@ -27,8 +27,26 @@ struct AppPEQBinding: Codable, Equatable, Identifiable {
 enum PEQSlot: String, CaseIterable, Identifiable {
     case a = "A"
     case b = "B"
+    case c = "C"
     var id: String { rawValue }
-    var other: PEQSlot { self == .a ? .b : .a }
+    var other: PEQSlot {
+        switch self {
+        case .a: return .b
+        case .b: return .c
+        case .c: return .a
+        }
+    }
+}
+
+struct PEQSnapshotEntry: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var label: String
+    var createdAt: Date = Date()
+    var isEnabled: Bool
+    var slotA: PEQProfile
+    var slotB: PEQProfile
+    var slotC: PEQProfile
+    var customProfiles: [PEQProfile]?
 }
 
 struct BulkImportResult {
@@ -46,6 +64,8 @@ final class PEQStore: ObservableObject {
         static let activeProfileID = "peq.activeProfileID"
         static let activeProfileSnapshot = "peq.activeProfileSnapshot"
         static let slotBSnapshot = "peq.slotBSnapshot"
+        static let slotCSnapshot = "peq.slotCSnapshot"
+        static let autoSnapshots = "peq.autoSnapshots"
         static let deviceBindings = "peq.deviceBindings"
         static let appBindings = "peq.appBindings"
     }
@@ -65,6 +85,8 @@ final class PEQStore: ObservableObject {
 
     @Published private(set) var canUndo: Bool = false
     @Published private(set) var canRedo: Bool = false
+    @Published private(set) var snapshots: [PEQSnapshotEntry] = []
+    private static let maxSnapshots = 10
     /// Active Solo Band audition ID (runtime only; never persisted).
     @Published var soloBandID: UUID? = nil
 
@@ -82,14 +104,15 @@ final class PEQStore: ObservableObject {
     @Published var activeSlot: PEQSlot = .a
     @Published var slotAProfile: PEQProfile
     @Published var slotBProfile: PEQProfile
+    @Published var slotCProfile: PEQProfile
 
     @Published var activeProfile: PEQProfile {
         didSet {
             if !isSwitchingSlot {
-                if activeSlot == .a {
-                    slotAProfile = activeProfile
-                } else {
-                    slotBProfile = activeProfile
+                switch activeSlot {
+                case .a: slotAProfile = activeProfile
+                case .b: slotBProfile = activeProfile
+                case .c: slotCProfile = activeProfile
                 }
             }
             scheduleSaveActiveSnapshot()
@@ -150,8 +173,17 @@ final class PEQStore: ObservableObject {
             loadedB = PEQProfile.builtInProfiles[1]
         }
 
+        let loadedC: PEQProfile
+        if let cData = defaults.data(forKey: Keys.slotCSnapshot),
+           let snapC = try? decoder.decode(PEQProfile.self, from: cData) {
+            loadedC = snapC
+        } else {
+            loadedC = PEQProfile.builtInProfiles.count > 2 ? PEQProfile.builtInProfiles[2] : PEQProfile.builtInProfiles[0]
+        }
+
         self.slotAProfile = loadedA
         self.slotBProfile = loadedB
+        self.slotCProfile = loadedC
         self.activeProfile = loadedA
 
         if let bindData = defaults.data(forKey: Keys.deviceBindings),
@@ -166,6 +198,11 @@ final class PEQStore: ObservableObject {
             self.appBindings = decoded
         } else {
             self.appBindings = [:]
+        }
+
+        if let snapHistoryData = defaults.data(forKey: Keys.autoSnapshots),
+           let decoded = try? decoder.decode([PEQSnapshotEntry].self, from: snapHistoryData) {
+            self.snapshots = decoded
         }
 
         // Self-heal orphaned custom active snapshot (e.g., if app terminated before debounced customProfiles save)
@@ -259,7 +296,7 @@ final class PEQStore: ObservableObject {
 
     // MARK: - Cached Curve Metrics (Equal-Loudness & Headroom)
 
-    private var cachedLoudnessKey: (a: PEQProfile, b: PEQProfile, cur: PEQProfile, sr: Int)?
+    private var cachedLoudnessKey: (a: PEQProfile, b: PEQProfile, c: PEQProfile, cur: PEQProfile, sr: Int)?
     private var cachedLoudnessTrim: Double = 0.0
     private var cachedOvershootKey: (cur: PEQProfile, sr: Int)?
     private var cachedOvershoot: Double = 0.0
@@ -276,33 +313,47 @@ final class PEQStore: ObservableObject {
         return val
     }
 
-    /// Returns cached gain trim (dB) so Slot A and Slot B play at matched perceived loudness.
+    /// Returns cached gain trim (dB) so Slots A, B, and C play at matched perceived loudness.
     func loudnessMatchTrimDB(sampleRate: Double = 48_000) -> Double {
         let srKey = Int(round(sampleRate))
         if let key = cachedLoudnessKey,
            key.sr == srKey,
            key.a == slotAProfile,
            key.b == slotBProfile,
+           key.c == slotCProfile,
            key.cur == activeProfile {
             return cachedLoudnessTrim
         }
-        let ref = min(slotAProfile.estimatedLoudnessDB(sampleRate: sampleRate),
-                      slotBProfile.estimatedLoudnessDB(sampleRate: sampleRate))
+        let ref = min(
+            slotAProfile.estimatedLoudnessDB(sampleRate: sampleRate),
+            min(
+                slotBProfile.estimatedLoudnessDB(sampleRate: sampleRate),
+                slotCProfile.estimatedLoudnessDB(sampleRate: sampleRate)
+            )
+        )
         let current = activeProfile.estimatedLoudnessDB(sampleRate: sampleRate)
         let delta = min(max(ref - current, -12.0), 6.0)
-        cachedLoudnessKey = (slotAProfile, slotBProfile, activeProfile, srKey)
+        cachedLoudnessKey = (slotAProfile, slotBProfile, slotCProfile, activeProfile, srKey)
         cachedLoudnessTrim = delta
         return delta
     }
 
-    // MARK: - A/B Profile Compare Slots
+    // MARK: - A/B/C Profile Compare Slots
+
+    func profile(for slot: PEQSlot) -> PEQProfile {
+        switch slot {
+        case .a: return slotAProfile
+        case .b: return slotBProfile
+        case .c: return slotCProfile
+        }
+    }
 
     func switchSlot(_ slot: PEQSlot) {
         guard slot != activeSlot else { return }
         clearSolo()
         isSwitchingSlot = true
         activeSlot = slot
-        activeProfile = (slot == .a) ? slotAProfile : slotBProfile
+        activeProfile = profile(for: slot)
         isSwitchingSlot = false
         clearUndoHistory()
     }
@@ -312,16 +363,16 @@ final class PEQStore: ObservableObject {
     }
 
     func copyActiveSlotToOther() {
-        if activeSlot == .a {
-            slotBProfile = activeProfile
-        } else {
-            slotAProfile = activeProfile
+        switch activeSlot.other {
+        case .a: slotAProfile = activeProfile
+        case .b: slotBProfile = activeProfile
+        case .c: slotCProfile = activeProfile
         }
         scheduleSaveActiveSnapshot()
     }
 
     var otherSlotProfileName: String {
-        activeSlot == .a ? slotBProfile.name : slotAProfile.name
+        profile(for: activeSlot.other).name
     }
 
     // MARK: - Per-Device Auto-PEQ Bindings
@@ -385,6 +436,7 @@ final class PEQStore: ObservableObject {
         if activeProfile.id == pid { return activeProfile.name }
         if slotAProfile.id == pid { return slotAProfile.name }
         if slotBProfile.id == pid { return slotBProfile.name }
+        if slotCProfile.id == pid { return slotCProfile.name }
         if let fb = fallbackName, !fb.isEmpty { return fb }
         return "Custom Profile"
     }
@@ -555,6 +607,7 @@ final class PEQStore: ObservableObject {
         if activeProfile.id == id { activeProfile.name = trimmed }
         if slotAProfile.id == id { slotAProfile.name = trimmed }
         if slotBProfile.id == id { slotBProfile.name = trimmed }
+        if slotCProfile.id == id { slotCProfile.name = trimmed }
         for (uid, var binding) in deviceBindings where binding.profileID == id {
             binding.profileName = trimmed
             deviceBindings[uid] = binding
@@ -710,20 +763,71 @@ final class PEQStore: ObservableObject {
         }
     }
 
+    // MARK: - PEQ Auto-Backup Snapshots (1-Click Rollback History)
+
+    func saveSnapshot(label: String, includeCustomProfiles: Bool = true) {
+        let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = PEQSnapshotEntry(
+            label: clean.isEmpty ? activeProfile.name : String(clean.prefix(48)),
+            createdAt: Date(),
+            isEnabled: isEnabled,
+            slotA: slotAProfile,
+            slotB: slotBProfile,
+            slotC: slotCProfile,
+            customProfiles: includeCustomProfiles ? customProfiles : nil
+        )
+        snapshots.insert(entry, at: 0)
+        if snapshots.count > Self.maxSnapshots {
+            snapshots.removeLast(snapshots.count - Self.maxSnapshots)
+        }
+        saveSnapshotsNow()
+    }
+
+    func restoreSnapshot(_ entry: PEQSnapshotEntry) {
+        saveSnapshot(label: "Before restore: \(entry.label)", includeCustomProfiles: false)
+        if let savedProfiles = entry.customProfiles {
+            isBulkUpdating = true
+            customProfiles = savedProfiles
+            isBulkUpdating = false
+            saveCustomProfilesNow()
+        }
+        isEnabled = entry.isEnabled
+        slotAProfile = entry.slotA
+        slotBProfile = entry.slotB
+        slotCProfile = entry.slotC
+        activeProfile = profile(for: activeSlot)
+        clearUndoHistory()
+        saveActiveSnapshotNow()
+    }
+
+    func deleteSnapshot(id: UUID) {
+        snapshots.removeAll { $0.id == id }
+        saveSnapshotsNow()
+    }
+
+    private func saveSnapshotsNow() {
+        if let data = try? encoder.encode(snapshots) {
+            defaults.set(data, forKey: Keys.autoSnapshots)
+        }
+    }
+
     func restoreFromBackup(
         isEnabled: Bool,
         customProfiles: [PEQProfile],
         slotA: PEQProfile,
         slotB: PEQProfile,
+        slotC: PEQProfile? = nil,
         bindings: [String: DevicePEQBinding],
         appBindings: [String: AppPEQBinding]? = nil
     ) {
+        saveSnapshot(label: "Before backup/sync restore", includeCustomProfiles: false)
         isBulkUpdating = true
         self.customProfiles = customProfiles
         isBulkUpdating = false
         self.isEnabled = isEnabled
         self.slotAProfile = slotA
         self.slotBProfile = slotB
+        if let slotC { self.slotCProfile = slotC }
         self.activeSlot = .a
         self.activeProfile = slotA
         self.deviceBindings = bindings
@@ -803,6 +907,9 @@ final class PEQStore: ObservableObject {
         }
         if let dataB = try? encoder.encode(slotBProfile) {
             defaults.set(dataB, forKey: Keys.slotBSnapshot)
+        }
+        if let dataC = try? encoder.encode(slotCProfile) {
+            defaults.set(dataC, forKey: Keys.slotCSnapshot)
         }
     }
 

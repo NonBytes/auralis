@@ -273,6 +273,43 @@ enum EBU128Scanner {
         var integratedLUFS: Double
         var truePeakLinear: Double
         var tags: ReplayGainTags
+        var blockLoudnesses: [Double]
+    }
+
+    /// Computes ITU-R BS.1770-4 two-stage gated integrated LUFS from 400 ms block mean-square energies.
+    static func gatedIntegratedLUFS(from blocks: [Double]) -> Double? {
+        guard !blocks.isEmpty else { return nil }
+        let absGatePower = pow(10.0, (-70.0 + 0.691) / 10.0)
+        let absPassed = blocks.filter { $0 >= absGatePower }
+        guard !absPassed.isEmpty else { return nil }
+        let avgAbs = absPassed.reduce(0, +) / Double(absPassed.count)
+        let relGatePower = avgAbs * pow(10.0, -10.0 / 10.0)
+        let finalBlocks = absPassed.filter { $0 >= relGatePower }
+        let chosen = finalBlocks.isEmpty ? absPassed : finalBlocks
+        let finalMean = chosen.reduce(0, +) / Double(max(1, chosen.count))
+        return -0.691 + 10.0 * log10(max(finalMean, 1e-12))
+    }
+
+    /// Computes album-wide ReplayGain / Peak across all scanned tracks belonging to one album.
+    static func computeAlbumReplayGain(results: [ScanResult], targetLUFS: Double = -18.0) -> (albumGainDB: Double, albumPeak: Double)? {
+        guard !results.isEmpty else { return nil }
+        var combined: [Double] = []
+        let totalCount = results.reduce(0) { $0 + $1.blockLoudnesses.count }
+        combined.reserveCapacity(min(totalCount, 360_000))
+        var maxPeak = 0.0
+        for r in results {
+            if r.truePeakLinear > maxPeak { maxPeak = r.truePeakLinear }
+            let room = 360_000 - combined.count
+            if room <= 0 { break }
+            if r.blockLoudnesses.count <= room {
+                combined.append(contentsOf: r.blockLoudnesses)
+            } else {
+                combined.append(contentsOf: r.blockLoudnesses.prefix(room))
+            }
+        }
+        guard let albumLUFS = gatedIntegratedLUFS(from: combined) else { return nil }
+        let gainDB = min(max(targetLUFS - albumLUFS, -24.0), 12.0)
+        return (round(gainDB * 100) / 100, round(maxPeak * 10_000) / 10_000)
     }
 
     /// Scans a local audio file off the main thread and computes real K-weighted integrated LUFS +
@@ -356,18 +393,7 @@ enum EBU128Scanner {
             if meanSq > 1e-10 { blockLoudnesses.append(meanSq) }
         }
 
-        guard !blockLoudnesses.isEmpty else { return nil }
-        // Absolute gate: -70 LUFS
-        let absGatePower = pow(10.0, (-70.0 + 0.691) / 10.0)
-        let absPassed = blockLoudnesses.filter { $0 >= absGatePower }
-        guard !absPassed.isEmpty else { return nil }
-        // Relative gate: -10 LU below ungated mean
-        let avgAbs = absPassed.reduce(0, +) / Double(absPassed.count)
-        let relGatePower = avgAbs * pow(10.0, -10.0 / 10.0)
-        let finalBlocks = absPassed.filter { $0 >= relGatePower }
-        let finalMean = (finalBlocks.isEmpty ? absPassed : finalBlocks).reduce(0, +) / Double(max(1, (finalBlocks.isEmpty ? absPassed : finalBlocks).count))
-
-        let integratedLUFS = -0.691 + 10.0 * log10(max(finalMean, 1e-12))
+        guard let integratedLUFS = gatedIntegratedLUFS(from: blockLoudnesses) else { return nil }
         let gainDB = min(max(targetLUFS - integratedLUFS, -24.0), 12.0)
         let tags = ReplayGainTags(
             trackGainDB: round(gainDB * 100) / 100,
@@ -375,7 +401,7 @@ enum EBU128Scanner {
             trackPeak: maxTruePeak > 0 ? round(maxTruePeak * 10_000) / 10_000 : nil,
             albumPeak: nil
         )
-        return ScanResult(integratedLUFS: integratedLUFS, truePeakLinear: maxTruePeak, tags: tags)
+        return ScanResult(integratedLUFS: integratedLUFS, truePeakLinear: maxTruePeak, tags: tags, blockLoudnesses: blockLoudnesses)
     }
 }
 
@@ -418,6 +444,25 @@ enum LocalArtworkFallback {
             kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelDimension)
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    /// Memory-only cache lookup for custom per-track cover images.
+    static func cachedCustomArtwork(path: String) -> NSImage? {
+        cache.object(forKey: ("custom:" + path) as NSString)
+    }
+
+    /// Cached, downsampled loader for custom per-track cover images.
+    static func loadCustomArtwork(path: String, maxPixelDimension: Int = 512) -> NSImage? {
+        let key = ("custom:" + path) as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+        guard let cg = loadBoundedCGImage(at: URL(fileURLWithPath: path), maxPixelDimension: maxPixelDimension) else {
+            return nil
+        }
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        cache.setObject(img, forKey: key, cost: max(1, cg.bytesPerRow * cg.height))
+        return img
     }
 
     /// Memory-only cache lookup (safe to call from SwiftUI `body` with zero disk I/O).

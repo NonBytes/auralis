@@ -11,6 +11,7 @@ struct FIRConvolutionSheetView: View {
 
     @State private var exportSampleRate: Double = 48_000
     @State private var exportTapCount: Int = 4096
+    @State private var exportPhaseMode: FIRPhaseMode = .linearPhase
     @State private var includeMSEB: Bool = true
     @State private var includeISO226: Bool = true
     @State private var includeToneAndAA: Bool = true
@@ -178,6 +179,20 @@ struct FIRConvolutionSheetView: View {
                             .frame(width: 112)
                         }
 
+                        HStack(spacing: 6) {
+                            Text("Phase")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            YTMSegmentedPill(
+                                items: FIRPhaseMode.allCases.map {
+                                    YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                                },
+                                selection: $exportPhaseMode,
+                                height: 22
+                            )
+                            .frame(width: 124)
+                        }
+
                         Spacer()
                     }
 
@@ -226,13 +241,15 @@ struct FIRConvolutionSheetView: View {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        panel.nameFieldStringValue = "Auralis-\(safeName.isEmpty ? "EQ" : safeName)-\(srLabel)-\(exportTapCount)taps.wav"
+        panel.nameFieldStringValue = "Auralis-\(safeName.isEmpty ? "EQ" : safeName)-\(srLabel)-\(exportTapCount)taps-\(exportPhaseMode.fileTag).wav"
         panel.prompt = "Export FIR"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
+        let phaseMode = exportPhaseMode
         let cfg = LinearPhaseFIRExportConfig(
             sampleRate: exportSampleRate,
             tapCount: exportTapCount,
+            phaseMode: phaseMode,
             includeMSEB: includeMSEB,
             includeISO226: includeISO226,
             includeToneAndAA: includeToneAndAA
@@ -246,7 +263,7 @@ struct FIRConvolutionSheetView: View {
         let bass = settings.toneBassDB
         let treble = settings.toneTrebleDB
         let aa = settings.aaFilterMode
-        exportStatus = "Exporting linear-phase FIR…"
+        exportStatus = "Exporting \(phaseMode.displayName) FIR…"
         Task {
             do {
                 let taps = try await Task.detached(priority: .userInitiated) {
@@ -264,7 +281,7 @@ struct FIRConvolutionSheetView: View {
                         config: cfg
                     )
                 }.value
-                exportStatus = "Exported \(taps)-tap linear-phase FIR to \(url.lastPathComponent)"
+                exportStatus = "Exported \(taps)-tap \(phaseMode.displayName) FIR to \(url.lastPathComponent)"
             } catch {
                 exportStatus = "Export failed: \(error.localizedDescription)"
             }

@@ -96,7 +96,7 @@ final class AppMenuBuilder {
         playbackMenu.addItem(.separator())
         playbackMenu.addItem(makeDelegateItem("Command Palette…", action: #selector(AppDelegate.menuToggleCommandPalette), key: "k", modifiers: [.command]))
         playbackMenu.addItem(makeDelegateItem("Audio & PEQ Studio…", action: #selector(AppDelegate.menuTogglePEQ), key: "e", modifiers: [.command, .shift]))
-        playbackMenu.addItem(makeDelegateItem("Swap PEQ Compare Slot (A ↔ B)", action: #selector(AppDelegate.menuSwapPEQSlot), key: "b", modifiers: [.command]))
+        playbackMenu.addItem(makeDelegateItem("Cycle PEQ Compare Slot (A → B → C)", action: #selector(AppDelegate.menuSwapPEQSlot), key: "b", modifiers: [.command]))
         playbackMenu.addItem(makeDelegateItem("Toggle Loudness Normalization", action: #selector(AppDelegate.menuToggleLoudness), key: "", modifiers: []))
         playbackMenu.addItem(makeDelegateItem("Reset Playback Speed (1.0x)", action: #selector(AppDelegate.menuResetSpeed), key: "", modifiers: []))
         playbackMenu.addItem(.separator())

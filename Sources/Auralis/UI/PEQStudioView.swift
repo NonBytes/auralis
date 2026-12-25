@@ -24,6 +24,8 @@ struct PEQStudioView: View {
     @State private var showMSEBSheet: Bool = false
     @State private var showScopeSheet: Bool = false
     @State private var showShareSheet: Bool = false
+    @State private var showSnapshotPopover: Bool = false
+    @State private var snapshotLabelText: String = ""
     @State private var showGuideSheet: Bool = false
     @State private var showProfilePicker: Bool = false
     @State private var showDeviceBindingsPopover: Bool = false
@@ -99,7 +101,7 @@ struct PEQStudioView: View {
                 // Interactive Frequency Response Graph Card + Isolated Real-Time FFT + A/B Ghost Curve
                 PEQFrequencyGraphView(
                     profile: $peqStore.activeProfile,
-                    otherSlotProfile: peqStore.activeSlot == .a ? peqStore.slotBProfile : peqStore.slotAProfile,
+                    otherSlotProfile: peqStore.profile(for: peqStore.activeSlot.other),
                     otherSlotLabel: peqStore.activeSlot.other.rawValue,
                     isEnabled: peqStore.isEnabled,
                     soloBandID: peqStore.soloBandID,
@@ -364,7 +366,7 @@ struct PEQStudioView: View {
                     showCloudSheet = true
                 }
             } else {
-            // A/B Instant Compare Switcher (zero-glitch slot toggle, full-capsule hit area)
+            // A/B/C Instant Compare Switcher (zero-glitch slot toggle, full-capsule hit area)
             HStack(spacing: 2) {
                 ForEach(PEQSlot.allCases) { slot in
                     let isSel = peqStore.activeSlot == slot
@@ -375,13 +377,13 @@ struct PEQStudioView: View {
                         Text(slot.rawValue)
                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(isSel ? .white : .primary.opacity(0.75))
-                            .frame(width: 26, height: 24)
+                            .frame(width: 24, height: 24)
                             .background(isSel ? YTMTheme.red : Color.clear)
                             .clipShape(Capsule())
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Slot \(slot.rawValue): \(slot == .a ? peqStore.slotAProfile.name : peqStore.slotBProfile.name)")
+                    .help("Slot \(slot.rawValue): \(peqStore.profile(for: slot).name)")
                 }
             }
             .padding(2)
@@ -1188,6 +1190,73 @@ struct PEQStudioView: View {
 
                 YTMPillIconButton(icon: "qrcode", size: 24, help: "Share / Import EQ Profile (QR & auralis://eq link)") {
                     showShareSheet = true
+                }
+
+                YTMPillIconButton(icon: "clock.arrow.circlepath", size: 24, help: "PEQ Snapshot History (1-click rollback)") {
+                    snapshotLabelText = peqStore.activeProfile.name
+                    showSnapshotPopover.toggle()
+                }
+                .popover(isPresented: $showSnapshotPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("PEQ Snapshot History")
+                            .font(.system(size: 12.5, weight: .bold))
+                        HStack(spacing: 6) {
+                            TextField("Snapshot label", text: $snapshotLabelText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 190)
+                            YTMPillButton(title: "Save", icon: "plus", isAccent: true, height: 24) {
+                                peqStore.saveSnapshot(label: snapshotLabelText)
+                                flashStatus("Saved PEQ snapshot")
+                                snapshotLabelText = peqStore.activeProfile.name
+                            }
+                        }
+                        if peqStore.snapshots.isEmpty {
+                            Text("No snapshots yet. Auralis also saves one automatically before backup restores.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ScrollView {
+                                VStack(spacing: 5) {
+                                    ForEach(peqStore.snapshots) { snap in
+                                        HStack(spacing: 6) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(snap.label)
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .lineLimit(1)
+                                                Text(snap.createdAt, style: .relative)
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Button("Restore") {
+                                                peqStore.restoreSnapshot(snap)
+                                                showSnapshotPopover = false
+                                                flashStatus("Restored: \(snap.label)")
+                                            }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(YTMTheme.red)
+                                            Button {
+                                                peqStore.deleteSnapshot(id: snap.id)
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(Color.primary.opacity(0.05))
+                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 200)
+                        }
+                    }
+                    .padding(12)
+                    .frame(width: 290)
                 }
 
                 YTMPillButton(title: "Auto-Preamp", icon: "wand.and.stars", height: 24) {

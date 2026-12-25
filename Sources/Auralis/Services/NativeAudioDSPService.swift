@@ -1218,6 +1218,7 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         let deEssThreshLin = deEsserOn ? pow(10.0, (-16.0 - deEsserAmt * 18.0) / 20.0) : 1.0
         let deEssInvSpan = 1.0 / max(deEssThreshLin * 3.0, 1e-5)
         let deEssMaxCutDB = -2.0 - deEsserAmt * 10.0
+        let deEssLog2CutScale = deEssMaxCutDB * (3.321928094887362 / 20.0)
         let deEssC = activeDeEssDetCoeffs
         let deEssAtk = activeDeEssAttack
         let deEssRel = activeDeEssRelease
@@ -1225,6 +1226,8 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         var deEssTargetGain: Double = 1.0
         let exciterAmt = activeExciterAmount
         let exciterOn = exciterAmt >= 0.01
+        let excDrive = 1.5 + exciterAmt * 2.2
+        let excBlend = exciterAmt * 0.28
         let excLP = activeExciterLPAlpha
         let excBP = activeExciterBPAlpha
         let cfMask = Self.crossfeedDelayCap - 1
@@ -1649,11 +1652,15 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             if exciterOn {
                 excSubLpL += excLP * (xL - excSubLpL)
                 excSubLpR += excLP * (xR - excSubLpR)
-                // Soft asymmetric waveshaper generates musical warm even+odd harmonics
-                let drvL = excSubLpL * (1.5 + exciterAmt * 2.2)
-                let drvR = excSubLpR * (1.5 + exciterAmt * 2.2)
-                let harmL = tanh(drvL + 0.14 * drvL * drvL)
-                let harmR = tanh(drvR + 0.14 * drvR * drvR)
+                // Soft asymmetric waveshaper using smooth rational soft-clipper (exact ±1.0 saturation, zero slope at ±3)
+                let drvL = excSubLpL * excDrive
+                let drvR = excSubLpR * excDrive
+                let rawWL = min(max(drvL + 0.14 * drvL * drvL, -3.0), 3.0)
+                let rawWR = min(max(drvR + 0.14 * drvR * drvR, -3.0), 3.0)
+                let wL2 = rawWL * rawWL
+                let wR2 = rawWR * rawWR
+                let harmL = rawWL * (27.0 + wL2) / (27.0 + 9.0 * wL2)
+                let harmR = rawWR * (27.0 + wR2) / (27.0 + 9.0 * wR2)
                 // DC blocker removes offset from 2nd-harmonic term
                 let dcHL = harmL - excDcPrevInL + 0.996 * excDcPrevOutL
                 excDcPrevInL = harmL
@@ -1664,9 +1671,8 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 // Low-pass at 260 Hz so generated harmonics sit in punchy upper-bass without harshness
                 excHarmLpL += excBP * (dcHL - excHarmLpL)
                 excHarmLpR += excBP * (dcHR - excHarmLpR)
-                let blend = exciterAmt * 0.28
-                xL += excHarmLpL * blend
-                xR += excHarmLpR * blend
+                xL += excHarmLpL * excBlend
+                xR += excHarmLpR * excBlend
             }
 
             // 3e. Dedicated Split-Band Dynamic De-Esser (~6.5 kHz sidechain detector, reduces harsh sibilance only)
@@ -1682,7 +1688,7 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 if (i & 7) == 0 {
                     if deEssEnv > deEssThreshLin {
                         let overRatio = min(1.0, (deEssEnv - deEssThreshLin) * deEssInvSpan)
-                        deEssTargetGain = pow(10.0, (deEssMaxCutDB * overRatio) / 20.0)
+                        deEssTargetGain = exp2(deEssLog2CutScale * overRatio)
                     } else {
                         deEssTargetGain = 1.0
                     }

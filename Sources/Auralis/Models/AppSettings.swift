@@ -26,6 +26,44 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
+enum AppAccentColor: String, CaseIterable, Identifiable {
+    case crimson = "crimson"
+    case ocean = "ocean"
+    case emerald = "emerald"
+    case amber = "amber"
+    case violet = "violet"
+    case rose = "rose"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .crimson: return "Crimson"
+        case .ocean: return "Ocean"
+        case .emerald: return "Emerald"
+        case .amber: return "Amber"
+        case .violet: return "Violet"
+        case .rose: return "Rose"
+        }
+    }
+
+    var rgb: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .crimson: return (1.0, 0.0, 0.2)
+        case .ocean: return (0.04, 0.52, 1.0)
+        case .emerald: return (0.06, 0.73, 0.51)
+        case .amber: return (0.96, 0.62, 0.04)
+        case .violet: return (0.55, 0.36, 0.96)
+        case .rose: return (0.96, 0.25, 0.45)
+        }
+    }
+
+    var softRGB: (r: Double, g: Double, b: Double) {
+        let base = rgb
+        return (min(1.0, base.r + 0.14), min(1.0, base.g + 0.16), min(1.0, base.b + 0.14))
+    }
+}
+
 enum PEQStudioMode: String, CaseIterable, Identifiable {
     case simple = "simple"
     case pro = "pro"
@@ -44,6 +82,7 @@ enum PEQStudioMode: String, CaseIterable, Identifiable {
 final class AppSettings: ObservableObject {
     private enum Keys {
         static let appTheme = "appTheme"
+        static let appAccentColor = "appAccentColor"
         static let activeMusicSource = "activeMusicSource"
         static let hiddenMusicSources = "hiddenMusicSources"
         static let tidalPreferredSampleRate = "tidalPreferredSampleRate"
@@ -163,6 +202,12 @@ final class AppSettings: ObservableObject {
     private let jsonDecoder = JSONDecoder()
 
     @Published var appTheme: AppTheme { didSet { defaults.set(appTheme.rawValue, forKey: Keys.appTheme) } }
+    @Published var accentColor: AppAccentColor {
+        didSet {
+            defaults.set(accentColor.rawValue, forKey: Keys.appAccentColor)
+            YTMTheme.applyAccent(accentColor)
+        }
+    }
     @Published var activeMusicSource: MusicSource { didSet { defaults.set(activeMusicSource.rawValue, forKey: Keys.activeMusicSource) } }
     @Published var hiddenMusicSources: Set<String> { didSet { defaults.set(Array(hiddenMusicSources).sorted(), forKey: Keys.hiddenMusicSources) } }
     @Published var tidalPreferredSampleRate: Double { didSet { defaults.set(tidalPreferredSampleRate, forKey: Keys.tidalPreferredSampleRate) } }
@@ -549,6 +594,10 @@ final class AppSettings: ObservableObject {
 
         let themeRaw = defaults.string(forKey: Keys.appTheme) ?? AppTheme.system.rawValue
         self.appTheme = AppTheme(rawValue: themeRaw) ?? .system
+        let accentRaw = defaults.string(forKey: Keys.appAccentColor) ?? AppAccentColor.crimson.rawValue
+        let resolvedAccent = AppAccentColor(rawValue: accentRaw) ?? .crimson
+        self.accentColor = resolvedAccent
+        YTMTheme.applyAccent(resolvedAccent)
         let srcRaw = defaults.string(forKey: Keys.activeMusicSource) ?? MusicSource.youtubeMusic.rawValue
         self.activeMusicSource = MusicSource(rawValue: srcRaw) ?? .youtubeMusic
         let hiddenRaw = defaults.stringArray(forKey: Keys.hiddenMusicSources) ?? []

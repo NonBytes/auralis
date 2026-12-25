@@ -257,6 +257,7 @@ final class CloudSyncService: ObservableObject {
                     customProfiles: merged.customProfiles,
                     slotA: peqStore.slotAProfile,
                     slotB: peqStore.slotBProfile,
+                    slotC: peqStore.slotCProfile,
                     bindings: merged.deviceBindings,
                     appBindings: merged.appBindings
                 )

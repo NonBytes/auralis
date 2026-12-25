@@ -1027,5 +1027,57 @@ final class PEQAndDSPTests: XCTestCase {
         let coverURL = tmpDir.appendingPathComponent("cover.jpg")
         try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: coverURL)
         XCTAssertEqual(LocalArtworkFallback.findFolderArtworkURL(for: wavURL)?.lastPathComponent, "cover.jpg")
+
+        // 6. EBU R128 Album Gain & Peak across multiple scan results
+        if let r = scanRes {
+            let albumRG = EBU128Scanner.computeAlbumReplayGain(results: [r, r], targetLUFS: -18.0)
+            XCTAssertNotNil(albumRG)
+            XCTAssertEqual(albumRG?.albumGainDB ?? 99, r.tags.trackGainDB ?? -99, accuracy: 0.05)
+            XCTAssertEqual(albumRG?.albumPeak ?? 0, r.tags.trackPeak ?? -1, accuracy: 0.001)
+        }
+
+        // 7. Minimum-Phase FIR synthesis produces causal, finite taps concentrated near t = 0
+        let eqProfile = PEQProfile(
+            name: "Bass",
+            preamp: -3,
+            bands: [PEQBand(enabled: true, type: .lowShelf, frequency: 120, gain: 3, q: 0.71)]
+        )
+        let minCfg = LinearPhaseFIRExportConfig(sampleRate: 48_000, tapCount: 4096, phaseMode: .minimumPhase)
+        let (minL, minR) = LinearPhaseFIRExporter.synthesizeStereoIR(
+            profile: eqProfile, peqEnabled: true, msebEnabled: false, msebSettings: MSEBSettings(),
+            iso226Enabled: false, iso226LevelPhon: 70, toneBassDB: 0, toneTrebleDB: 0,
+            aaFilterMode: .off, config: minCfg
+        )
+        XCTAssertEqual(minL.count, 4096)
+        XCTAssertEqual(minR.count, 4096)
+        XCTAssertTrue(minL.allSatisfy(\.isFinite))
+        let earlyEnergy = minL.prefix(256).reduce(0.0) { $0 + Double($1 * $1) }
+        let lateEnergy = minL.suffix(256).reduce(0.0) { $0 + Double($1 * $1) }
+        XCTAssertGreaterThan(earlyEnergy, lateEnergy * 100.0)
+
+        // 8. PEQSlot cycles cleanly A -> B -> C -> A
+        XCTAssertEqual(PEQSlot.a.other, .b)
+        XCTAssertEqual(PEQSlot.b.other, .c)
+        XCTAssertEqual(PEQSlot.c.other, .a)
+
+        // 9. AppAccentColor RGB bounds & LocalSmartPlaylist / PEQSnapshotEntry codable round-trip
+        for accent in AppAccentColor.allCases {
+            XCTAssertTrue((0.0...1.0).contains(accent.rgb.r))
+            XCTAssertTrue((0.0...1.0).contains(accent.rgb.g))
+            XCTAssertTrue((0.0...1.0).contains(accent.rgb.b))
+        }
+        XCTAssertEqual(LocalSmartPlaylist.allCases.count, 6)
+        let snap = PEQSnapshotEntry(
+            label: "Test Snap",
+            isEnabled: true,
+            slotA: eqProfile,
+            slotB: eqProfile,
+            slotC: eqProfile,
+            customProfiles: [eqProfile]
+        )
+        let snapData = try JSONEncoder().encode(snap)
+        let snapDecoded = try JSONDecoder().decode(PEQSnapshotEntry.self, from: snapData)
+        XCTAssertEqual(snapDecoded.label, "Test Snap")
+        XCTAssertEqual(snapDecoded.slotC.name, eqProfile.name)
     }
 }

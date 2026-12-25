@@ -345,12 +345,27 @@ struct MenuBarPopoverView: View {
                                 }
                             }
                         }
+                        if !peqStore.customProfiles.isEmpty {
+                            Divider()
+                            ForEach(peqStore.customProfiles.prefix(12)) { profile in
+                                Button {
+                                    peqStore.selectProfile(profile)
+                                    peqStore.isEnabled = true
+                                } label: {
+                                    if peqStore.isEnabled && peqStore.activeProfile.id == profile.id {
+                                        Label(profile.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(profile.name)
+                                    }
+                                }
+                            }
+                        }
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(peqStore.isEnabled ? YTMTheme.red : .secondary)
-                            Text(peqStore.isEnabled ? "EQ: \(peqStore.activeProfile.name)" : "EQ: Off")
+                            Circle()
+                                .fill(peqStore.isEnabled ? YTMTheme.green : Color.secondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                            Text(peqStore.isEnabled ? "PEQ: \(peqStore.activeProfile.name)" : "EQ: Off")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)

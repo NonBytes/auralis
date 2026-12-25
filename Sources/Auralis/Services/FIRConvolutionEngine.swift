@@ -475,11 +475,22 @@ final class FIRConvolutionEngine: @unchecked Sendable {
     }
 }
 
-// MARK: - Linear-Phase FIR .wav Exporter (Active PEQ + MSEB + ISO 226 + Tone + AA LPF)
+// MARK: - Linear-Phase / Minimum-Phase FIR .wav Exporter (Active PEQ + MSEB + ISO 226 + Tone + AA LPF)
+
+enum FIRPhaseMode: String, Codable, CaseIterable, Identifiable {
+    case linearPhase = "linear"
+    case minimumPhase = "minimum"
+
+    var id: String { rawValue }
+    var label: String { self == .linearPhase ? "Linear" : "Minimum" }
+    var fileTag: String { self == .linearPhase ? "linphase" : "minphase" }
+    var displayName: String { self == .linearPhase ? "Linear-Phase" : "Minimum-Phase" }
+}
 
 struct LinearPhaseFIRExportConfig: Equatable, Sendable {
     var sampleRate: Double = 48_000
     var tapCount: Int = 4096 // 4096 or 8192
+    var phaseMode: FIRPhaseMode = .linearPhase
     var includeMSEB: Bool = true
     var includeISO226: Bool = true
     var includeToneAndAA: Bool = true
@@ -590,6 +601,57 @@ enum LinearPhaseFIRExporter {
         defer { vDSP_destroy_fftsetup(fftSetup) }
 
         func buildChannel(_ stages: [BiquadCoefficients]) -> [Float] {
+            if config.phaseMode == .minimumPhase {
+                // Real-cepstrum minimum-phase conversion (zero pre-ringing, ultra-low latency).
+                guard let complexSetup = vDSP_create_fftsetupD(log2N, FFTRadix(kFFTRadix2)) else {
+                    return [Float](repeating: 0, count: tapCount)
+                }
+                defer { vDSP_destroy_fftsetupD(complexSetup) }
+
+                var logMag = [Double](repeating: 0, count: tapCount)
+                for k in 0...halfN {
+                    let m = max(Double(magAtBin(stages, k)), 1e-6)
+                    let lm = log(m)
+                    logMag[k] = lm
+                    if k > 0 && k < halfN { logMag[tapCount - k] = lm }
+                }
+
+                var cepReal = logMag
+                var cepImag = [Double](repeating: 0, count: tapCount)
+                cepReal.withUnsafeMutableBufferPointer { rBuf in
+                    cepImag.withUnsafeMutableBufferPointer { iBuf in
+                        var split = DSPDoubleSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                        vDSP_fft_zipD(complexSetup, &split, 1, log2N, FFTDirection(FFT_INVERSE))
+                        let invN = 1.0 / Double(tapCount)
+                        for i in 0..<tapCount {
+                            rBuf[i] *= invN
+                            iBuf[i] = 0
+                        }
+                        // Causal liftering folds anti-causal phase energy into causal half
+                        for i in 1..<halfN { rBuf[i] *= 2.0 }
+                        for i in (halfN + 1)..<tapCount { rBuf[i] = 0.0 }
+                        vDSP_fft_zipD(complexSetup, &split, 1, log2N, FFTDirection(FFT_FORWARD))
+                        for k in 0..<tapCount {
+                            let mag = exp(min(max(rBuf[k], -14.0), 6.0))
+                            let ph = iBuf[k]
+                            rBuf[k] = mag * cos(ph)
+                            iBuf[k] = mag * sin(ph)
+                        }
+                        vDSP_fft_zipD(complexSetup, &split, 1, log2N, FFTDirection(FFT_INVERSE))
+                    }
+                }
+                let invN = 1.0 / Double(tapCount)
+                var out = [Float](repeating: 0, count: tapCount)
+                // Right-half Blackman-Harris taper prevents truncation click at tail while keeping t=0 attack crisp
+                for n in 0..<tapCount {
+                    let t = Double(n) / Double(max(1, tapCount - 1))
+                    let x = Double.pi * (1.0 + t)
+                    let rw = 0.35875 - 0.48829 * cos(x) + 0.14128 * cos(2.0 * x) - 0.01168 * cos(3.0 * x)
+                    out[n] = Float(cepReal[n] * invN * rw)
+                }
+                return out
+            }
+
             var real = [Float](repeating: 0, count: halfN)
             var imag = [Float](repeating: 0, count: halfN)
 

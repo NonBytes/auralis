@@ -76,6 +76,7 @@ struct AppBackupPayload: Codable {
     var customProfiles: [PEQProfile]
     var slotAProfile: PEQProfile
     var slotBProfile: PEQProfile
+    var slotCProfile: PEQProfile?
     var deviceBindings: [String: DevicePEQBinding]
     var appBindings: [String: AppPEQBinding]?
 
@@ -88,6 +89,8 @@ struct AppBackupPayload: Codable {
     var trackMemories: [TrackMemoryEntry]?
     var bookmarks: [TrackBookmark]?
     var customAmbientPresets: [CustomAmbientPreset]?
+    var localPlaylists: [LocalPlaylist]?
+    var appAccentColor: String?
 }
 
 @MainActor
@@ -105,7 +108,8 @@ enum AppBackupManager {
         statsService: ListeningStatsService,
         trackMemory: TrackMemoryService? = nil,
         bookmarkService: TrackBookmarkService? = nil,
-        ambientService: AmbientSoundService? = nil
+        ambientService: AmbientSoundService? = nil,
+        localPlayer: LocalLosslessPlayerService? = nil
     ) -> String? {
         let defaultName = "Auralis-Backup-\(backupDateFormatter.string(from: Date())).json"
 
@@ -181,6 +185,7 @@ enum AppBackupManager {
             customProfiles: peqStore.customProfiles,
             slotAProfile: peqStore.slotAProfile,
             slotBProfile: peqStore.slotBProfile,
+            slotCProfile: peqStore.slotCProfile,
             deviceBindings: peqStore.deviceBindings,
             appBindings: peqStore.appBindings,
             listeningEvents: statsService.events,
@@ -188,7 +193,9 @@ enum AppBackupManager {
             hiddenMusicSources: Array(settings.hiddenMusicSources).sorted(),
             trackMemories: trackMemory?.allEntriesSorted,
             bookmarks: bookmarkService?.bookmarks,
-            customAmbientPresets: ambientService?.customPresets
+            customAmbientPresets: ambientService?.customPresets,
+            localPlaylists: localPlayer?.playlists,
+            appAccentColor: settings.accentColor.rawValue
         )
 
         let encoder = JSONEncoder()
@@ -209,7 +216,8 @@ enum AppBackupManager {
         statsService: ListeningStatsService,
         trackMemory: TrackMemoryService? = nil,
         bookmarkService: TrackBookmarkService? = nil,
-        ambientService: AmbientSoundService? = nil
+        ambientService: AmbientSoundService? = nil,
+        localPlayer: LocalLosslessPlayerService? = nil
     ) -> String? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -327,6 +335,7 @@ enum AppBackupManager {
                 customProfiles: payload.customProfiles,
                 slotA: payload.slotAProfile,
                 slotB: payload.slotBProfile,
+                slotC: payload.slotCProfile,
                 bindings: payload.deviceBindings,
                 appBindings: payload.appBindings
             )
@@ -345,6 +354,10 @@ enum AppBackupManager {
             if let mems = payload.trackMemories { trackMemory?.replaceAllEntries(mems) }
             if let bms = payload.bookmarks { bookmarkService?.replaceAllBookmarks(bms) }
             if let amb = payload.customAmbientPresets { ambientService?.replaceCustomPresets(amb) }
+            if let pls = payload.localPlaylists { localPlayer?.replaceAllPlaylists(pls) }
+            if let accRaw = payload.appAccentColor, let acc = AppAccentColor(rawValue: accRaw) {
+                settings.accentColor = acc
+            }
 
             return "Restored \(payload.customProfiles.count) PEQ profiles & settings"
         } catch {

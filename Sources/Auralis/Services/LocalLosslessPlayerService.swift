@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import AVFoundation
 import Combine
+import CoreServices
 import os.lock
 
 enum LocalLibraryViewMode: String, CaseIterable, Identifiable {
@@ -9,6 +10,45 @@ enum LocalLibraryViewMode: String, CaseIterable, Identifiable {
     case albums = "albums"
     var id: String { rawValue }
     var label: String { self == .tracks ? "Tracks" : "Albums" }
+}
+
+enum LocalSmartPlaylist: String, CaseIterable, Identifiable {
+    case hiRes24 = "hires24"
+    case dsd = "dsd"
+    case mqa = "mqa"
+    case favorites = "favorites"
+    case lossless = "lossless"
+    case recent = "recent"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .hiRes24: return "Hi-Res 24-bit+"
+        case .dsd: return "DSD"
+        case .mqa: return "MQA"
+        case .favorites: return "Favorites"
+        case .lossless: return "Lossless"
+        case .recent: return "Recently Added"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .hiRes24: return "sparkles"
+        case .dsd: return "waveform.path.ecg"
+        case .mqa: return "checkmark.seal"
+        case .favorites: return "star.fill"
+        case .lossless: return "opticaldisc"
+        case .recent: return "clock"
+        }
+    }
+}
+
+struct LocalPlaylist: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var trackKeys: [String] = []
 }
 
 struct LocalAlbumGroup: Identifiable {
@@ -62,6 +102,7 @@ struct LocalAudioTrack: Identifiable, Codable, Equatable {
     var cueEndSeconds: Double? = nil
     var cueTrackNumber: Int? = nil
     var cueSheetPath: String? = nil
+    var customArtworkPath: String? = nil
 
     var url: URL { URL(fileURLWithPath: filePath) }
     var isCueTrack: Bool { cueSheetPath != nil && cueStartSeconds != nil }
@@ -309,6 +350,19 @@ final class LocalLosslessPlayerService: ObservableObject {
     @Published private(set) var watchedFolders: [String] = []
     @Published var libraryViewMode: LocalLibraryViewMode = .tracks
     @Published private(set) var favoriteKeys: Set<String> = []
+    @Published private(set) var playlists: [LocalPlaylist] = []
+    @Published var selectedPlaylistID: UUID? = nil {
+        didSet {
+            if selectedPlaylistID != nil { selectedSmartPlaylist = nil }
+            if selectedPlaylistID != oldValue { rebuildAlbumCache() }
+        }
+    }
+    @Published var selectedSmartPlaylist: LocalSmartPlaylist? = nil {
+        didSet {
+            if selectedSmartPlaylist != nil { selectedPlaylistID = nil }
+            if selectedSmartPlaylist != oldValue { rebuildAlbumCache() }
+        }
+    }
     @Published private(set) var isScanningReplayGain: Bool = false
     @Published private(set) var cachedHiResCount: Int = 0
     @Published private(set) var cachedTotalDuration: Double = 0
@@ -380,7 +434,8 @@ final class LocalLosslessPlayerService: ObservableObject {
     private var currentTrackStartFrame: Int64 = 0
     private var terminateObserver: NSObjectProtocol?
     private let watchQueue = DispatchQueue(label: "com.nonbytes.auralis.folder-watch", qos: .utility)
-    private var folderWatcherSources: [String: DispatchSourceFileSystemObject] = [:]
+    private var fsEventStream: FSEventStreamRef? = nil
+    private var pendingChangedPaths = Set<String>()
     private var folderScanWorkItem: DispatchWorkItem?
 
     private var engine: AVAudioEngine?
@@ -396,10 +451,33 @@ final class LocalLosslessPlayerService: ObservableObject {
     private let renderBox = LocalRenderStateBox()
 
     var filteredTracks: [LocalAudioTrack] {
+        let baseTracks: [LocalAudioTrack]
+        if let smart = selectedSmartPlaylist {
+            switch smart {
+            case .hiRes24:
+                baseTracks = tracks.filter { $0.bitDepth >= 24 || $0.sampleRate >= 88_200 }
+            case .dsd:
+                baseTracks = tracks.filter { $0.isDSD == true }
+            case .mqa:
+                baseTracks = tracks.filter { $0.isMQA == true }
+            case .favorites:
+                baseTracks = tracks.filter { favoriteKeys.contains($0.dedupKey) }
+            case .lossless:
+                let losslessSet: Set<String> = ["FLAC", "ALAC", "WAV", "AIFF", "DSD"]
+                baseTracks = tracks.filter { losslessSet.contains($0.codecLabel.uppercased()) }
+            case .recent:
+                baseTracks = Array(tracks.suffix(50).reversed())
+            }
+        } else if let pid = selectedPlaylistID, let pl = playlists.first(where: { $0.id == pid }) {
+            let byKey = Dictionary(tracks.map { ($0.dedupKey, $0) }, uniquingKeysWith: { a, _ in a })
+            baseTracks = pl.trackKeys.compactMap { byKey[$0] }
+        } else {
+            baseTracks = tracks
+        }
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filter = selectedFormatFilter
-        if filter == "All" && q.isEmpty { return tracks }
-        return tracks.filter { track in
+        if filter == "All" && q.isEmpty { return baseTracks }
+        return baseTracks.filter { track in
             switch filter {
             case "Favorites": if !favoriteKeys.contains(track.dedupKey) { return false }
             case "Hi-Res": if !track.isHiRes { return false }
@@ -447,26 +525,229 @@ final class LocalLosslessPlayerService: ObservableObject {
         rebuildLibraryStats()
     }
 
+    // MARK: - Local Playlists (CRUD & Ordering)
+
+    private var playlistsStorageURL: URL? {
+        storageURL?.deletingLastPathComponent().appendingPathComponent("local-playlists.json")
+    }
+
+    var activePlaylist: LocalPlaylist? {
+        guard let pid = selectedPlaylistID else { return nil }
+        return playlists.first { $0.id == pid }
+    }
+
+    @discardableResult
+    func createPlaylist(name: String) -> LocalPlaylist? {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        let pl = LocalPlaylist(name: String(clean.prefix(64)))
+        playlists.append(pl)
+        savePlaylists()
+        return pl
+    }
+
+    func renamePlaylist(id: UUID, name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let idx = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[idx].name = String(clean.prefix(64))
+        savePlaylists()
+    }
+
+    func deletePlaylist(id: UUID) {
+        playlists.removeAll { $0.id == id }
+        if selectedPlaylistID == id { selectedPlaylistID = nil }
+        savePlaylists()
+    }
+
+    func addTrack(_ track: LocalAudioTrack, toPlaylist id: UUID) {
+        guard let idx = playlists.firstIndex(where: { $0.id == id }) else { return }
+        let key = track.dedupKey
+        guard !playlists[idx].trackKeys.contains(key) else { return }
+        playlists[idx].trackKeys.append(key)
+        savePlaylists()
+        if selectedPlaylistID == id { rebuildAlbumCache() }
+    }
+
+    func removeTrack(key: String, fromPlaylist id: UUID) {
+        guard let idx = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[idx].trackKeys.removeAll { $0 == key }
+        savePlaylists()
+        if selectedPlaylistID == id { rebuildAlbumCache() }
+    }
+
+    func moveTrack(inPlaylist id: UUID, key: String, by delta: Int) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == id }),
+              let tIdx = playlists[pIdx].trackKeys.firstIndex(of: key) else { return }
+        let dest = tIdx + delta
+        guard dest >= 0 && dest < playlists[pIdx].trackKeys.count else { return }
+        playlists[pIdx].trackKeys.swapAt(tIdx, dest)
+        savePlaylists()
+        if selectedPlaylistID == id { rebuildAlbumCache() }
+    }
+
+    func moveTrack(inPlaylist id: UUID, fromKey: String, toKey: String) {
+        guard fromKey != toKey,
+              let pIdx = playlists.firstIndex(where: { $0.id == id }),
+              let fromIdx = playlists[pIdx].trackKeys.firstIndex(of: fromKey),
+              let toIdx = playlists[pIdx].trackKeys.firstIndex(of: toKey) else { return }
+        let moved = playlists[pIdx].trackKeys.remove(at: fromIdx)
+        playlists[pIdx].trackKeys.insert(moved, at: toIdx)
+        savePlaylists()
+        if selectedPlaylistID == id { rebuildAlbumCache() }
+    }
+
+    func playFilteredTracks(shuffle: Bool = false) {
+        let items = filteredTracks
+        guard !items.isEmpty else { return }
+        shuffleEnabled = shuffle
+        let chosen = shuffle ? items.randomElement() : items.first
+        if let chosen { playTrack(id: chosen.id) }
+    }
+
+    // MARK: - Non-Destructive Local Metadata & Custom Artwork Overrides
+
+    private var customCoversDirURL: URL? {
+        guard let dir = storageURL?.deletingLastPathComponent().appendingPathComponent("custom-covers", isDirectory: true) else {
+            return nil
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func updateTrackMetadata(id: UUID, title: String, artist: String, album: String) {
+        guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alb = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { tracks[idx].title = String(t.prefix(160)) }
+        if !a.isEmpty { tracks[idx].artist = String(a.prefix(160)) }
+        tracks[idx].album = String(alb.prefix(160))
+        if currentTrack?.id == id {
+            currentTrack = tracks[idx]
+            syncToPlaybackStateIfActive()
+        }
+        rebuildAlbumCache()
+        saveLibrary()
+    }
+
+    func setCustomArtwork(forTrackID id: UUID, from imageURL: URL) {
+        guard let idx = tracks.firstIndex(where: { $0.id == id }),
+              let coversDir = customCoversDirURL else { return }
+        let oldCover = tracks[idx].customArtworkPath
+        Task { [weak self] in
+            let savedPath = await Task.detached(priority: .userInitiated) { () -> String? in
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: imageURL.path),
+                      (attrs[.type] as? FileAttributeType) == .typeRegular,
+                      let size = (attrs[.size] as? NSNumber)?.int64Value,
+                      size > 0 && size <= 15 * 1024 * 1024,
+                      let cg = LocalArtworkFallback.loadBoundedCGImage(at: imageURL, maxPixelDimension: 1024) else {
+                    return nil
+                }
+                let rep = NSBitmapImageRep(cgImage: cg)
+                guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.88]) else {
+                    return nil
+                }
+                let dest = coversDir.appendingPathComponent("\(UUID().uuidString).jpg")
+                do {
+                    try jpeg.write(to: dest, options: .atomic)
+                    return dest.path
+                } catch {
+                    return nil
+                }
+            }.value
+            guard let self, let savedPath, let pos = self.tracks.firstIndex(where: { $0.id == id }) else { return }
+            if let oldCover, oldCover != savedPath {
+                try? FileManager.default.removeItem(atPath: oldCover)
+            }
+            self.tracks[pos].customArtworkPath = savedPath
+            if self.currentTrack?.id == id {
+                self.currentTrack?.customArtworkPath = savedPath
+                self.loadArtworkAsync(for: self.tracks[pos].url)
+            }
+            self.rebuildAlbumCache()
+            self.saveLibrary()
+        }
+    }
+
+    func clearCustomArtwork(forTrackID id: UUID) {
+        guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
+        if let old = tracks[idx].customArtworkPath {
+            try? FileManager.default.removeItem(atPath: old)
+            tracks[idx].customArtworkPath = nil
+            if currentTrack?.id == id {
+                currentTrack?.customArtworkPath = nil
+                loadArtworkAsync(for: tracks[idx].url)
+            }
+            rebuildAlbumCache()
+            saveLibrary()
+        }
+    }
+
+    private func loadPlaylists() {
+        guard let url = playlistsStorageURL,
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([LocalPlaylist].self, from: data) else { return }
+        playlists = decoded
+    }
+
+    private func savePlaylists() {
+        guard let url = playlistsStorageURL else { return }
+        let snap = playlists
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(snap) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
     func scanMissingReplayGain(targetLUFS: Double = -18.0) {
         guard !isScanningReplayGain else { return }
-        let targets = tracks.filter { $0.replayGain == nil && $0.isDSD != true && !$0.isCueTrack }
+        let eligible = tracks.filter { $0.isDSD != true && !$0.isCueTrack }
+        func albumKey(for t: LocalAudioTrack) -> String? {
+            let alb = t.album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !alb.isEmpty else { return nil }
+            let art = t.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return "\(alb)|\(art)"
+        }
+
+        // If any track in an album is missing Track/Album ReplayGain, re-scan the entire album
+        // so albumGainDB / albumPeak stay consistent across every track in that album.
+        let incompleteAlbumKeys = Set(
+            eligible.compactMap { t in
+                (t.replayGain == nil || t.replayGain?.albumGainDB == nil) ? albumKey(for: t) : nil
+            }
+        )
+        let targets = eligible.filter { t in
+            if t.replayGain == nil || t.replayGain?.albumGainDB == nil { return true }
+            if let key = albumKey(for: t), incompleteAlbumKeys.contains(key) { return true }
+            return false
+        }
         guard !targets.isEmpty else {
-            lastStatusMessage = "All tracks already have ReplayGain tags"
+            lastStatusMessage = "All tracks already have Track & Album ReplayGain tags"
             return
         }
         isScanningReplayGain = true
         lastStatusMessage = "Scanning LUFS (0/\(targets.count))…"
         Task { [weak self] in
             var updated = 0
+            var albumResults: [String: [(id: UUID, res: EBU128Scanner.ScanResult)]] = [:]
             for (idx, t) in targets.enumerated() {
                 let res = await Task.detached(priority: .utility) {
                     EBU128Scanner.scan(url: t.url, targetLUFS: targetLUFS)
                 }.value
                 guard let self else { return }
                 if let res, let pos = self.tracks.firstIndex(where: { $0.id == t.id }) {
-                    self.tracks[pos].replayGain = res.tags
+                    var tags = res.tags
+                    if let groupKey = albumKey(for: t) {
+                        albumResults[groupKey, default: []].append((t.id, res))
+                    } else {
+                        // Single / untagged-album tracks use track gain as album gain so they never re-scan endlessly.
+                        tags.albumGainDB = tags.trackGainDB
+                        tags.albumPeak = tags.trackPeak
+                    }
+                    self.tracks[pos].replayGain = tags
                     if self.currentTrack?.id == t.id {
-                        self.currentTrack?.replayGain = res.tags
+                        self.currentTrack?.replayGain = tags
                         self.updateRenderFlags()
                     }
                     updated += 1
@@ -474,9 +755,28 @@ final class LocalLosslessPlayerService: ObservableObject {
                 self.lastStatusMessage = "Scanning LUFS (\(idx + 1)/\(targets.count))…"
             }
             guard let self else { return }
+            // Apply true EBU R128 Album Gain & Album Peak across each complete album group
+            var albumsComputed = 0
+            for (_, items) in albumResults {
+                guard let albumRG = EBU128Scanner.computeAlbumReplayGain(results: items.map(\.res), targetLUFS: targetLUFS) else {
+                    continue
+                }
+                albumsComputed += 1
+                for item in items {
+                    if let pos = self.tracks.firstIndex(where: { $0.id == item.id }) {
+                        self.tracks[pos].replayGain?.albumGainDB = albumRG.albumGainDB
+                        self.tracks[pos].replayGain?.albumPeak = albumRG.albumPeak
+                        if self.currentTrack?.id == item.id {
+                            self.currentTrack?.replayGain?.albumGainDB = albumRG.albumGainDB
+                            self.currentTrack?.replayGain?.albumPeak = albumRG.albumPeak
+                        }
+                    }
+                }
+            }
+            self.updateRenderFlags()
             self.isScanningReplayGain = false
             self.saveLibrary()
-            self.lastStatusMessage = "Scanned LUFS for \(updated) track\(updated == 1 ? "" : "s")"
+            self.lastStatusMessage = "Scanned \(updated) track\(updated == 1 ? "" : "s") · \(albumsComputed) album gain\(albumsComputed == 1 ? "" : "s")"
         }
     }
 
@@ -574,21 +874,31 @@ final class LocalLosslessPlayerService: ObservableObject {
             hogRef.releaseHogMode()
         }
         loadLibrary()
+        loadPlaylists()
         loadWatchedFolders()
         updateRenderFlags()
     }
 
     deinit {
         folderScanWorkItem?.cancel()
-        for src in folderWatcherSources.values { src.cancel() }
-        folderWatcherSources.removeAll()
+        if let stream = fsEventStream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            fsEventStream = nil
+        }
         if let obs = terminateObserver {
             NotificationCenter.default.removeObserver(obs)
         }
         hogController.releaseHogMode()
     }
 
-    // MARK: - Watched Music Folders (Auto-Scan)
+    // MARK: - Watched Music Folders (Recursive FSEvents Auto-Scan)
+
+    private final class FSEventBox {
+        weak var owner: LocalLosslessPlayerService?
+        init(owner: LocalLosslessPlayerService) { self.owner = owner }
+    }
 
     private func loadWatchedFolders() {
         let saved = UserDefaults.standard.stringArray(forKey: "localPlayer.watchedFolders") ?? []
@@ -597,9 +907,7 @@ final class LocalLosslessPlayerService: ObservableObject {
             var isDir: ObjCBool = false
             return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
         }
-        for path in watchedFolders {
-            startWatchingFolder(path)
-        }
+        rebuildFSEventStream()
         if !watchedFolders.isEmpty {
             rescanWatchedFolders(silent: true)
         }
@@ -631,62 +939,87 @@ final class LocalLosslessPlayerService: ObservableObject {
         watchedFolders.append(path)
         watchedFolders.sort { $0.localizedStandardCompare($1) == .orderedAscending }
         saveWatchedFolders()
-        startWatchingFolder(path)
+        rebuildFSEventStream()
         rescanWatchedFolders(silent: false)
     }
 
     func removeWatchedFolder(_ path: String) {
         watchedFolders.removeAll { $0 == path }
         saveWatchedFolders()
-        let prefix = path.hasSuffix("/") ? path : (path + "/")
-        let matchingKeys = folderWatcherSources.keys.filter { $0 == path || $0.hasPrefix(prefix) }
-        for k in matchingKeys {
-            folderWatcherSources.removeValue(forKey: k)?.cancel()
-        }
+        rebuildFSEventStream()
     }
 
-    private func startWatchingFolder(_ path: String) {
-        attachWatcher(to: path)
-        // Watch immediate subdirectories (bounded at 64 total descriptors) so album additions trigger auto-scan.
-        guard folderWatcherSources.count < 64,
-              let children = try? FileManager.default.contentsOfDirectory(
-                  at: URL(fileURLWithPath: path, isDirectory: true),
-                  includingPropertiesForKeys: [.isDirectoryKey],
-                  options: [.skipsHiddenFiles]
-              ) else { return }
-        for child in children where folderWatcherSources.count < 64 {
-            if (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                attachWatcher(to: child.path)
-            }
+    private func rebuildFSEventStream() {
+        if let existing = fsEventStream {
+            FSEventStreamStop(existing)
+            FSEventStreamInvalidate(existing)
+            FSEventStreamRelease(existing)
+            fsEventStream = nil
         }
-    }
+        guard !watchedFolders.isEmpty else { return }
 
-    private func attachWatcher(to path: String) {
-        guard folderWatcherSources[path] == nil else { return }
-        let fd = open(path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let src = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .extend, .attrib],
-            queue: watchQueue
+        let box = FSEventBox(owner: self)
+        var ctx = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passRetained(box).toOpaque(),
+            retain: nil,
+            release: { info in
+                if let info { Unmanaged<FSEventBox>.fromOpaque(info).release() }
+            },
+            copyDescription: nil
         )
-        src.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.scheduleDebouncedWatchedScan()
+        let callback: FSEventStreamCallback = { _, info, _, eventPaths, _, _ in
+            guard let info else { return }
+            let box = Unmanaged<FSEventBox>.fromOpaque(info).takeUnretainedValue()
+            let cfArr = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue()
+            let paths = (cfArr as? [String]) ?? []
+            Task { @MainActor in
+                box.owner?.scheduleDebouncedWatchedScan(changedPaths: paths)
             }
         }
-        src.setCancelHandler {
-            close(fd)
+        let flags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagFileEvents
+            | kFSEventStreamCreateFlagUseCFTypes
+            | kFSEventStreamCreateFlagNoDefer
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault,
+            callback,
+            &ctx,
+            watchedFolders as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            1.0,
+            flags
+        ) else {
+            if let info = ctx.info { Unmanaged<FSEventBox>.fromOpaque(info).release() }
+            return
         }
-        folderWatcherSources[path] = src
-        src.resume()
+        FSEventStreamSetDispatchQueue(stream, watchQueue)
+        FSEventStreamStart(stream)
+        fsEventStream = stream
     }
 
-    private func scheduleDebouncedWatchedScan() {
+    private func scheduleDebouncedWatchedScan(changedPaths: [String] = []) {
+        if pendingChangedPaths.count <= 512 {
+            pendingChangedPaths.formUnion(changedPaths)
+        }
         folderScanWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                self?.rescanWatchedFolders(silent: true)
+                guard let self else { return }
+                let captured = self.pendingChangedPaths
+                self.pendingChangedPaths.removeAll()
+                guard !captured.isEmpty, captured.count <= 512 else {
+                    self.rescanWatchedFolders(silent: true)
+                    return
+                }
+                let fm = FileManager.default
+                let existingURLs = captured.compactMap { p -> URL? in
+                    guard fm.fileExists(atPath: p) else { return nil }
+                    return URL(fileURLWithPath: p)
+                }
+                guard !existingURLs.isEmpty else { return }
+                self.addURLs(existingURLs, autoPlayFirst: false, silentIfEmpty: true)
             }
         }
         folderScanWorkItem = work
@@ -744,16 +1077,35 @@ final class LocalLosslessPlayerService: ObservableObject {
         addURLs(urls)
     }
 
-    func exportM3U8(to destinationURL: URL) -> Bool {
-        let text = LocalPlaylistIO.exportM3U8(tracks: tracks)
+    func exportM3U8(to destinationURL: URL, onlyActiveView: Bool = false) -> Bool {
+        let sourceTracks = onlyActiveView ? filteredTracks : tracks
+        guard !sourceTracks.isEmpty else {
+            lastStatusMessage = "No tracks to export"
+            return false
+        }
+        let text = LocalPlaylistIO.exportM3U8(tracks: sourceTracks)
         do {
             try text.write(to: destinationURL, atomically: true, encoding: .utf8)
-            lastStatusMessage = "Exported \(tracks.count) tracks to \(destinationURL.lastPathComponent)"
+            lastStatusMessage = "Exported \(sourceTracks.count) track\(sourceTracks.count == 1 ? "" : "s") to \(destinationURL.lastPathComponent)"
             return true
         } catch {
             lastStatusMessage = "Failed to export playlist"
             return false
         }
+    }
+
+    func replaceAllPlaylists(_ restored: [LocalPlaylist]) {
+        playlists = restored.prefix(200).map { pl in
+            LocalPlaylist(
+                id: pl.id,
+                name: String(pl.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64)),
+                trackKeys: Array(pl.trackKeys.prefix(10_000))
+            )
+        }.filter { !$0.name.isEmpty }
+        if let sel = selectedPlaylistID, !playlists.contains(where: { $0.id == sel }) {
+            selectedPlaylistID = nil
+        }
+        savePlaylists()
     }
 
     func moveTrack(from sourceIndex: Int, to destinationIndex: Int) {
@@ -911,8 +1263,22 @@ final class LocalLosslessPlayerService: ObservableObject {
 
     func removeTrack(id: UUID) {
         guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
+        let removedKey = tracks[idx].dedupKey
+        let removedCover = tracks[idx].customArtworkPath
         let removedCurrent = (currentTrack?.id == id)
         tracks.remove(at: idx)
+        if let removedCover, !tracks.contains(where: { $0.customArtworkPath == removedCover }) {
+            try? FileManager.default.removeItem(atPath: removedCover)
+        }
+        if !tracks.contains(where: { $0.dedupKey == removedKey }) {
+            var playlistsChanged = false
+            for pIdx in playlists.indices {
+                let before = playlists[pIdx].trackKeys.count
+                playlists[pIdx].trackKeys.removeAll { $0 == removedKey }
+                if playlists[pIdx].trackKeys.count != before { playlistsChanged = true }
+            }
+            if playlistsChanged { savePlaylists() }
+        }
         if removedCurrent {
             stopPlayback()
             currentTrack = nil
@@ -927,7 +1293,16 @@ final class LocalLosslessPlayerService: ObservableObject {
 
     func clearLibrary() {
         stopPlayback()
+        for t in tracks {
+            if let c = t.customArtworkPath { try? FileManager.default.removeItem(atPath: c) }
+        }
         tracks.removeAll()
+        var playlistsChanged = false
+        for pIdx in playlists.indices where !playlists[pIdx].trackKeys.isEmpty {
+            playlists[pIdx].trackKeys.removeAll()
+            playlistsChanged = true
+        }
+        if playlistsChanged { savePlaylists() }
         currentTrack = nil
         currentArtwork = nil
         activeTrackIndex = nil
@@ -1065,41 +1440,53 @@ final class LocalLosslessPlayerService: ObservableObject {
         onStateChanged?()
     }
 
+    private var activePlayQueueTracks: [LocalAudioTrack] {
+        if activePlaylist != nil || selectedSmartPlaylist != nil {
+            let scoped = filteredTracks
+            if !scoped.isEmpty { return scoped }
+        }
+        return tracks
+    }
+
     func nextTrack() {
-        guard !tracks.isEmpty else { return }
+        let queue = activePlayQueueTracks
+        guard !queue.isEmpty else { return }
         if repeatMode == .one, let idx = activeTrackIndex {
             playTrack(at: idx)
             return
         }
-        if shuffleEnabled && tracks.count > 1 {
-            let candidates = tracks.indices.filter { $0 != activeTrackIndex }
+        let curQueueIdx = currentTrack.flatMap { cur in queue.firstIndex(where: { $0.id == cur.id }) }
+        if shuffleEnabled && queue.count > 1 {
+            let candidates = queue.indices.filter { $0 != curQueueIdx }
             if let pick = candidates.randomElement() {
-                playTrack(at: pick)
+                playTrack(id: queue[pick].id)
                 return
             }
         }
-        let nextIdx = ((activeTrackIndex ?? -1) + 1)
-        if nextIdx < tracks.count {
-            playTrack(at: nextIdx)
+        let nextIdx = (curQueueIdx ?? -1) + 1
+        if nextIdx < queue.count {
+            playTrack(id: queue[nextIdx].id)
         } else if repeatMode == .all {
-            playTrack(at: 0)
+            playTrack(id: queue[0].id)
         } else {
             pause()
         }
     }
 
     func previousTrack() {
-        guard !tracks.isEmpty else { return }
+        let queue = activePlayQueueTracks
+        guard !queue.isEmpty else { return }
         if lastReportedPosition > 3.0, let idx = activeTrackIndex {
             seek(to: 0)
             _ = idx
             return
         }
-        let prevIdx = (activeTrackIndex ?? 0) - 1
+        let curQueueIdx = currentTrack.flatMap { cur in queue.firstIndex(where: { $0.id == cur.id }) }
+        let prevIdx = (curQueueIdx ?? 0) - 1
         if prevIdx >= 0 {
-            playTrack(at: prevIdx)
+            playTrack(id: queue[prevIdx].id)
         } else if repeatMode == .all {
-            playTrack(at: tracks.count - 1)
+            playTrack(id: queue[queue.count - 1].id)
         } else {
             seek(to: 0)
         }
@@ -1524,14 +1911,25 @@ final class LocalLosslessPlayerService: ObservableObject {
 
     private func loadArtworkAsync(for url: URL) {
         currentArtwork = nil
+        let customPath = currentTrack?.url == url ? currentTrack?.customArtworkPath : nil
         Task { [weak self] in
-            let asset = AVURLAsset(url: url)
             var foundImage: NSImage? = nil
-            if let items = try? await asset.load(.commonMetadata) {
-                for item in items where item.commonKey == .commonKeyArtwork {
-                    if let data = try? await item.load(.dataValue), let img = NSImage(data: data) {
-                        foundImage = img
-                        break
+            if let customPath, FileManager.default.fileExists(atPath: customPath) {
+                foundImage = await Task.detached(priority: .utility) { () -> NSImage? in
+                    guard let cg = LocalArtworkFallback.loadBoundedCGImage(at: URL(fileURLWithPath: customPath), maxPixelDimension: 1024) else {
+                        return nil
+                    }
+                    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }.value
+            }
+            if foundImage == nil {
+                let asset = AVURLAsset(url: url)
+                if let items = try? await asset.load(.commonMetadata) {
+                    for item in items where item.commonKey == .commonKeyArtwork {
+                        if let data = try? await item.load(.dataValue), let img = NSImage(data: data) {
+                            foundImage = img
+                            break
+                        }
                     }
                 }
             }

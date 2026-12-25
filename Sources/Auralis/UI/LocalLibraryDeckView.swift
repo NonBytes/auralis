@@ -16,6 +16,14 @@ struct LocalLibraryDeckView: View {
 
     @State private var isDropTargeted: Bool = false
     @State private var showWatchedFoldersPopover: Bool = false
+    @State private var showNewPlaylistPopover: Bool = false
+    @State private var newPlaylistName: String = ""
+    @State private var renamingPlaylistID: UUID? = nil
+    @State private var editingTrack: LocalAudioTrack? = nil
+    @State private var editTitle: String = ""
+    @State private var editArtist: String = ""
+    @State private var editAlbum: String = ""
+    @State private var draggingPlaylistKey: String? = nil
 
     private var isDark: Bool { colorScheme == .dark }
     private var hiResAmber: Color { MusicSource.localFiles.accentColor }
@@ -643,9 +651,13 @@ struct LocalLibraryDeckView: View {
                     Button {
                         let panel = NSSavePanel()
                         panel.allowedContentTypes = [UTType(filenameExtension: "m3u8") ?? .plainText]
-                        panel.nameFieldStringValue = "Auralis-Playlist.m3u8"
+                        let label = player.activePlaylist?.name ?? player.selectedSmartPlaylist?.label
+                        let safe = (label ?? "Auralis-Playlist")
+                            .replacingOccurrences(of: "/", with: "-")
+                            .replacingOccurrences(of: ":", with: "-")
+                        panel.nameFieldStringValue = "\(safe).m3u8"
                         if panel.runModal() == .OK, let url = panel.url {
-                            _ = player.exportM3U8(to: url)
+                            _ = player.exportM3U8(to: url, onlyActiveView: label != nil)
                         }
                     } label: {
                         Label("Export .m3u8", systemImage: "square.and.arrow.up")
@@ -900,6 +912,130 @@ struct LocalLibraryDeckView: View {
 
                         Spacer(minLength: 6)
 
+                        Menu {
+                            Button {
+                                player.selectedPlaylistID = nil
+                                player.selectedSmartPlaylist = nil
+                            } label: {
+                                if player.selectedPlaylistID == nil && player.selectedSmartPlaylist == nil {
+                                    Label("All Library Tracks", systemImage: "checkmark")
+                                } else {
+                                    Text("All Library Tracks")
+                                }
+                            }
+                            Divider()
+                            Section("Smart Playlists") {
+                                ForEach(LocalSmartPlaylist.allCases) { smart in
+                                    Button {
+                                        player.selectedSmartPlaylist = smart
+                                    } label: {
+                                        if player.selectedSmartPlaylist == smart {
+                                            Label(smart.label, systemImage: "checkmark")
+                                        } else {
+                                            Label(smart.label, systemImage: smart.iconName)
+                                        }
+                                    }
+                                }
+                            }
+                            if !player.playlists.isEmpty {
+                                Divider()
+                                Section("My Playlists") {
+                                    ForEach(player.playlists) { pl in
+                                        Button {
+                                            player.selectedPlaylistID = pl.id
+                                        } label: {
+                                            if player.selectedPlaylistID == pl.id {
+                                                Label("\(pl.name) (\(pl.trackKeys.count))", systemImage: "checkmark")
+                                            } else {
+                                                Text("\(pl.name) (\(pl.trackKeys.count))")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button {
+                                renamingPlaylistID = nil
+                                newPlaylistName = ""
+                                showNewPlaylistPopover = true
+                            } label: {
+                                Label("New Playlist…", systemImage: "plus")
+                            }
+                            if let active = player.activePlaylist {
+                                Button {
+                                    renamingPlaylistID = active.id
+                                    newPlaylistName = active.name
+                                    showNewPlaylistPopover = true
+                                } label: {
+                                    Label("Rename \"\(active.name)\"…", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    player.deletePlaylist(id: active.id)
+                                } label: {
+                                    Label("Delete \"\(active.name)\"", systemImage: "trash")
+                                }
+                            }
+                        } label: {
+                            let plActive = (player.activePlaylist != nil || player.selectedSmartPlaylist != nil)
+                            HStack(spacing: 4) {
+                                Image(systemName: player.selectedSmartPlaylist?.iconName ?? "music.note.list")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(player.activePlaylist?.name ?? player.selectedSmartPlaylist?.label ?? "Playlists")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(plActive ? accentFg : .primary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 22)
+                            .background(plActive ? hiResAmber : Color.primary.opacity(0.065))
+                            .clipShape(Capsule())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .popover(isPresented: $showNewPlaylistPopover, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(renamingPlaylistID == nil ? "New Local Playlist" : "Rename Playlist")
+                                    .font(.system(size: 12, weight: .bold))
+                                TextField("Playlist name", text: $newPlaylistName)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 200)
+                                    .onSubmit {
+                                        if let rid = renamingPlaylistID {
+                                            player.renamePlaylist(id: rid, name: newPlaylistName)
+                                        } else if let created = player.createPlaylist(name: newPlaylistName) {
+                                            player.selectedPlaylistID = created.id
+                                        }
+                                        showNewPlaylistPopover = false
+                                    }
+                                HStack {
+                                    Spacer()
+                                    Button("Cancel") { showNewPlaylistPopover = false }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                    YTMPillButton(title: renamingPlaylistID == nil ? "Create" : "Save", icon: nil, isAccent: true, accentColor: hiResAmber, accentForeground: accentFg, height: 24) {
+                                        if let rid = renamingPlaylistID {
+                                            player.renamePlaylist(id: rid, name: newPlaylistName)
+                                        } else if let created = player.createPlaylist(name: newPlaylistName) {
+                                            player.selectedPlaylistID = created.id
+                                        }
+                                        showNewPlaylistPopover = false
+                                    }
+                                }
+                            }
+                            .padding(12)
+                        }
+
+                        if player.activePlaylist != nil || player.selectedSmartPlaylist != nil {
+                            YTMPillButton(title: "Play", icon: "play.fill", isAccent: true, accentColor: hiResAmber, accentForeground: accentFg, height: 22) {
+                                player.playFilteredTracks(shuffle: false)
+                            }
+                            YTMPillIconButton(icon: "shuffle", size: 22, help: "Shuffle playlist") {
+                                player.playFilteredTracks(shuffle: true)
+                            }
+                        }
+
                         YTMPillButton(
                             title: player.isScanningReplayGain ? "Scanning…" : "Scan LUFS",
                             icon: "waveform.badge.magnifyingglass",
@@ -1069,6 +1205,98 @@ struct LocalLibraryDeckView: View {
                 .buttonStyle(.plain)
                 .help(fav ? "Remove from Favorites" : "Add to Favorites")
 
+                if let activePL = player.activePlaylist {
+                    Button { player.moveTrack(inPlaylist: activePL.id, key: track.dedupKey, by: -1) } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary.opacity(0.75))
+                            .frame(width: 18, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Move up in playlist")
+                    Button { player.moveTrack(inPlaylist: activePL.id, key: track.dedupKey, by: 1) } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary.opacity(0.75))
+                            .frame(width: 18, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Move down in playlist")
+                } else if !player.playlists.isEmpty {
+                    Menu {
+                        ForEach(player.playlists) { pl in
+                            Button(pl.name) {
+                                player.addTrack(track, toPlaylist: pl.id)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "text.badge.plus")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary.opacity(0.7))
+                            .frame(width: 20, height: 20)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 20, height: 20)
+                    .help("Add to playlist")
+                }
+
+                Button {
+                    editingTrack = track
+                    editTitle = track.title
+                    editArtist = track.artist
+                    editAlbum = track.album
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("Edit title, artist, album or custom artwork")
+                .popover(isPresented: Binding(
+                    get: { editingTrack?.id == track.id },
+                    set: { if !$0 { editingTrack = nil } }
+                ), arrowEdge: .leading) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Edit Track Info")
+                            .font(.system(size: 12, weight: .bold))
+                        TextField("Title", text: $editTitle)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 230)
+                        TextField("Artist", text: $editArtist)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 230)
+                        TextField("Album", text: $editAlbum)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 230)
+                        HStack(spacing: 6) {
+                            YTMPillButton(title: "Cover…", icon: "photo", height: 22) {
+                                let panel = NSOpenPanel()
+                                panel.allowedContentTypes = [.png, .jpeg, .image]
+                                panel.allowsMultipleSelection = false
+                                if panel.runModal() == .OK, let u = panel.url {
+                                    player.setCustomArtwork(forTrackID: track.id, from: u)
+                                }
+                            }
+                            if track.customArtworkPath != nil {
+                                Button("Reset") {
+                                    player.clearCustomArtwork(forTrackID: track.id)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            YTMPillButton(title: "Save", icon: nil, isAccent: true, accentColor: hiResAmber, accentForeground: accentFg, height: 22) {
+                                player.updateTrackMetadata(id: track.id, title: editTitle, artist: editArtist, album: editAlbum)
+                                editingTrack = nil
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+
                 Button { player.revealTrackInFinder(track) } label: {
                     Image(systemName: "folder")
                         .font(.system(size: 10))
@@ -1078,20 +1306,49 @@ struct LocalLibraryDeckView: View {
                 .buttonStyle(.plain)
                 .help("Reveal in Finder")
 
-                Button { player.removeTrack(id: track.id) } label: {
+                Button {
+                    if let activePL = player.activePlaylist {
+                        player.removeTrack(key: track.dedupKey, fromPlaylist: activePL.id)
+                    } else {
+                        player.removeTrack(id: track.id)
+                    }
+                } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.secondary.opacity(0.7))
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
-                .help("Remove from library")
+                .help(player.activePlaylist != nil ? "Remove from playlist" : "Remove from library")
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(isCurrent ? hiResAmber.opacity(0.12) : (index % 2 == 0 ? Color.primary.opacity(0.02) : Color.clear))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .onDrag {
+            guard player.activePlaylist != nil else { return NSItemProvider() }
+            draggingPlaylistKey = track.dedupKey
+            return NSItemProvider(object: track.dedupKey as NSString)
+        }
+        .onDrop(of: [.plainText], isTargeted: nil) { providers in
+            guard let activePL = player.activePlaylist,
+                  let fromKey = draggingPlaylistKey,
+                  let provider = providers.first else {
+                draggingPlaylistKey = nil
+                return false
+            }
+            // Validate dropped payload matches our in-flight playlist drag key so unrelated text drops are ignored.
+            _ = provider.loadObject(ofClass: NSString.self) { obj, _ in
+                let dropped = obj as? String
+                Task { @MainActor in
+                    defer { draggingPlaylistKey = nil }
+                    guard dropped == fromKey else { return }
+                    player.moveTrack(inPlaylist: activePL.id, fromKey: fromKey, toKey: track.dedupKey)
+                }
+            }
+            return true
+        }
     }
 
     private func albumCard(_ album: LocalAlbumGroup) -> some View {
@@ -1101,7 +1358,11 @@ struct LocalLibraryDeckView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                AlbumCoverThumbnail(url: album.representativeURL, accent: hiResAmber)
+                AlbumCoverThumbnail(
+                    url: album.representativeURL,
+                    customArtworkPath: album.tracks.first(where: { $0.customArtworkPath != nil })?.customArtworkPath,
+                    accent: hiResAmber
+                )
                     .frame(height: 126)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1287,6 +1548,7 @@ private struct LocalDeckSpectrumVisualizer: View {
 
 private struct AlbumCoverThumbnail: View {
     let url: URL?
+    var customArtworkPath: String? = nil
     let accent: Color
     @State private var image: NSImage? = nil
 
@@ -1307,7 +1569,20 @@ private struct AlbumCoverThumbnail: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
         }
-        .task(id: url) {
+        .task(id: "\(url?.path ?? "")|\(customArtworkPath ?? "")") {
+            if let customArtworkPath, !customArtworkPath.isEmpty {
+                if let cached = LocalArtworkFallback.cachedCustomArtwork(path: customArtworkPath) {
+                    image = cached
+                    return
+                }
+                let loaded = await Task.detached(priority: .utility) {
+                    LocalArtworkFallback.loadCustomArtwork(path: customArtworkPath, maxPixelDimension: 512)
+                }.value
+                if !Task.isCancelled, let loaded {
+                    image = loaded
+                    return
+                }
+            }
             guard let url else { image = nil; return }
             if let cached = LocalArtworkFallback.cachedFolderArtwork(for: url) {
                 image = cached

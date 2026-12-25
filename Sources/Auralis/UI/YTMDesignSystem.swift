@@ -3,6 +3,7 @@ import AppKit
 import CoreText
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import os.lock
 
 /// Renders macOS shortcut strings (e.g. "⇧⌘E", "⌃⌥→ / ⌃⌥←") as evenly spaced individual keycaps.
 struct ShortcutKeycapsView: View {
@@ -237,11 +238,45 @@ extension String {
 }
 
 enum YTMTheme {
-    static let red = Color(red: 1.0, green: 0.0, blue: 0.2)
-    static let redSoft = Color(red: 1.0, green: 0.18, blue: 0.30)
+    private static var accentLock = os_unfair_lock()
+    private static var _accent: AppAccentColor = .crimson
+
+    static var red: Color {
+        let rgb = currentAccent.rgb
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    static var redSoft: Color {
+        let rgb = currentAccent.softRGB
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
     static let green = Color(red: 0.16, green: 0.82, blue: 0.45)
 
-    static let nsRed = NSColor(calibratedRed: 1.0, green: 0.0, blue: 0.2, alpha: 1.0)
+    static var nsRed: NSColor {
+        let rgb = currentAccent.rgb
+        return NSColor(calibratedRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0)
+    }
+
+    /// WCAG-compliant foreground color on top of `YTMTheme.red` (black on bright accents like Amber).
+    static var accentForeground: Color {
+        let rgb = currentAccent.rgb
+        let lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
+        return lum > 0.55 ? .black : .white
+    }
+
+    private static var currentAccent: AppAccentColor {
+        os_unfair_lock_lock(&accentLock)
+        let val = _accent
+        os_unfair_lock_unlock(&accentLock)
+        return val
+    }
+
+    static func applyAccent(_ accent: AppAccentColor) {
+        os_unfair_lock_lock(&accentLock)
+        _accent = accent
+        os_unfair_lock_unlock(&accentLock)
+    }
 
     static func nsWindowBackground(isDark: Bool) -> NSColor {
         isDark
@@ -303,7 +338,7 @@ struct YTMPillButton: View {
     let icon: String?
     var isAccent: Bool = false
     var accentColor: Color = YTMTheme.red
-    var accentForeground: Color = .white
+    var accentForeground: Color = YTMTheme.accentForeground
     var height: CGFloat = 26
     let action: () -> Void
 
@@ -375,7 +410,7 @@ struct YTMToggleChip: View {
     let icon: String
     @Binding var isOn: Bool
     var accentColor: Color = YTMTheme.red
-    var accentForeground: Color = .white
+    var accentForeground: Color = YTMTheme.accentForeground
 
     @State private var hovering = false
 

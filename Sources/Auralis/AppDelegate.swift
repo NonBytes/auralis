@@ -354,7 +354,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     statsService: self.listeningStatsService,
                     trackMemory: self.trackMemoryService,
                     bookmarkService: self.trackBookmarkService,
-                    ambientService: self.ambientSoundService
+                    ambientService: self.ambientSoundService,
+                    localPlayer: self.localPlayerService
                 )
             },
             onImportBackup: { [weak self] in
@@ -366,7 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     statsService: self.listeningStatsService,
                     trackMemory: self.trackMemoryService,
                     bookmarkService: self.trackBookmarkService,
-                    ambientService: self.ambientSoundService
+                    ambientService: self.ambientSoundService,
+                    localPlayer: self.localPlayerService
                 )
             }
         )
@@ -1009,11 +1011,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         all.append(PaletteCommand(
             id: "dsp.peq.ab",
             icon: "arrow.left.arrow.right",
-            title: "Swap PEQ Compare Slot (A ↔ B)",
+            title: "Cycle PEQ Compare Slot (A → B → C)",
             subtitle: "Switch from Slot \(peqStore.activeSlot.rawValue) to Slot \(peqStore.activeSlot.other.rawValue) (\(peqStore.otherSlotProfileName))",
             category: "DSP",
             shortcutHint: "⌘B",
-            keywords: "ab compare swap slot peq eq",
+            keywords: "ab abc compare swap cycle slot peq eq",
             run: { [weak self] in
                 guard let self = self else { return }
                 self.peqStore.toggleSlot()
@@ -1024,6 +1026,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         ))
+        all.append(PaletteCommand(
+            id: "dsp.peq.snapshot",
+            icon: "clock.arrow.circlepath",
+            title: "Save PEQ Snapshot",
+            subtitle: "Save rollback checkpoint for \"\(peqStore.activeProfile.name)\"",
+            category: "DSP",
+            shortcutHint: nil,
+            keywords: "peq snapshot backup save history rollback",
+            run: { [weak self] in
+                guard let self = self else { return }
+                self.peqStore.saveSnapshot(label: self.peqStore.activeProfile.name)
+                self.dynamicHUDController.showNotice(
+                    icon: "clock.arrow.circlepath",
+                    title: "PEQ Snapshot Saved",
+                    subtitle: self.peqStore.activeProfile.name
+                )
+            }
+        ))
+        for accent in AppAccentColor.allCases {
+            all.append(PaletteCommand(
+                id: "theme.accent.\(accent.rawValue)",
+                icon: "paintpalette.fill",
+                title: "Accent Color: \(accent.displayName)",
+                subtitle: "Switch app accent color theme",
+                category: "Appearance",
+                shortcutHint: nil,
+                keywords: "theme color accent \(accent.rawValue) \(accent.displayName.lowercased())",
+                run: { [weak self] in
+                    self?.settings.accentColor = accent
+                    self?.dynamicHUDController.showNotice(
+                        icon: "paintpalette.fill",
+                        title: "Accent → \(accent.displayName)",
+                        subtitle: "Applied live to toolbar and controls"
+                    )
+                }
+            ))
+        }
+        for smart in LocalSmartPlaylist.allCases {
+            all.append(PaletteCommand(
+                id: "local.smart.\(smart.rawValue)",
+                icon: smart.iconName,
+                title: "Local Smart Playlist: \(smart.label)",
+                subtitle: "Open Local Lossless filtered by \(smart.label)",
+                category: "Library",
+                shortcutHint: nil,
+                keywords: "local playlist smart \(smart.rawValue) \(smart.label.lowercased())",
+                run: { [weak self] in
+                    guard let self else { return }
+                    self.settings.activeMusicSource = .localFiles
+                    self.localPlayerService.selectedSmartPlaylist = smart
+                }
+            ))
+        }
         all.append(PaletteCommand(
             id: "dsp.peq.studio",
             icon: "waveform.path.ecg",
@@ -1648,7 +1703,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     settings: self.settings,
                     peqStore: self.peqStore,
                     lyricsService: self.lyricsService,
-                    statsService: self.listeningStatsService
+                    statsService: self.listeningStatsService,
+                    trackMemory: self.trackMemoryService,
+                    bookmarkService: self.trackBookmarkService,
+                    ambientService: self.ambientSoundService,
+                    localPlayer: self.localPlayerService
                 ) {
                     self.dynamicHUDController.showNotice(icon: "checkmark.circle.fill", title: "Backup Exported", subtitle: msg)
                 }
@@ -1668,7 +1727,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     settings: self.settings,
                     peqStore: self.peqStore,
                     lyricsService: self.lyricsService,
-                    statsService: self.listeningStatsService
+                    statsService: self.listeningStatsService,
+                    trackMemory: self.trackMemoryService,
+                    bookmarkService: self.trackBookmarkService,
+                    ambientService: self.ambientSoundService,
+                    localPlayer: self.localPlayerService
                 ) {
                     self.dynamicHUDController.showNotice(icon: "checkmark.circle.fill", title: "Backup Restored", subtitle: msg)
                 }

@@ -64,8 +64,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var preferencesButton: NSButton?
     private var helpButton: NSButton?
 
-    private let activeTint = YTMTheme.nsRed
-
     init(
         webViewController: WebViewController,
         playbackState: PlaybackState,
@@ -221,6 +219,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         settings.$audioOnlyMode
             .receive(on: DispatchQueue.main)
             .sink { [weak self] active in self?.updateAudioOnlyAppearance(active) }
+            .store(in: &cancellables)
+
+        settings.$appTheme
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshAllToolbarAppearances()
+            }
+            .store(in: &cancellables)
+
+        settings.$accentColor
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshAllToolbarAppearances()
+            }
             .store(in: &cancellables)
 
         peqStore.$isEnabled
@@ -386,6 +399,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     private func applyWindowTheme(isDark: Bool) {
         window?.backgroundColor = YTMTheme.nsWindowBackground(isDark: isDark)
+        refreshAllToolbarAppearances()
+    }
+
+    private func refreshAllToolbarAppearances() {
         updatePinAppearance(settings.alwaysOnTop)
         updateMiniAppearance(settings.isMiniPlayerActive)
         updateLyricsAppearance(settings.isLyricsActive)
@@ -400,7 +417,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         let inactiveColor: NSColor = settings.isEffectiveDarkMode
             ? NSColor.white.withAlphaComponent(0.78)
             : NSColor.black.withAlphaComponent(0.72)
-        let color: NSColor = active ? activeTint : inactiveColor
+        let color: NSColor = active ? YTMTheme.nsRed : inactiveColor
         let sizeConfig = NSImage.SymbolConfiguration(pointSize: 13.5, weight: active ? .semibold : .regular)
         let palette: [NSColor] = (active && twoToneForeground != nil) ? [twoToneForeground!, color] : [color]
         let colorConfig = NSImage.SymbolConfiguration(paletteColors: palette)

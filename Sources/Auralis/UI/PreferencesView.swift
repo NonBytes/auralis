@@ -116,6 +116,51 @@ struct PreferencesView: View {
                         )
                         .frame(width: 256)
                     }
+
+                    rowDivider
+
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(YTMTheme.red.opacity(0.14))
+                                .frame(width: 28, height: 28)
+                            Image(systemName: "paintpalette.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(YTMTheme.red)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Accent Color")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(settings.accentColor.displayName)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 8) {
+                            ForEach(AppAccentColor.allCases) { swatch in
+                                let rgb = swatch.rgb
+                                let selected = settings.accentColor == swatch
+                                Button {
+                                    settings.accentColor = swatch
+                                } label: {
+                                    Circle()
+                                        .fill(Color(red: rgb.r, green: rgb.g, blue: rgb.b))
+                                        .frame(width: 20, height: 20)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.0), lineWidth: 2)
+                                                .padding(2)
+                                        )
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(selected ? 0.45 : 0.15), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(swatch.displayName)
+                            }
+                        }
+                    }
                 }
             }
 
