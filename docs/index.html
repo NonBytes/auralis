@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+    } catch {}
+  </script>
+  <title>Auralis — Native macOS 64-bit Hi-Fi Music Hub &amp; DSP Studio</title>
+  <meta name="description" content="Auralis is a free, open-source native macOS music hub and real-time 64-bit CoreAudio Process Tap DSP studio for YouTube Music, Spotify, Apple Music, TIDAL, and Local Lossless files." />
+  <link rel="icon" type="image/png" href="assets/app-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/styles.css" />
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <div id="copy-status" class="sr-only" aria-live="polite"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="assets/app-icon.png" alt="" width="28" height="28" />
+        <span>Auralis</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+          <span data-lang="en">Menu</span>
+          <span data-lang="th">เมนู</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#install"><span data-lang="en">Install</span><span data-lang="th">ติดตั้ง</span></a></li>
+          <li><a href="#features"><span data-lang="en">Features</span><span data-lang="th">ฟีเจอร์</span></a></li>
+          <li><a href="#shortcuts"><span data-lang="en">Shortcuts</span><span data-lang="th">คีย์ลัด</span></a></li>
+          <li><a href="#api"><span data-lang="en">API &amp; CLI</span><span data-lang="th">API &amp; CLI</span></a></li>
+          <li><a href="#privacy"><span data-lang="en">Privacy</span><span data-lang="th">ความเป็นส่วนตัว</span></a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" data-set-lang="en" aria-pressed="true">EN</button>
+          <button type="button" data-set-lang="th" aria-pressed="false">TH</button>
+        </div>
+
+        <button id="theme-toggle" class="icon-btn" type="button">
+          <span class="theme-icon-to-dark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </span>
+          <span class="theme-icon-to-light" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </span>
+          <span class="sr-only theme-icon-to-dark">Switch to dark theme</span>
+          <span class="sr-only theme-icon-to-light">Switch to light theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero container">
+      <img class="hero-icon" src="assets/app-icon.png" alt="Auralis App Icon" width="88" height="88" />
+      <div class="badges">
+        <span class="badge badge-accent">v1.8.1</span>
+        <span class="badge">macOS 14.2+</span>
+        <span class="badge">Apple Silicon</span>
+        <span class="badge">Zero Dependencies</span>
+        <span class="badge">MIT License</span>
+      </div>
+
+      <h1>Auralis</h1>
+      <p class="hero-subtitle" data-lang="en">
+        Native macOS 64-bit Hi-Fi music hub &amp; system-wide CoreAudio DSP studio.
+        Unite YouTube Music, Spotify, Apple Music, TIDAL, and Local Lossless files with a 20-band Parametric EQ, AutoEQ, HiBy-style MSEB, FIR export, and synced desktop lyrics — no Electron.
+      </p>
+      <p class="hero-subtitle" data-lang="th">
+        แอปฟังเพลงและสตูดิโอ DSP 64-bit แบบ Native สำหรับ macOS
+        รวม YouTube Music, Spotify, Apple Music, TIDAL และไฟล์ Local Lossless ไว้ในที่เดียว พร้อม Parametric EQ 20 แบนด์, AutoEQ, MSEB (สไตล์ HiBy), Export FIR และเนื้อเพลงลอยบนจอ — ไม่ใช้ Electron และไม่มี dependency ภายนอก
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">
+          <span data-lang="en">Download v1.8.1 (.dmg)</span>
+          <span data-lang="th">ดาวน์โหลด v1.8.1 (.dmg)</span>
+        </a>
+        <a class="btn" href="#install">
+          <span data-lang="en">Homebrew Install</span>
+          <span data-lang="th">ติดตั้งผ่าน Homebrew</span>
+        </a>
+        <a class="btn" href="https://github.com/NonBytes/auralis">
+          <span>GitHub</span>
+        </a>
+      </div>
+
+      <figure class="hero-shot">
+        <img src="assets/peq-studio-screenshot.jpg" alt="Auralis Audio and Parametric EQ Studio floating above a live TIDAL spectrum visualizer" />
+        <figcaption>
+          <span data-lang="en">Audio &amp; Parametric EQ Studio running over live TIDAL Desktop audio with real-time RTA, Slot A/B/C, Spatial Audio, and audiophile mastering controls.</span>
+          <span data-lang="th">หน้า Audio &amp; Parametric EQ Studio ทำงานบนเสียงสดจาก TIDAL Desktop พร้อมกราฟ RTA, Slot A/B/C, Spatial Audio และชุดเครื่องมือปรับเสียงระดับสตูดิโอ</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Highlights -->
+    <section class="section">
+      <div class="container">
+        <div class="grid-3">
+          <article class="card">
+            <h3><span data-lang="en">5-Source Unified Hub</span><span data-lang="th">รวม 5 แหล่งเพลงในแอปเดียว</span></h3>
+            <p data-lang="en">Switch cleanly between YouTube Music, Spotify, Apple Music, TIDAL Desktop, and Local Lossless files with unified live transport controls and auto-exclusive playback.</p>
+            <p data-lang="th">สลับระหว่าง YouTube Music, Spotify, Apple Music, TIDAL Desktop และไฟล์ Local Lossless ได้ลื่นๆ พร้อมแถบควบคุมกลางและสลับเล่นอัตโนมัติ</p>
+          </article>
+          <article class="card">
+            <h3><span data-lang="en">Driverless 64-bit DSP</span><span data-lang="th">DSP 64-bit ไม่ต้องลงไดรเวอร์</span></h3>
+            <p data-lang="en">Powered by macOS CoreAudio Process Taps and Accelerate (<code>vDSP</code>) for system-wide or per-app routing — no virtual audio drivers, kexts, or Electron overhead (~11 MB DMG).</p>
+            <p data-lang="th">ใช้ CoreAudio Process Taps และ Accelerate (<code>vDSP</code>) ปรับเสียงได้ทั้งเครื่องหรือเฉพาะแอป ไม่ต้องติดตั้ง virtual driver (ขนาด DMG ~11 MB)</p>
+          </article>
+          <article class="card">
+            <h3><span data-lang="en">Audiophile Ready</span><span data-lang="th">ครบเครื่องสำหรับสาย Audiophile</span></h3>
+            <p data-lang="en">20-band M/S &amp; L/R Dynamic PEQ, 8,850+ AutoEQ profiles, HiBy-style MSEB, Linear/Min-Phase FIR <code>.wav</code> export, ISO 226, <code>dBTP / LUFS / DR</code>, Vectorscope, and ABX tests.</p>
+            <p data-lang="th">PEQ 20 แบนด์ (M/S, L/R, Dynamic), AutoEQ 8,850+ รุ่น, MSEB สไตล์ HiBy, Export FIR <code>.wav</code> (Linear/Min-Phase), ISO 226, มิเตอร์ <code>dBTP / LUFS / DR</code> และทดสอบ ABX</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install -->
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Getting Started</span><span data-lang="th">เริ่มต้นใช้งาน</span></span>
+          <h2><span data-lang="en">Installation</span><span data-lang="th">การติดตั้ง</span></h2>
+          <p class="section-lead" data-lang="en">Requires macOS 14.2 (Sonoma) or newer on Apple Silicon (<code>arm64</code>). Intel Macs can build from source.</p>
+          <p class="section-lead" data-lang="th">รองรับ macOS 14.2 (Sonoma) ขึ้นไปบน Apple Silicon (<code>arm64</code>) ส่วนเครื่อง Intel สามารถ build จากซอร์สโค้ดได้</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3><span data-lang="en">Homebrew (Recommended)</span><span data-lang="th">Homebrew (แนะนำ)</span></h3>
+            <div class="code-block">
+              <pre><code>brew tap NonBytes/auralis https://github.com/NonBytes/auralis
+brew trust --cask nonbytes/auralis/auralis
+brew install --cask auralis</code></pre>
+            </div>
+            <p class="spacer-top"><span data-lang="en">Upgrade or fully uninstall:</span><span data-lang="th">อัปเกรดหรือถอนการติดตั้งแบบสะอาด:</span></p>
+            <div class="code-block">
+              <pre><code>brew upgrade --cask auralis
+brew uninstall --zap --cask auralis</code></pre>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3><span data-lang="en">Direct Download (.dmg)</span><span data-lang="th">ดาวน์โหลดโดยตรง (.dmg)</span></h3>
+            <p data-lang="en">Download <code>Auralis-1.8.1-arm64.dmg</code> from <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">GitHub Releases</a>, verify with <code>SHA256SUMS.txt</code> if desired, and drag <strong>Auralis.app</strong> to <code>/Applications</code>.</p>
+            <p data-lang="th">ดาวน์โหลด <code>Auralis-1.8.1-arm64.dmg</code> จาก <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">GitHub Releases</a> (ตรวจ checksum จาก <code>SHA256SUMS.txt</code> ได้) แล้วลาก <strong>Auralis.app</strong> ไปใส่ใน <code>/Applications</code></p>
+            <p class="spacer-top"><span data-lang="en">If macOS Gatekeeper warns on first launch (ad-hoc signed, no paid Developer ID):</span><span data-lang="th">หาก Gatekeeper แจ้งเตือนตอนเปิดครั้งแรก (ad-hoc signed ยังไม่มี Developer ID):</span></p>
+            <div class="code-block">
+              <pre><code>xattr -dr com.apple.quarantine /Applications/Auralis.app</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="card spacer-top">
+          <h3><span data-lang="en">Optional: TIDAL Desktop Helper</span><span data-lang="th">ตัวเสริม: การเชื่อมต่อ TIDAL Desktop</span></h3>
+          <p data-lang="en">64-bit DSP works out of the box with <code>TIDAL.app</code> — just turn off <strong>Exclusive Mode</strong> inside TIDAL settings. To display live track titles, artwork, and smooth timeline sync via external <code>media-control</code> (keeps Auralis zero-dependency):</p>
+          <p data-lang="th">ระบบเสียง 64-bit DSP ใช้งานกับ <code>TIDAL.app</code> ได้ทันที (ปิด <strong>Exclusive Mode</strong> ในตั้งค่า TIDAL) หากต้องการแสดงชื่อเพลง ปก และเวลาเพลงสด ผ่าน <code>media-control</code>:</p>
+          <div class="code-block">
+            <pre><code>brew tap ungive/media-control && brew trust ungive/media-control && brew install media-control</code></pre>
+          </div>
+          <p class="spacer-top"><span data-lang="en">Then click <strong>Re-check</strong> inside the TIDAL tab. Granting <strong>Accessibility</strong> is optional and only needed to resume TIDAL silently in the background after playing Spotify or Apple Music.</span><span data-lang="th">จากนั้นกด <strong>Re-check</strong> ในแท็บ TIDAL (สิทธิ์ <strong>Accessibility</strong> เป็นตัวเลือกเสริม เฉพาะกรณีต้องการสั่งเล่น TIDAL แบบเบื้องหลังหลังจากฟัง Spotify / Apple Music)</span></p>
+        </div>
+
+        <div class="card spacer-top">
+          <h3><span data-lang="en">Build from Source</span><span data-lang="th">Build จากซอร์สโค้ด</span></h3>
+          <div class="code-block">
+            <pre><code>git clone https://github.com/NonBytes/auralis.git
+cd auralis
+swift test
+./scripts/build-app.sh --install --open</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Documentation</span><span data-lang="th">เอกสารฟีเจอร์</span></span>
+          <h2><span data-lang="en">Full Feature Overview</span><span data-lang="th">ภาพรวมฟีเจอร์ทั้งหมด</span></h2>
+          <p class="section-lead" data-lang="en">Everything below is built natively inside Auralis — see the full Markdown docs on <a href="https://github.com/NonBytes/auralis/blob/main/docs/FEATURES.md">GitHub</a>.</p>
+          <p class="section-lead" data-lang="th">ฟีเจอร์ทั้งหมดพัฒนาแบบ native ในตัวแอป — อ่านฉบับเต็มเพิ่มเติมได้ที่ <a href="https://github.com/NonBytes/auralis/blob/main/docs/FEATURES.md">GitHub</a></p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <h3><span data-lang="en">Simple &amp; Pro Parametric EQ (⇧⌘E)</span><span data-lang="th">Simple EQ &amp; Pro Parametric EQ (⇧⌘E)</span></h3>
+            <ul data-lang="en">
+              <li><strong>Simple EQ:</strong> 10-band classic graphic sliders + 12 presets and automatic clip-safe preamp.</li>
+              <li><strong>Pro 20-Band PEQ:</strong> 24 cascaded stages, 8 filter types (<code>PK, LSQ, HSQ, LPF, HPF, BP, NO, AP</code>), <code>12/24/48 dB/oct</code> slopes, <strong>Mid/Side &amp; L/R</strong>, and per-band <strong>Dynamic EQ (D)</strong>.</li>
+              <li><strong>Workflow:</strong> <strong>Slot A/B/C</strong> compare (<code>⌘B</code>) with Equal-Loudness match (<code>EQ-L</code>), <strong>Snapshot History</strong> (10 rollbacks), Undo/Redo, Solo (<code>S</code>), <strong>8,850+ AutoEQ Cloud</strong>, drag-and-drop <code>.txt</code>, and QR / <code>auralis://eq</code> preset sharing.</li>
+              <li><strong>Tactile Controls:</strong> Hover any slider and scroll with your mouse wheel or trackpad (hold <kbd>⌥</kbd> for <code>0.25×</code> fine control). The <strong>PEQ Guide (?)</strong> opens as a standalone draggable window beside the studio.</li>
+            </ul>
+            <ul data-lang="th">
+              <li><strong>Simple EQ:</strong> 10 แบนด์ใช้ง่าย พร้อม 12 presets และลด preamp กันเสียงแตกอัตโนมัติ</li>
+              <li><strong>Pro PEQ 20 แบนด์:</strong> 24 cascaded stages, 8 ชนิดฟิลเตอร์ (<code>PK, LSQ, HSQ, LPF, HPF, BP, NO, AP</code>), slope <code>12/24/48 dB/oct</code>, <strong>Mid/Side &amp; L/R</strong> และ <strong>Dynamic EQ (D)</strong> รายแบนด์</li>
+              <li><strong>การทำงาน:</strong> เทียบ <strong>Slot A/B/C</strong> (<code>⌘B</code>) พร้อมปรับความดังเท่ากัน (<code>EQ-L</code>), <strong>Snapshot History</strong> ย้อนกลับได้ 10 รอบ, Undo/Redo, Solo (<code>S</code>), <strong>AutoEQ Cloud 8,850+ รุ่น</strong>, ลากวาง <code>.txt</code> และแชร์ผ่าน QR / <code>auralis://eq</code></li>
+              <li><strong>การควบคุม:</strong> ชี้เมาส์บน slider แล้วหมุนลูกกลิ้งหรือเลื่อน trackpad เพื่อปรับค่าได้ทันที (กด <kbd>⌥</kbd> ค้าง = <code>0.25×</code> ละเอียด) และหน้าต่าง <strong>PEQ Guide (?)</strong> ลากแยกออกไปวางข้างๆ ได้</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <h3><span data-lang="en">Mastering, Spatial &amp; Audiophile Tools</span><span data-lang="th">ชุดเครื่องมือ Mastering, Spatial &amp; Audiophile</span></h3>
+            <ul data-lang="en">
+              <li><strong>HiBy-Style MSEB:</strong> 10 perceptual sound-character sliders with 6 presets &amp; auto-headroom.</li>
+              <li><strong>FIR Convolution &amp; Export:</strong> Real-time overlap-save FFT (up to 8,192 taps) + bake active EQ/MSEB/ISO 226/AA Filter into <strong>Linear-Phase or Minimum-Phase 32-bit float <code>.wav</code></strong> (44.1 / 48 / 96 kHz).</li>
+              <li><strong>Sculpting:</strong> ISO 226 contour (45–83 phon), Dynamic De-Esser (~6.5 kHz), Sub-Bass Harmonic Exciter (&lt;95 Hz), Tilt EQ, 3-Band Imager, Transient Shaper, BS2B Crossfeed, Mono Maker, Polarity Invert (Ø), AA Filter, TPDF Dither, and Adjustable Limiter Ceiling (<code>-0.1</code> to <code>-2.0 dBTP</code>).</li>
+              <li><strong>Analysis:</strong> 4× oversampled <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, Vectorscope, Waterfall Spectrogram, safe <code>-18 dBFS</code> L/R balance test, Test Tone Generator, and Double-Blind <strong>ABX Test</strong>.</li>
+            </ul>
+            <ul data-lang="th">
+              <li><strong>MSEB สไตล์ HiBy:</strong> ปรับคาแร็กเตอร์เสียงเชิงความรู้สึก 10 แถบ พร้อม 6 presets และ auto-headroom</li>
+              <li><strong>FIR Convolution &amp; Export:</strong> Engine แบบ overlap-save FFT (สูงสุด 8,192 taps) และ export เส้น EQ/MSEB/ISO 226/AA Filter เป็นไฟล์ <strong><code>.wav</code> Linear-Phase หรือ Minimum-Phase 32-bit float</strong> (44.1 / 48 / 96 kHz)</li>
+              <li><strong>การปรับแต่ง:</strong> ISO 226 (45–83 phon), Dynamic De-Esser (~6.5 kHz), Sub-Bass Exciter (&lt;95 Hz), Tilt EQ, 3-Band Imager, Transient Shaper, Crossfeed, Mono Maker, Polarity Invert (Ø), AA Filter, TPDF Dither และ Limiter Ceiling (<code>-0.1</code> ถึง <code>-2.0 dBTP</code>)</li>
+              <li><strong>การวิเคราะห์:</strong> 4× <code>dBTP</code>, Short-Term <code>LUFS</code>, <code>DR</code>, Phase Correlation, Vectorscope, Waterfall Spectrogram, เทสบาลานซ์ซ้าย/ขวา (<code>-18 dBFS</code>), Test Tone และทดสอบ <strong>ABX</strong></li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <h3><span data-lang="en">Local Lossless Player (⌥⌘5)</span><span data-lang="th">เครื่องเล่น Local Lossless (⌥⌘5)</span></h3>
+            <ul data-lang="en">
+              <li><strong>Formats:</strong> Native <code>AVAudioSourceNode</code> supporting <code>FLAC, ALAC, WAV, AIFF, M4A, MP3, AAC, CAF, DSD (.dsf/.dff)</code>, and <code>.cue</code> album sheets with <strong>Gapless Playback</strong>.</li>
+              <li><strong>Library:</strong> Custom &amp; <strong>Smart Playlists</strong> (Hi-Res, DSD, MQA, Favorites, Lossless, Recently Added), drag-to-reorder, non-destructive metadata &amp; custom artwork editor, incremental recursive <code>FSEvents</code> Watched Folders, and <code>.m3u8</code> import/export.</li>
+              <li><strong>DAC Precision:</strong> True BS.1770-4 <strong>Track + Album ReplayGain 2.0</strong> scanner, Bit-Perfect Bypass (with read-only live meters), optional Exclusive DAC (<strong>Hog Mode</strong>), and auto-match DAC sample rate.</li>
+            </ul>
+            <ul data-lang="th">
+              <li><strong>ฟอร์แมต:</strong> รองรับ <code>FLAC, ALAC, WAV, AIFF, M4A, MP3, AAC, CAF, DSD (.dsf/.dff)</code> และไฟล์ <code>.cue</code> แบบ <strong>Gapless</strong></li>
+              <li><strong>คลังเพลง:</strong> <strong>Custom &amp; Smart Playlists</strong> (Hi-Res, DSD, MQA, Favorites, Lossless, Recently Added), ลากเรียงลำดับ, แก้ metadata &amp; เปลี่ยนปกแบบไม่แตะไฟล์จริง, Watched Folders (<code>FSEvents</code>), และ import/export <code>.m3u8</code></li>
+              <li><strong>ความแม่นยำ DAC:</strong> สแกน <strong>ReplayGain 2.0 ทั้ง Track และ Album</strong>, โหมด Bit-Perfect Bypass (มิเตอร์ยังทำงานสด), <strong>Hog Mode</strong> และปรับ sample rate DAC อัตโนมัติตามเพลง</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <h3><span data-lang="en">Lyrics, Productivity &amp; Stats</span><span data-lang="th">เนื้อเพลง การใช้งาน &amp; สถิติการฟัง</span></h3>
+            <ul data-lang="en">
+              <li><strong>Synced Lyrics Everywhere:</strong> Smooth 0.2s interpolated sync across Desktop Lyrics, Lyrics Window (<code>⇧⌘K</code>), and Cinema Mode (<code>⇧⌘N</code>) for all 5 sources (including TIDAL <code>media-control</code> stream). Powered by LRCLIB (500-track offline cache), Romaji, and bilingual translation (<code>TH/EN/JA/KO/ZH</code>).</li>
+              <li><strong>Listening Stats (⇧⌘S):</strong> 100% local charts, 24h rhythm, daily streaks, Wrapped PNG export, CSV/JSON export, and cross-app track replay.</li>
+              <li><strong>Everyday Tools:</strong> Per-Track Auto-Memory, Mood Modes, offline Ambient Soundscapes mixer, Pomodoro Focus &amp; Sleep Timers, A-B Loop, Notch HUD, Mini Player, Live Dock Art, Command Palette (<code>⌘K</code>), Last.fm &amp; ListenBrainz, Discord RPC, and JSON Backup / Cloud Sync.</li>
+            </ul>
+            <ul data-lang="th">
+              <li><strong>เนื้อเพลงซิงค์ลื่นทุกโหมด:</strong> Sync ละเอียดทุก 0.2s ทั้ง Desktop Lyrics, หน้าต่าง Lyrics (<code>⇧⌘K</code>) และ Cinema Mode (<code>⇧⌘N</code>) ครบทั้ง 5 แหล่งเพลง (รวม TIDAL stream) ดึงจาก LRCLIB (cache ออฟไลน์ 500 เพลง), Romaji และแปลภาษา (<code>TH/EN/JA/KO/ZH</code>)</li>
+              <li><strong>สถิติการฟัง (⇧⌘S):</strong> เก็บในเครื่อง 100% พร้อมกราฟ, จังหวะการฟัง 24 ชม., streak, export รูป Wrapped PNG และ CSV/JSON</li>
+              <li><strong>เครื่องมือเสริม:</strong> จำค่าต่อเพลงอัตโนมัติ (Track Memory), Mood Modes, Ambient Soundscapes ออฟไลน์, Focus &amp; Sleep Timer, A-B Loop, Notch HUD, Mini Player, ไอคอน Dock ตามปก, Command Palette (<code>⌘K</code>), Last.fm / ListenBrainz, Discord RPC และ Backup / Cloud Sync</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="callout">
+          <span data-lang="en"><strong>Known macOS / Bluetooth Limitation:</strong> Running any CoreAudio Process Tap EQ (Auralis, SoundSource, eqMac) alongside macOS Control Center → <em>Spatialize Stereo: Head Tracked</em> on AirPods/Beats can cause brief crackle at track starts due to Bluetooth motion telemetry. Auralis automatically requests a 1024-frame Bluetooth buffer and shows an info banner; switch Spatialize Stereo to <strong>Fixed</strong> or <strong>Off</strong> for clean playback.</span>
+          <span data-lang="th"><strong>ข้อจำกัด macOS / Bluetooth ที่ทราบแล้ว:</strong> การเปิด EQ ที่ใช้ CoreAudio Process Tap (เช่น Auralis, SoundSource, eqMac) คู่กับ <em>Spatialize Stereo: Head Tracked</em> ใน Control Center บน AirPods/Beats อาจทำให้เสียงแตกหรือหายเสี้ยววิตรงต้นเพลง เพราะมีการส่งข้อมูลเซ็นเซอร์ผ่าน Bluetooth พร้อมเสียง Auralis ตั้ง buffer 1024 frames ให้อัตโนมัติ แนะนำตั้งเป็น <strong>Fixed</strong> หรือ <strong>Off</strong> เพื่อเสียงที่ลื่นคลีน</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Shortcuts -->
+    <section id="shortcuts" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Keyboard</span><span data-lang="th">คีย์บอร์ด</span></span>
+          <h2><span data-lang="en">Keyboard Shortcuts</span><span data-lang="th">คีย์ลัดทั้งหมด</span></h2>
+          <p class="section-lead" data-lang="en">Global hotkeys use native Carbon <code>RegisterEventHotKey</code> — no Accessibility permission required — and can be customized in Settings.</p>
+          <p class="section-lead" data-lang="th">Global hotkeys ใช้ Carbon <code>RegisterEventHotKey</code> โดยไม่ต้องขอสิทธิ์ Accessibility และปรับแต่งเองได้ใน Settings</p>
+        </div>
+
+        <div class="grid-2">
+          <div tabindex="0" role="region" aria-labelledby="cap-inapp" class="table-wrapper">
+            <table>
+              <caption id="cap-inapp"><span data-lang="en">In-App Shortcuts</span><span data-lang="th">คีย์ลัดในแอป</span></caption>
+              <thead>
+                <tr>
+                  <th><span data-lang="en">Action</span><span data-lang="th">คำสั่ง</span></th>
+                  <th><span data-lang="en">Shortcut</span><span data-lang="th">ปุ่มลัด</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th>Command Palette</th><td data-label="Shortcut"><kbd>⌘K</kbd></td></tr>
+                <tr><th>Audio &amp; PEQ Studio</th><td data-label="Shortcut"><kbd>⇧⌘E</kbd></td></tr>
+                <tr><th><span data-lang="en">Cycle PEQ Slot (A / B / C)</span><span data-lang="th">สลับ Slot PEQ (A / B / C)</span></th><td data-label="Shortcut"><kbd>⌘B</kbd></td></tr>
+                <tr><th><span data-lang="en">Switch Source (YTM / Spotify / AM / TIDAL / Local)</span><span data-lang="th">สลับแหล่งเพลง</span></th><td data-label="Shortcut"><kbd>⌥⌘1</kbd>–<kbd>⌥⌘5</kbd></td></tr>
+                <tr><th>Play / Pause</th><td data-label="Shortcut"><kbd>⌥⌘P</kbd></td></tr>
+                <tr><th>Next / Previous Track</th><td data-label="Shortcut"><kbd>⌘→</kbd> / <kbd>⌘←</kbd></td></tr>
+                <tr><th>Volume Up / Down · Mute</th><td data-label="Shortcut"><kbd>⌘↑</kbd> / <kbd>⌘↓</kbd> · <kbd>⇧⌘D</kbd></td></tr>
+                <tr><th>A-B Loop</th><td data-label="Shortcut"><kbd>⌥⌘L</kbd></td></tr>
+                <tr><th>Synced Lyrics</th><td data-label="Shortcut"><kbd>⇧⌘K</kbd></td></tr>
+                <tr><th>Cinema Mode</th><td data-label="Shortcut"><kbd>⇧⌘N</kbd></td></tr>
+                <tr><th>Listening Stats</th><td data-label="Shortcut"><kbd>⇧⌘S</kbd></td></tr>
+                <tr><th>Mini Player · Audio-Only · Pin</th><td data-label="Shortcut"><kbd>⇧⌘M</kbd> · <kbd>⇧⌘A</kbd> · <kbd>⇧⌘T</kbd></td></tr>
+                <tr><th>Settings · Guide</th><td data-label="Shortcut"><kbd>⌘,</kbd> · <kbd>⇧⌘/</kbd></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="cap-global" class="table-wrapper">
+            <table>
+              <caption id="cap-global"><span data-lang="en">Global Shortcuts (System-Wide)</span><span data-lang="th">Global Shortcuts (กดได้จากทุกแอป)</span></caption>
+              <thead>
+                <tr>
+                  <th><span data-lang="en">Action</span><span data-lang="th">คำสั่ง</span></th>
+                  <th><span data-lang="en">Default</span><span data-lang="th">ค่าเริ่มต้น</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th>Play / Pause</th><td data-label="Default"><kbd>⌃⌥Space</kbd></td></tr>
+                <tr><th>Next / Previous Track</th><td data-label="Default"><kbd>⌃⌥→</kbd> / <kbd>⌃⌥←</kbd></td></tr>
+                <tr><th>Toggle Mini Player</th><td data-label="Default"><kbd>⌃⌥M</kbd></td></tr>
+                <tr><th>Show / Hide Main Window</th><td data-label="Default"><kbd>⌃⌥Y</kbd></td></tr>
+                <tr><th>Toggle PEQ ON / OFF</th><td data-label="Default"><kbd>⌃⌥E</kbd></td></tr>
+                <tr><th>Switch PEQ Slot</th><td data-label="Default"><kbd>⌃⌥S</kbd></td></tr>
+                <tr><th>Toggle Ambient Mixer</th><td data-label="Default"><kbd>⌃⌥A</kbd></td></tr>
+                <tr><th>Toggle Desktop Lyrics</th><td data-label="Default"><kbd>⌃⌥L</kbd></td></tr>
+                <tr><th>Duck Audio (15%)</th><td data-label="Default"><kbd>⌃⌥D</kbd></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- API & CLI -->
+    <section id="api" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Automation</span><span data-lang="th">ระบบอัตโนมัติ</span></span>
+          <h2><span data-lang="en">HTTP API, CLI &amp; URL Scheme</span><span data-lang="th">HTTP API, CLI &amp; URL Scheme</span></h2>
+          <p class="section-lead" data-lang="en">Disabled by default. Binds strictly to loopback <code>127.0.0.1:26538</code> with constant-time 256-bit Bearer token auth, anti-CSRF, DNS-rebinding guards, and rate limiting. Full reference in <a href="https://github.com/NonBytes/auralis/blob/main/docs/API.md">docs/API.md</a>.</p>
+          <p class="section-lead" data-lang="th">ปิดไว้เป็นค่าเริ่มต้น ผูกเฉพาะ <code>127.0.0.1:26538</code> พร้อม Bearer token 256-bit, กัน CSRF / DNS-rebinding และ rate limit อ่านรายการเต็มได้ที่ <a href="https://github.com/NonBytes/auralis/blob/main/docs/API.md">docs/API.md</a></p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3><span data-lang="en">Localhost API &amp; CLI</span><span data-lang="th">Localhost API &amp; CLI</span></h3>
+            <div class="code-block">
+              <pre><code>curl -fsS -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
+  http://127.0.0.1:26538/api/status
+
+# Or use the included zero-dep CLI
+export AURALIS_TOKEN="&lt;YOUR_TOKEN&gt;"
+./scripts/auralis-cli source local
+./scripts/auralis-cli mood late-night
+./scripts/auralis-cli duck</code></pre>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="cap-url" class="table-wrapper">
+            <table>
+              <caption id="cap-url"><span data-lang="en">Custom URL Routes (No API Server Required)</span><span data-lang="th">URL Scheme (ไม่ต้องเปิด HTTP API)</span></caption>
+              <thead>
+                <tr>
+                  <th><span data-lang="en">Category</span><span data-lang="th">หมวด</span></th>
+                  <th><span data-lang="en">Route</span><span data-lang="th">ตัวอย่าง</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th>Playback</th><td data-label="Route"><code>auralis://playpause</code>, <code>next</code>, <code>previous</code></td></tr>
+                <tr><th>Source</th><td data-label="Route"><code>auralis://source/tidal</code>, <code>local</code>, <code>spotify</code></td></tr>
+                <tr><th>PEQ</th><td data-label="Route"><code>auralis://peq/toggle</code>, <code>peq/profile?name=...</code></td></tr>
+                <tr><th>Mood &amp; Ambient</th><td data-label="Route"><code>auralis://mood/coding</code>, <code>ambient/focus-rain</code></td></tr>
+                <tr><th>Views &amp; Focus</th><td data-label="Route"><code>auralis://desktop-lyrics</code>, <code>focus/start?minutes=25</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy -->
+    <section id="privacy" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker"><span data-lang="en">Trust &amp; License</span><span data-lang="th">ความปลอดภัย &amp; ใบอนุญาต</span></span>
+          <h2><span data-lang="en">Permissions &amp; Privacy</span><span data-lang="th">สิทธิ์การใช้งาน &amp; ความเป็นส่วนตัว</span></h2>
+        </div>
+
+        <div class="grid-3">
+          <article class="card">
+            <h3><span data-lang="en">System Audio Recording</span><span data-lang="th">System Audio Recording</span></h3>
+            <p data-lang="en">Used exclusively by macOS CoreAudio Process Taps for live in-memory EQ, Spatial Audio, and metering. <strong>Auralis never records, saves, or uploads audio.</strong></p>
+            <p data-lang="th">ใช้เฉพาะ CoreAudio Process Taps เพื่อปรับ EQ, Spatial Audio และแสดงมิเตอร์สดในหน่วยความจำเท่านั้น <strong>ไม่มีการอัด บันทึก หรืออัปโหลดเสียง</strong></p>
+          </article>
+          <article class="card">
+            <h3><span data-lang="en">Optional Permissions</span><span data-lang="th">สิทธิ์เสริม (ไม่บังคับ)</span></h3>
+            <p data-lang="en">App Automation is only requested if you control Spotify or Apple Music. Accessibility is only needed for silent background TIDAL switching. Global hotkeys need neither.</p>
+            <p data-lang="th">ขอ App Automation เฉพาะตอนคุม Spotify / Apple Music และ Accessibility เฉพาะตอนสลับเปิด TIDAL เบื้องหลัง คีย์ลัดทั้งเครื่องไม่ต้องขอสิทธิ์ใดๆ</p>
+          </article>
+          <article class="card">
+            <h3><span data-lang="en">Open Source &amp; Zero Telemetry</span><span data-lang="th">Open Source &amp; ไม่มี Telemetry</span></h3>
+            <p data-lang="en">MIT licensed, zero analytics, zero accounts required. Full endpoint and data-path audit available in <a href="https://github.com/NonBytes/auralis/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+            <p data-lang="th">สัญญาอนุญาต MIT ไม่มีระบบติดตาม ไม่มีบัญชีบังคับ ตรวจรายการ endpoint และข้อมูลในเครื่องทั้งหมดได้ที่ <a href="https://github.com/NonBytes/auralis/blob/main/SECURITY.md">SECURITY.md</a></p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Auralis · MIT License · Native macOS 64-bit Hi-Fi Hub</div>
+      <div class="footer-links">
+        <a href="https://github.com/NonBytes/auralis">GitHub</a>
+        <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">Releases</a>
+        <a href="https://github.com/NonBytes/auralis/blob/main/docs/FEATURES.md">FEATURES.md</a>
+        <a href="https://github.com/NonBytes/auralis/blob/main/docs/API.md">API.md</a>
+        <a href="https://github.com/NonBytes/auralis/blob/main/docs/SHORTCUTS.md">SHORTCUTS.md</a>
+        <a href="https://github.com/NonBytes/auralis/blob/main/SECURITY.md">SECURITY.md</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

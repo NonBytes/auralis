@@ -29,6 +29,7 @@ Control **YouTube Music**, **Spotify**, **Apple Music**, **TIDAL**, and **Local 
 
 ## Documentation
 
+- **[Website & Docs (EN / TH)](https://nonbytes.github.io/auralis/)** — Bilingual landing page, install guide, features, shortcuts, and API reference
 - **[Features](docs/FEATURES.md)** — 5-source hub, TIDAL Desktop, Local Lossless player, Bit-Perfect Bypass, 64-bit PEQ/FIR/Spatial DSP, Lyrics, Ambient Mixer, Stats & more
 - **[API & Automation](docs/API.md)** — Localhost HTTP API, `auralis-cli`, `auralis://` URL scheme & Raycast Script Commands
 - **[Keyboard Shortcuts](docs/SHORTCUTS.md)** — In-app and customizable global hotkeys
