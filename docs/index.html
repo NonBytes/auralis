@@ -116,7 +116,25 @@
       </div>
 
       <figure class="hero-shot">
-        <img src="assets/peq-studio-screenshot.jpg" alt="Auralis Audio and Parametric EQ Studio floating above a live TIDAL spectrum visualizer" />
+        <div class="window-bar" aria-hidden="true">
+          <span class="window-dot window-dot-r"></span>
+          <span class="window-dot window-dot-y"></span>
+          <span class="window-dot window-dot-g"></span>
+          <span class="window-title">Auralis — Audio &amp; Parametric EQ Studio</span>
+        </div>
+        <button class="shot-zoom" id="shot-open" type="button" aria-haspopup="dialog"
+          aria-label="View Auralis Audio and Parametric EQ Studio screenshot in full size">
+          <img src="assets/peq-studio-screenshot.jpg" alt="Auralis Audio and Parametric EQ Studio floating above a live TIDAL spectrum visualizer" />
+          <span class="zoom-hint" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.5" y2="16.5"></line>
+              <line x1="11" y1="8" x2="11" y2="14"></line>
+              <line x1="8" y1="11" x2="14" y2="11"></line>
+            </svg>
+            <span data-lang="en">Click to zoom</span><span data-lang="th">คลิกเพื่อขยาย</span>
+          </span>
+        </button>
         <figcaption>
           <span data-lang="en">Audio &amp; Parametric EQ Studio running over live TIDAL Desktop audio with real-time RTA, Slot A/B/C, Spatial Audio, and audiophile mastering controls.</span>
           <span data-lang="th">หน้า Audio &amp; Parametric EQ Studio ทำงานบนเสียงสดจาก TIDAL Desktop พร้อมกราฟ RTA, Slot A/B/C, Spatial Audio และชุดเครื่องมือปรับเสียงระดับสตูดิโอ</span>
@@ -129,16 +147,34 @@
       <div class="container">
         <div class="grid-3">
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 12 12 17 22 12"></polyline>
+                <polyline points="2 17 12 22 22 17"></polyline>
+              </svg>
+            </div>
             <h3><span data-lang="en">5-Source Unified Hub</span><span data-lang="th">รวม 5 แหล่งเพลงในแอปเดียว</span></h3>
             <p data-lang="en">Switch cleanly between YouTube Music, Spotify, Apple Music, TIDAL Desktop, and Local Lossless files with unified live transport controls and auto-exclusive playback.</p>
             <p data-lang="th">สลับระหว่าง YouTube Music, Spotify, Apple Music, TIDAL Desktop และไฟล์ Local Lossless ได้ลื่นๆ พร้อมแถบควบคุมกลางและสลับเล่นอัตโนมัติ</p>
           </article>
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+              </svg>
+            </div>
             <h3><span data-lang="en">Driverless 64-bit DSP</span><span data-lang="th">DSP 64-bit ไม่ต้องลงไดรเวอร์</span></h3>
             <p data-lang="en">Powered by macOS CoreAudio Process Taps and Accelerate (<code>vDSP</code>) for system-wide or per-app routing — no virtual audio drivers, kexts, or Electron overhead (~11 MB DMG).</p>
             <p data-lang="th">ใช้ CoreAudio Process Taps และ Accelerate (<code>vDSP</code>) ปรับเสียงได้ทั้งเครื่องหรือเฉพาะแอป ไม่ต้องติดตั้ง virtual driver (ขนาด DMG ~11 MB)</p>
           </article>
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
+                <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"></path>
+              </svg>
+            </div>
             <h3><span data-lang="en">Audiophile Ready</span><span data-lang="th">ครบเครื่องสำหรับสาย Audiophile</span></h3>
             <p data-lang="en">20-band M/S &amp; L/R Dynamic PEQ, 8,850+ AutoEQ profiles, HiBy-style MSEB, Linear/Min-Phase FIR <code>.wav</code> export, ISO 226, <code>dBTP / LUFS / DR</code>, Vectorscope, and ABX tests.</p>
             <p data-lang="th">PEQ 20 แบนด์ (M/S, L/R, Dynamic), AutoEQ 8,850+ รุ่น, MSEB สไตล์ HiBy, Export FIR <code>.wav</code> (Linear/Min-Phase), ISO 226, มิเตอร์ <code>dBTP / LUFS / DR</code> และทดสอบ ABX</p>
@@ -157,8 +193,14 @@
           <p class="section-lead" data-lang="th">รองรับ macOS 14.2 (Sonoma) ขึ้นไปบน Apple Silicon (<code>arm64</code>) ส่วนเครื่อง Intel สามารถ build จากซอร์สโค้ดได้</p>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-3">
           <div class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </div>
             <h3><span data-lang="en">Homebrew (Recommended)</span><span data-lang="th">Homebrew (แนะนำ)</span></h3>
             <div class="code-block">
               <pre><code>brew tap NonBytes/auralis https://github.com/NonBytes/auralis
@@ -173,12 +215,37 @@ brew uninstall --zap --cask auralis</code></pre>
           </div>
 
           <div class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+            </div>
             <h3><span data-lang="en">Direct Download (.dmg)</span><span data-lang="th">ดาวน์โหลดโดยตรง (.dmg)</span></h3>
             <p data-lang="en">Download <code>Auralis-1.8.1-arm64.dmg</code> from <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">GitHub Releases</a>, verify with <code>SHA256SUMS.txt</code> if desired, and drag <strong>Auralis.app</strong> to <code>/Applications</code>.</p>
             <p data-lang="th">ดาวน์โหลด <code>Auralis-1.8.1-arm64.dmg</code> จาก <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">GitHub Releases</a> (ตรวจ checksum จาก <code>SHA256SUMS.txt</code> ได้) แล้วลาก <strong>Auralis.app</strong> ไปใส่ใน <code>/Applications</code></p>
             <p class="spacer-top"><span data-lang="en">If macOS Gatekeeper warns on first launch (ad-hoc signed, no paid Developer ID):</span><span data-lang="th">หาก Gatekeeper แจ้งเตือนตอนเปิดครั้งแรก (ad-hoc signed ยังไม่มี Developer ID):</span></p>
             <div class="code-block">
               <pre><code>xattr -dr com.apple.quarantine /Applications/Auralis.app</code></pre>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+            </div>
+            <h3><span data-lang="en">Build from Source</span><span data-lang="th">Build จากซอร์สโค้ด</span></h3>
+            <p data-lang="en">Clone, run the test suite, then build &amp; install the app in one step:</p>
+            <p data-lang="th">Clone โค้ด รันเทสต์ แล้ว build และติดตั้งแอปในขั้นตอนเดียว:</p>
+            <div class="code-block">
+              <pre><code>git clone https://github.com/NonBytes/auralis.git
+cd auralis
+swift test
+./scripts/build-app.sh --install --open</code></pre>
             </div>
           </div>
         </div>
@@ -191,16 +258,6 @@ brew uninstall --zap --cask auralis</code></pre>
             <pre><code>brew tap ungive/media-control && brew trust ungive/media-control && brew install media-control</code></pre>
           </div>
           <p class="spacer-top"><span data-lang="en">Then click <strong>Re-check</strong> inside the TIDAL tab. Granting <strong>Accessibility</strong> is optional and only needed to resume TIDAL silently in the background after playing Spotify or Apple Music.</span><span data-lang="th">จากนั้นกด <strong>Re-check</strong> ในแท็บ TIDAL (สิทธิ์ <strong>Accessibility</strong> เป็นตัวเลือกเสริม เฉพาะกรณีต้องการสั่งเล่น TIDAL แบบเบื้องหลังหลังจากฟัง Spotify / Apple Music)</span></p>
-        </div>
-
-        <div class="card spacer-top">
-          <h3><span data-lang="en">Build from Source</span><span data-lang="th">Build จากซอร์สโค้ด</span></h3>
-          <div class="code-block">
-            <pre><code>git clone https://github.com/NonBytes/auralis.git
-cd auralis
-swift test
-./scripts/build-app.sh --install --open</code></pre>
-          </div>
         </div>
       </div>
     </section>
@@ -217,6 +274,19 @@ swift test
 
         <div class="grid-2">
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="21" y1="6" x2="13" y2="6"></line>
+                <line x1="11" y1="6" x2="3" y2="6"></line>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+                <line x1="7" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="18" x2="15" y2="18"></line>
+                <line x1="13" y1="18" x2="3" y2="18"></line>
+                <line x1="14" y1="4" x2="14" y2="8"></line>
+                <line x1="8" y1="10" x2="8" y2="14"></line>
+                <line x1="16" y1="16" x2="16" y2="20"></line>
+              </svg>
+            </div>
             <h3><span data-lang="en">Simple &amp; Pro Parametric EQ (⇧⌘E)</span><span data-lang="th">Simple EQ &amp; Pro Parametric EQ (⇧⌘E)</span></h3>
             <ul data-lang="en">
               <li><strong>Simple EQ:</strong> 10-band classic graphic sliders + 12 presets and automatic clip-safe preamp.</li>
@@ -233,6 +303,12 @@ swift test
           </article>
 
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L9.5 8.5 3 11l6.5 2.5L12 20l2.5-6.5L21 11l-6.5-2.5L12 2z"></path>
+                <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"></path>
+              </svg>
+            </div>
             <h3><span data-lang="en">Mastering, Spatial &amp; Audiophile Tools</span><span data-lang="th">ชุดเครื่องมือ Mastering, Spatial &amp; Audiophile</span></h3>
             <ul data-lang="en">
               <li><strong>HiBy-Style MSEB:</strong> 10 perceptual sound-character sliders with 6 presets &amp; auto-headroom.</li>
@@ -249,6 +325,13 @@ swift test
           </article>
 
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18V5l12-2v13"></path>
+                <circle cx="6" cy="18" r="3"></circle>
+                <circle cx="18" cy="16" r="3"></circle>
+              </svg>
+            </div>
             <h3><span data-lang="en">Local Lossless Player (⌥⌘5)</span><span data-lang="th">เครื่องเล่น Local Lossless (⌥⌘5)</span></h3>
             <ul data-lang="en">
               <li><strong>Formats:</strong> Native <code>AVAudioSourceNode</code> supporting <code>FLAC, ALAC, WAV, AIFF, M4A, MP3, AAC, CAF, DSD (.dsf/.dff)</code>, and <code>.cue</code> album sheets with <strong>Gapless Playback</strong>.</li>
@@ -263,6 +346,13 @@ swift test
           </article>
 
           <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="20" x2="12" y2="10"></line>
+                <line x1="18" y1="20" x2="18" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="16"></line>
+              </svg>
+            </div>
             <h3><span data-lang="en">Lyrics, Productivity &amp; Stats</span><span data-lang="th">เนื้อเพลง การใช้งาน &amp; สถิติการฟัง</span></h3>
             <ul data-lang="en">
               <li><strong>Synced Lyrics Everywhere:</strong> Smooth 0.2s interpolated sync across Desktop Lyrics, Lyrics Window (<code>⇧⌘K</code>), and Cinema Mode (<code>⇧⌘N</code>) for all 5 sources (including TIDAL <code>media-control</code> stream). Powered by LRCLIB (500-track offline cache), Romaji, and bilingual translation (<code>TH/EN/JA/KO/ZH</code>).</li>
@@ -278,8 +368,13 @@ swift test
         </div>
 
         <div class="callout">
-          <span data-lang="en"><strong>Known macOS / Bluetooth Limitation:</strong> Running any CoreAudio Process Tap EQ (Auralis, SoundSource, eqMac) alongside macOS Control Center → <em>Spatialize Stereo: Head Tracked</em> on AirPods/Beats can cause brief crackle at track starts due to Bluetooth motion telemetry. Auralis automatically requests a 1024-frame Bluetooth buffer and shows an info banner; switch Spatialize Stereo to <strong>Fixed</strong> or <strong>Off</strong> for clean playback.</span>
-          <span data-lang="th"><strong>ข้อจำกัด macOS / Bluetooth ที่ทราบแล้ว:</strong> การเปิด EQ ที่ใช้ CoreAudio Process Tap (เช่น Auralis, SoundSource, eqMac) คู่กับ <em>Spatialize Stereo: Head Tracked</em> ใน Control Center บน AirPods/Beats อาจทำให้เสียงแตกหรือหายเสี้ยววิตรงต้นเพลง เพราะมีการส่งข้อมูลเซ็นเซอร์ผ่าน Bluetooth พร้อมเสียง Auralis ตั้ง buffer 1024 frames ให้อัตโนมัติ แนะนำตั้งเป็น <strong>Fixed</strong> หรือ <strong>Off</strong> เพื่อเสียงที่ลื่นคลีน</span>
+          <svg class="callout-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <div><span data-lang="en"><strong>Known macOS / Bluetooth Limitation:</strong> Running any CoreAudio Process Tap EQ (Auralis, SoundSource, eqMac) alongside macOS Control Center → <em>Spatialize Stereo: Head Tracked</em> on AirPods/Beats can cause brief crackle at track starts due to Bluetooth motion telemetry. Auralis automatically requests a 1024-frame Bluetooth buffer and shows an info banner; switch Spatialize Stereo to <strong>Fixed</strong> or <strong>Off</strong> for clean playback.</span>
+          <span data-lang="th"><strong>ข้อจำกัด macOS / Bluetooth ที่ทราบแล้ว:</strong> การเปิด EQ ที่ใช้ CoreAudio Process Tap (เช่น Auralis, SoundSource, eqMac) คู่กับ <em>Spatialize Stereo: Head Tracked</em> ใน Control Center บน AirPods/Beats อาจทำให้เสียงแตกหรือหายเสี้ยววิตรงต้นเพลง เพราะมีการส่งข้อมูลเซ็นเซอร์ผ่าน Bluetooth พร้อมเสียง Auralis ตั้ง buffer 1024 frames ให้อัตโนมัติ แนะนำตั้งเป็น <strong>Fixed</strong> หรือ <strong>Off</strong> เพื่อเสียงที่ลื่นคลีน</span></div>
         </div>
       </div>
     </section>
@@ -426,7 +521,13 @@ export AURALIS_TOKEN="&lt;YOUR_TOKEN&gt;"
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>Auralis · MIT License · Native macOS 64-bit Hi-Fi Hub</div>
+      <div>
+        <span class="footer-brand">
+          <img src="assets/app-icon.png" alt="" width="22" height="22" />
+          <span>Auralis</span>
+        </span>
+        <div class="footer-note">MIT License · Native macOS 64-bit Hi-Fi Hub · v1.8.1</div>
+      </div>
       <div class="footer-links">
         <a href="https://github.com/NonBytes/auralis">GitHub</a>
         <a href="https://github.com/NonBytes/auralis/releases/tag/v1.8.1">Releases</a>
@@ -437,5 +538,15 @@ export AURALIS_TOKEN="&lt;YOUR_TOKEN&gt;"
       </div>
     </div>
   </footer>
+
+  <dialog id="shot-lightbox" class="lightbox" aria-label="Auralis Audio and Parametric EQ Studio screenshot">
+    <img src="assets/peq-studio-screenshot.jpg" alt="Auralis Audio and Parametric EQ Studio floating above a live TIDAL spectrum visualizer" />
+    <button class="lightbox-close" id="shot-close" type="button" aria-label="Close">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </dialog>
 </body>
 </html>

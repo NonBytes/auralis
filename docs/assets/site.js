@@ -3,12 +3,15 @@
   const SCHEME_KEY = "color-scheme";
   const root = document.documentElement;
   const metaScheme = document.querySelector('meta[name="color-scheme"]');
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // 1. Bilingual switcher (EN | TH)
   const langButtons = Array.from(document.querySelectorAll("[data-set-lang]"));
 
   function applyLang(lang, persist = false) {
     const normalized = lang === "th" ? "th" : "en";
+    const fading = !reducedMotion && normalized !== root.lang;
+    if (fading) document.body.classList.add("lang-fading");
     root.lang = normalized;
     for (const btn of langButtons) {
       btn.setAttribute("aria-pressed", String(btn.dataset.setLang === normalized));
@@ -17,6 +20,11 @@
       try { localStorage.setItem(LANG_KEY, normalized); } catch {}
     }
     scheduleNavMeasure();
+    if (fading) {
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => document.body.classList.remove("lang-fading"))
+      );
+    }
   }
 
   const urlLang = new URLSearchParams(location.search).get("lang");
@@ -161,9 +169,11 @@
         await navigator.clipboard.writeText(text);
         const isTH = root.lang === "th";
         btn.textContent = isTH ? "คัดลอกแล้ว" : "Copied";
+        btn.classList.add("is-copied");
         if (liveStatus) liveStatus.textContent = isTH ? "คัดลอกคำสั่งแล้ว" : "Command copied to clipboard";
         setTimeout(() => {
           btn.textContent = root.lang === "th" ? "คัดลอก" : "Copy";
+          btn.classList.remove("is-copied");
         }, 1600);
       } catch {
         btn.textContent = "Error";
@@ -176,7 +186,58 @@
     btn.addEventListener("click", () => {
       for (const copyBtn of document.querySelectorAll(".copy-btn")) {
         copyBtn.textContent = root.lang === "th" ? "คัดลอก" : "Copy";
+        copyBtn.classList.remove("is-copied");
       }
+    });
+  }
+
+  // 6. Scroll-reveal entrance (progressive enhancement: content is only ever
+  //    hidden after JS confirms it can reveal it, and a safety timer unhides
+  //    everything regardless; reduced-motion users get no hiding at all)
+  if (!reducedMotion && "IntersectionObserver" in window) {
+    const revealTargets = document.querySelectorAll(
+      ".hero-shot, .section-header, .card, .callout, .table-wrapper"
+    );
+    if (revealTargets.length > 0) {
+      const groups = new Map();
+      revealTargets.forEach((el) => {
+        el.classList.add("reveal");
+        const key = el.parentElement;
+        const idx = groups.get(key) ?? 0;
+        groups.set(key, idx + 1);
+        el.style.setProperty("--rd", Math.min(idx * 70, 280) + "ms");
+      });
+      document.body.classList.add("reveal-on");
+      const revealIO = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-in");
+              revealIO.unobserve(entry.target);
+            }
+          }
+        },
+        { rootMargin: "0px 0px -8% 0px", threshold: 0.05 }
+      );
+      revealTargets.forEach((el) => revealIO.observe(el));
+      setTimeout(() => {
+        for (const el of revealTargets) el.classList.add("is-in");
+      }, 4000);
+    }
+  }
+
+  // 7. Click-to-zoom lightbox around the hero screenshot (native <dialog>)
+  const shotOpen = document.getElementById("shot-open");
+  const lightbox = document.getElementById("shot-lightbox");
+  const shotClose = document.getElementById("shot-close");
+
+  if (shotOpen && lightbox && typeof lightbox.showModal === "function") {
+    shotOpen.addEventListener("click", () => {
+      try { lightbox.showModal(); } catch {}
+    });
+    shotClose?.addEventListener("click", () => lightbox.close());
+    lightbox.addEventListener("click", (e) => {
+      if (e.target === lightbox) lightbox.close();
     });
   }
 })();
