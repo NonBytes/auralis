@@ -569,6 +569,18 @@ struct PreferencesView: View {
                         title: "Switch PEQ Slot (A ↔ B)",
                         binding: $settings.globalHotKeys.switchPEQSlot
                     )
+                    rowDivider
+                    YTMShortcutRecorderRow(
+                        icon: "cloud.rain.fill",
+                        title: "Toggle Ambient Mixer",
+                        binding: $settings.globalHotKeys.toggleAmbientMixer
+                    )
+                    rowDivider
+                    YTMShortcutRecorderRow(
+                        icon: "captions.bubble.fill",
+                        title: "Toggle Desktop Lyrics",
+                        binding: $settings.globalHotKeys.toggleDesktopLyrics
+                    )
                 }
                 .opacity(settings.globalShortcutsEnabled ? 1.0 : 0.45)
                 .disabled(!settings.globalShortcutsEnabled)
@@ -689,18 +701,23 @@ private struct YTMShortcutRecorderRow: View {
                     startRecording()
                 }
             } label: {
-                Text(isRecording ? "Press shortcut…" : binding.displayString)
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(isRecording ? .white : .primary)
-                    .padding(.horizontal, 12)
-                    .frame(minWidth: 96, minHeight: 26)
-                    .background(isRecording ? YTMTheme.red : Color.primary.opacity(0.075))
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(isRecording ? YTMTheme.red : Color.primary.opacity(0.10), lineWidth: 1)
-                    )
-                    .contentShape(Capsule())
+                Group {
+                    if isRecording {
+                        Text("Press shortcut…")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 96, minHeight: 26)
+                            .background(YTMTheme.red)
+                            .clipShape(Capsule())
+                    } else {
+                        ShortcutKeycapsView(combo: binding.displayString)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
+                            .background(Color.clear)
+                    }
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }

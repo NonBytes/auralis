@@ -139,13 +139,7 @@ struct CommandPaletteView: View {
                                             .clipShape(Capsule())
 
                                         if let hint = cmd.shortcutHint {
-                                            Text(hint)
-                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                                .foregroundStyle(.secondary)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Color.primary.opacity(0.08))
-                                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                                            ShortcutKeycapsView(combo: hint)
                                         }
                                     }
                                     .padding(.horizontal, 10)

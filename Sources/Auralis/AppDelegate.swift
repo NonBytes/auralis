@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var preferencesWindowController: PreferencesWindowController!
     private var permissionsWindowController: PermissionsWindowController!
     private var updateWindowController: UpdateWindowController!
+    private var helpGuideWindowController: HelpGuideWindowController!
     private var commandPaletteController: CommandPaletteController!
     private var dynamicHUDController: DynamicHUDController!
     private var menuBarController: MenuBarController!
@@ -108,7 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleCinema: { [weak self] in self?.toggleCinemaMode() },
             onToggleStats: { [weak self] in self?.toggleListeningStats() },
             onShareCard: { [weak self] in self?.openShareCard() },
-            onOpenPreferences: { [weak self] in self?.openPreferences() }
+            onOpenPreferences: { [weak self] in self?.openPreferences() },
+            onOpenHelp: { [weak self] in self?.helpGuideWindowController.showAndFocus() }
         )
 
         miniPlayerController = MiniPlayerController(
@@ -137,6 +139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateWindowController = UpdateWindowController(
             updateService: updateCheckService
+        )
+        helpGuideWindowController = HelpGuideWindowController(
+            version: updateCheckService.currentVersion
         )
         updateCheckService.onUpdateFoundInBackground = { [weak self] release in
             guard let self = self else { return }
@@ -374,6 +379,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     icon: "arrow.left.arrow.right",
                     title: "PEQ Slot \(self.peqStore.activeSlot.rawValue)",
                     subtitle: self.peqStore.activeProfile.name
+                )
+            case .toggleAmbientMixer:
+                self.ambientMixerWindowController.toggle()
+            case .toggleDesktopLyrics:
+                self.desktopLyricsController.toggle()
+                self.dynamicHUDController.showNotice(
+                    icon: "captions.bubble.fill",
+                    title: self.settings.isDesktopLyricsActive ? "Desktop Lyrics ON" : "Desktop Lyrics OFF",
+                    subtitle: self.settings.desktopLyricsLocked ? "Click-through enabled" : "Unlocked (draggable)"
                 )
             }
         }
@@ -1087,6 +1101,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 run: { [weak self] in self?.ambientSoundService.stopAll() }
             ))
         }
+        // Help & User Guide
+        all.append(PaletteCommand(
+            id: "win.help",
+            icon: "questionmark.circle.fill",
+            title: "User Guide & Features (?)",
+            subtitle: "Manual, feature overview & keyboard shortcuts",
+            category: "Help",
+            shortcutHint: "⇧⌘/",
+            keywords: "help guide manual docs features shortcuts about",
+            run: { [weak self] in self?.helpGuideWindowController.showAndFocus() }
+        ))
         // Click-Through Desktop Lyrics
         all.append(PaletteCommand(
             id: "win.desktopLyrics",
@@ -1400,19 +1425,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAbout() {
         let alert = NSAlert()
-        alert.messageText = "Auralis v\(updateCheckService.currentVersion)"
-        alert.informativeText = """
-        Native macOS 64-bit Hi-Fi Music Hub & System-Wide Audio DSP Studio.
-
-        • 3-App Music Hub: YouTube Music, Spotify & Apple Music with auto-sync
-        • 64-bit CoreAudio PEQ Studio (⇧⌘E), AutoEQ 8,850+ profiles & Binaural Spatial Audio
-        • Custom App Routing & All Mac Audio (System-Wide DSP)
-        • Synced Lyrics (⇧⌘K), Cinema Mode (⇧⌘N), Mini Player (⇧⌘M) & Stats (⇧⌘S)
-        • Command Palette (⌘K), Notch HUD, Focus Timer & Discord RPC
-        """
+        alert.messageText = "Auralis"
+        alert.informativeText = "Version \(updateCheckService.currentVersion)"
         alert.alertStyle = .informational
-        alert.runModal()
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "GitHub")
+        if alert.runModal() == .alertSecondButtonReturn,
+           let url = URL(string: "https://github.com/NonBytes/auralis") {
+            NSWorkspace.shared.open(url)
+        }
     }
+
+    @objc func menuOpenHelpGuide() { helpGuideWindowController.showAndFocus() }
 
     @objc func menuCheckForUpdates() { checkForUpdates() }
 

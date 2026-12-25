@@ -19,6 +19,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         static let miniPlayer = NSToolbarItem.Identifier("ytm.miniPlayer")
         static let alwaysOnTop = NSToolbarItem.Identifier("ytm.alwaysOnTop")
         static let preferences = NSToolbarItem.Identifier("ytm.preferences")
+        static let help = NSToolbarItem.Identifier("auralis.help")
     }
 
     let webViewController: WebViewController
@@ -35,6 +36,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let onToggleStats: () -> Void
     private let onShareCard: () -> Void
     private let onOpenPreferences: () -> Void
+    private let onOpenHelp: () -> Void
     private var cancellables = Set<AnyCancellable>()
     private var frameSaveTask: Task<Void, Never>?
 
@@ -56,6 +58,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var pinButton: NSButton?
     private var miniButton: NSButton?
     private var preferencesButton: NSButton?
+    private var helpButton: NSButton?
 
     private let activeTint = YTMTheme.nsRed
 
@@ -73,7 +76,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         onToggleCinema: @escaping () -> Void,
         onToggleStats: @escaping () -> Void,
         onShareCard: @escaping () -> Void,
-        onOpenPreferences: @escaping () -> Void
+        onOpenPreferences: @escaping () -> Void,
+        onOpenHelp: @escaping () -> Void
     ) {
         self.webViewController = webViewController
         self.playbackState = playbackState
@@ -90,6 +94,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         self.onToggleStats = onToggleStats
         self.onShareCard = onShareCard
         self.onOpenPreferences = onOpenPreferences
+        self.onOpenHelp = onOpenHelp
 
         let defaultRect = NSRect(x: 0, y: 0, width: 1240, height: 820)
         let window = NSWindow(
@@ -389,6 +394,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         guard let btn = preferencesButton else { return }
         btn.image = symbolImage("gearshape", active: false, description: "Settings")
         btn.toolTip = "Settings (⌘,)"
+        helpButton?.image = symbolImage("questionmark.circle", active: false, description: "Guide & Features")
     }
 
     // MARK: - Window Visibility
@@ -462,7 +468,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             ToolbarID.stats,
             ToolbarID.miniPlayer,
             ToolbarID.alwaysOnTop,
-            ToolbarID.preferences
+            ToolbarID.preferences,
+            ToolbarID.help
         ]
     }
 
@@ -587,6 +594,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             updatePreferencesAppearance()
             item.view = btn
             item.label = "Settings"
+        case ToolbarID.help:
+            let btn = makeToolbarButton(symbol: "questionmark.circle", tooltip: "Guide & Features (⇧⌘/)", action: #selector(handleHelp))
+            helpButton = btn
+            btn.image = symbolImage("questionmark.circle", active: false, description: "Guide & Features")
+            item.view = btn
+            item.label = "Help"
         default:
             return nil
         }
@@ -618,6 +631,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     @objc private func handleMiniPlayer() { onToggleMiniPlayer() }
     @objc private func handleAlwaysOnTop() { settings.alwaysOnTop.toggle() }
     @objc private func handlePreferences() { onOpenPreferences() }
+    @objc private func handleHelp() { onOpenHelp() }
 }
 
 /// Toolbar hosting view that blocks macOS titlebar drag/double-click interception so rapid tab clicks fire at 0ms.

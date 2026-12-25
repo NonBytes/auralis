@@ -14,6 +14,8 @@ final class GlobalHotKeyService {
         case toggleMainWindow = 5
         case togglePEQ = 6
         case switchPEQSlot = 7
+        case toggleAmbientMixer = 8
+        case toggleDesktopLyrics = 9
 
         func binding(from map: GlobalHotKeyMap) -> GlobalHotKeyBinding {
             switch self {
@@ -24,6 +26,8 @@ final class GlobalHotKeyService {
             case .toggleMainWindow: return map.toggleMainWindow
             case .togglePEQ: return map.togglePEQ
             case .switchPEQSlot: return map.switchPEQSlot
+            case .toggleAmbientMixer: return map.toggleAmbientMixer
+            case .toggleDesktopLyrics: return map.toggleDesktopLyrics
             }
         }
     }

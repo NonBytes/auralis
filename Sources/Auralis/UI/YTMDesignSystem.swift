@@ -3,6 +3,63 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
+/// Renders macOS shortcut strings (e.g. "⇧⌘E", "⌃⌥→ / ⌃⌥←") as evenly spaced individual keycaps.
+struct ShortcutKeycapsView: View {
+    let combo: String
+
+    private static let modifierChars: Set<Character> = ["⌘", "⇧", "⌥", "⌃"]
+
+    private static func tokenize(_ segment: String) -> [String] {
+        var tokens: [String] = []
+        var rest = ""
+        for ch in segment {
+            if modifierChars.contains(ch) {
+                if !rest.isEmpty {
+                    tokens.append(rest)
+                    rest = ""
+                }
+                tokens.append(String(ch))
+            } else {
+                rest.append(ch)
+            }
+        }
+        if !rest.isEmpty {
+            tokens.append(rest)
+        }
+        return tokens
+    }
+
+    var body: some View {
+        let groups = combo.components(separatedBy: " / ")
+        HStack(spacing: 4) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { gIdx, group in
+                if gIdx > 0 {
+                    Text("/")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                        .padding(.horizontal, 1)
+                }
+                HStack(spacing: 3) {
+                    ForEach(Array(Self.tokenize(group).enumerated()), id: \.offset) { _, token in
+                        Text(token)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary.opacity(0.80))
+                            .padding(.horizontal, token.count > 1 ? 6 : 4.5)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(Color.primary.opacity(0.065))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+                            )
+                    }
+                }
+            }
+        }
+        .fixedSize()
+    }
+}
+
 /// Shared 96×96 CoreImage Gaussian-blur cache for ambient album artwork backdrops.
 /// Eliminates expensive full-window Retina live `.blur(radius: ...)` passes across
 /// External Deck, Cinema Mode, Lyrics Window, Mini Player, and Menu Bar Popover.

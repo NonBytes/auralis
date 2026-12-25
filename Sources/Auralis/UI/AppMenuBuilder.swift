@@ -160,6 +160,14 @@ final class AppMenuBuilder {
         mainMenu.addItem(windowMenuItem)
         NSApp.windowsMenu = windowMenu
 
+        // 6. Help Menu
+        let helpMenuItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(makeDelegateItem("Auralis Guide & Features", action: #selector(AppDelegate.menuOpenHelpGuide), key: "/", modifiers: [.command, .shift]))
+        helpMenuItem.submenu = helpMenu
+        mainMenu.addItem(helpMenuItem)
+        NSApp.helpMenu = helpMenu
+
         return mainMenu
     }
 

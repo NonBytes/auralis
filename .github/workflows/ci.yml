@@ -4,7 +4,20 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "VERSION"
+      - "Casks/**"
+      - "**.md"
   pull_request:
+    paths-ignore:
+      - "VERSION"
+      - "Casks/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test-and-build:
