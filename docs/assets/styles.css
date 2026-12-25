@@ -8,12 +8,17 @@
     color-scheme: light;
   }
 
-  --bg: light-dark(#f7f7f5, #0a0a0e);
-  --surface: light-dark(#ffffff, #14141b);
-  --surface-soft: light-dark(#f0f0ee, #1c1c25);
-  --surface-glass: light-dark(rgba(250, 250, 248, 0.82), rgba(10, 10, 14, 0.78));
-  --border: light-dark(rgba(15, 15, 20, 0.09), rgba(255, 255, 255, 0.10));
-  --border-strong: light-dark(rgba(15, 15, 20, 0.16), rgba(255, 255, 255, 0.17));
+  --bg: light-dark(#f4f2f7, #090910);
+  --surface: light-dark(rgba(255, 255, 255, 0.78), rgba(20, 20, 30, 0.74));
+  --surface-soft: light-dark(rgba(239, 237, 245, 0.80), rgba(32, 32, 46, 0.78));
+  --surface-glass: light-dark(rgba(246, 244, 250, 0.74), rgba(10, 10, 17, 0.72));
+  --border: light-dark(rgba(24, 20, 40, 0.09), rgba(255, 255, 255, 0.11));
+  --border-strong: light-dark(rgba(24, 20, 40, 0.16), rgba(255, 255, 255, 0.19));
+  --mesh-1: light-dark(rgba(255, 45, 85, 0.17), rgba(255, 55, 95, 0.22));
+  --mesh-2: light-dark(rgba(56, 189, 248, 0.18), rgba(14, 165, 233, 0.17));
+  --mesh-3: light-dark(rgba(139, 92, 246, 0.15), rgba(124, 58, 237, 0.19));
+  --mesh-4: light-dark(rgba(251, 146, 60, 0.13), rgba(249, 115, 22, 0.12));
+  --dot-color: light-dark(rgba(24, 20, 40, 0.055), rgba(255, 255, 255, 0.05));
   --text: light-dark(#18181d, #f2f2f7);
   --text-muted: light-dark(#5b5b66, #a2a2b2);
   --accent: light-dark(#e11d48, #fb4f6d);
@@ -57,7 +62,15 @@ body {
   font-size: 15.5px;
   line-height: 1.65;
   color: var(--text);
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle, var(--dot-color) 1px, transparent 1px),
+    radial-gradient(ellipse 60% 48% at 10% 6%, var(--mesh-1), transparent 70%),
+    radial-gradient(ellipse 56% 46% at 92% 10%, var(--mesh-2), transparent 70%),
+    radial-gradient(ellipse 58% 50% at 12% 58%, var(--mesh-3), transparent 72%),
+    radial-gradient(ellipse 62% 50% at 90% 82%, var(--mesh-4), transparent 72%);
+  background-size: 26px 26px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
@@ -761,6 +774,8 @@ html[lang="th"] .hero-subtitle {
 .card {
   position: relative;
   background: var(--surface);
+  backdrop-filter: saturate(140%) blur(14px);
+  -webkit-backdrop-filter: saturate(140%) blur(14px);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 1.35rem;
@@ -909,6 +924,8 @@ html[lang="th"] .hero-subtitle {
   overflow-x: auto;
   max-inline-size: 100%;
   background: var(--surface);
+  backdrop-filter: saturate(140%) blur(14px);
+  -webkit-backdrop-filter: saturate(140%) blur(14px);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
@@ -942,7 +959,7 @@ caption {
   font-size: 0.96rem;
   letter-spacing: -0.015em;
   color: var(--text);
-  background: var(--surface);
+  background: transparent;
   border-block-end: 1px solid var(--border);
   inline-size: 100%;
 }
@@ -985,7 +1002,7 @@ tbody td {
 tbody th {
   font-weight: 550;
   color: var(--text);
-  background: var(--surface);
+  background: transparent;
 }
 
 tbody td {
