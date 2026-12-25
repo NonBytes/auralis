@@ -23,6 +23,10 @@
 
 Control **YouTube Music**, **Spotify**, **Apple Music**, **TIDAL**, and **Local Lossless files** in one place while routing your music — or **all macOS audio** — through a studio-grade Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
 
+<p align="center">
+  <img src="docs/assets/peq-studio-screenshot.jpg" alt="Auralis Audio & Parametric EQ Studio over live TIDAL spectrum" width="960" />
+</p>
+
 ## Documentation
 
 - **[Features](docs/FEATURES.md)** — 5-source hub, TIDAL Desktop, Local Lossless player, Bit-Perfect Bypass, 64-bit PEQ/FIR/Spatial DSP, Lyrics, Ambient Mixer, Stats & more
