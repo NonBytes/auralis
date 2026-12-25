@@ -488,23 +488,23 @@ private struct SimpleEQBandSlider: View {
                         .offset(y: thumbY)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2, perform: onReset)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            if !isDragging {
-                                isDragging = true
-                                onBeginEdit()
-                            }
-                            let clampedY = min(max(value.location.y - thumbSize * 0.5, 0), usableH)
-                            let rawGain = 12.0 - Double(clampedY / usableH) * 24.0
+                .allowsHitTesting(false)
+                .overlay(
+                    SliderDragCatcher(
+                        range: -12.0...12.0,
+                        currentValue: gain,
+                        knobInset: thumbSize * 0.5,
+                        axis: .vertical,
+                        allowScrollWheel: true,
+                        scrollStep: 0.5,
+                        onEditStart: onBeginEdit,
+                        onValueChanged: { rawGain in
                             let snapped = abs(rawGain) < 0.35 ? 0.0 : (round(rawGain * 2.0) / 2.0)
                             onChange(snapped)
-                        }
-                        .onEnded { _ in
-                            isDragging = false
-                        }
+                        },
+                        onDraggingChanged: { isDragging = $0 },
+                        onDoubleClick: onReset
+                    )
                 )
             }
             .accessibilityElement(children: .ignore)

@@ -26,7 +26,6 @@ struct PEQStudioView: View {
     @State private var showShareSheet: Bool = false
     @State private var showSnapshotPopover: Bool = false
     @State private var snapshotLabelText: String = ""
-    @State private var showGuideSheet: Bool = false
     @State private var showProfilePicker: Bool = false
     @State private var showDeviceBindingsPopover: Bool = false
     @State private var showSpatialTuningPopover: Bool = false
@@ -281,9 +280,6 @@ struct PEQStudioView: View {
                     flashStatus(msg)
                 }
             )
-        }
-        .sheet(isPresented: $showGuideSheet) {
-            PEQGuideSheetView(onClose: { showGuideSheet = false })
         }
     }
 
@@ -570,7 +566,7 @@ struct PEQStudioView: View {
             } // end Pro header controls
 
             YTMPillIconButton(icon: "questionmark.circle", size: 26, help: "PEQ Studio & Audio Guide (EN / TH)") {
-                showGuideSheet = true
+                PEQGuideWindowController.shared.showAndFocus()
             }
         }
         .padding(.horizontal, 14)
@@ -825,6 +821,7 @@ struct PEQStudioView: View {
                 ),
                 range: 0.5...2.0,
                 bipolarCenter: 1.0,
+                scrollStep: 0.05,
                 display: String(format: "%.2fx", settings.spatialRoomSize),
                 isModified: abs(settings.spatialRoomSize - 1.0) > 0.02
             )
@@ -893,6 +890,7 @@ struct PEQStudioView: View {
         value: Binding<Double>,
         range: ClosedRange<Double>,
         bipolarCenter: Double?,
+        scrollStep: Double? = nil,
         display: String,
         isModified: Bool
     ) -> some View {
@@ -911,7 +909,7 @@ struct PEQStudioView: View {
                     .foregroundStyle(isModified ? YTMTheme.red : .secondary)
                     .frame(width: 54, alignment: .trailing)
             }
-            YTMSlimSlider(value: value, range: range, bipolarCenter: bipolarCenter)
+            YTMSlimSlider(value: value, range: range, bipolarCenter: bipolarCenter, scrollStep: scrollStep)
         }
     }
 
@@ -1583,27 +1581,28 @@ struct PEQStudioView: View {
                 .help("ISO 226 (Fletcher-Munson) equal-loudness compensation for low-volume listening")
 
                 if settings.iso226Enabled {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         YTMSlimSlider(
                             value: $settings.iso226LevelPhon,
                             range: ISO226LoudnessContour.minPhon...ISO226LoudnessContour.maxPhon,
                             accentColor: YTMTheme.red
                         )
-                        .frame(width: 66)
+                        .frame(width: 54)
                         Text("\(Int(round(settings.iso226LevelPhon)))p")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 28, alignment: .trailing)
+                            .frame(width: 26, alignment: .trailing)
                     }
                     .help("Listening level in phon (83p = flat reference, 45p = quiet late-night contour)")
                 }
 
                 Divider().frame(height: 16)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text("De-Ess")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                     YTMSlimSlider(
                         value: Binding(
                             get: { settings.deEsserAmount },
@@ -1611,12 +1610,12 @@ struct PEQStudioView: View {
                         ),
                         range: 0.0...1.0
                     )
-                    .frame(width: 62)
+                    .frame(width: 52)
                     Button { settings.deEsserAmount = 0.0 } label: {
                         Text(settings.deEsserAmount < 0.01 ? "Off" : "\(Int(round(settings.deEsserAmount * 100)))%")
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(settings.deEsserAmount >= 0.01 ? YTMTheme.red : .secondary)
-                            .frame(width: 30, alignment: .trailing)
+                            .frame(width: 28, alignment: .trailing)
                     }
                     .buttonStyle(.plain)
                     .help("Dynamic ~6.5 kHz split-band de-esser — click to turn off")
@@ -1624,10 +1623,11 @@ struct PEQStudioView: View {
 
                 Divider().frame(height: 16)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text("Sub Exc")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                     YTMSlimSlider(
                         value: Binding(
                             get: { settings.subBassExciterAmount },
@@ -1635,12 +1635,12 @@ struct PEQStudioView: View {
                         ),
                         range: 0.0...1.0
                     )
-                    .frame(width: 62)
+                    .frame(width: 52)
                     Button { settings.subBassExciterAmount = 0.0 } label: {
                         Text(settings.subBassExciterAmount < 0.01 ? "Off" : "\(Int(round(settings.subBassExciterAmount * 100)))%")
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(settings.subBassExciterAmount >= 0.01 ? YTMTheme.red : .secondary)
-                            .frame(width: 30, alignment: .trailing)
+                            .frame(width: 28, alignment: .trailing)
                     }
                     .buttonStyle(.plain)
                     .help("Psychoacoustic sub-bass harmonic exciter (<95 Hz → warm 95–260 Hz harmonics)")
@@ -1648,10 +1648,12 @@ struct PEQStudioView: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text("Ceiling")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
                     YTMSegmentedPill(
                         items: LimiterCeilingMode.allCases.map {
                             YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
@@ -1659,7 +1661,7 @@ struct PEQStudioView: View {
                         selection: $settings.limiterCeilingMode,
                         height: 24
                     )
-                    .frame(width: 176)
+                    .frame(width: 168)
                     .help(settings.limiterCeilingMode.description)
                 }
             }
@@ -3162,6 +3164,7 @@ private struct PEQFrequencyGraphView: View {
     let onBandEdited: () -> Void
 
     @State private var optionDragStartQ: Double? = nil
+    @State private var draggingBandID: UUID? = nil
 
     private let maxDB = 18.0
 
@@ -3305,7 +3308,7 @@ private struct PEQFrequencyGraphView: View {
                     ZStack {
                         Circle()
                             .fill(nodeFill)
-                            .frame(width: isSel || isSolo ? 20 : 16, height: isSel || isSolo ? 20 : 16)
+                            .frame(width: 20, height: 20)
                             .overlay(
                                 Circle()
                                     .stroke(isSel || isSolo ? Color.white : Color.clear, lineWidth: 1.5)
@@ -3316,14 +3319,20 @@ private struct PEQFrequencyGraphView: View {
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(isSolo ? .black : (isSel || band.channel != .stereo ? .white : (colorScheme == .dark ? .black : .white)))
                     }
+                    .scaleEffect(isSel || isSolo ? 1.0 : 0.8)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
                     .position(pt)
                     .help("Band \(idx + 1): Drag = Freq/Gain • ⌥-Drag or Scroll = Q")
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("peqGraphPlot"))
                             .onChanged { value in
                                 if selectedBandID != band.id { selectedBandID = band.id }
                                 guard profile.bands.indices.contains(idx) else { return }
-                                if value.translation == .zero { onBeginEdit() }
+                                if draggingBandID != band.id {
+                                    draggingBandID = band.id
+                                    onBeginEdit()
+                                }
                                 if NSEvent.modifierFlags.contains(.option) {
                                     let baseQ = optionDragStartQ ?? profile.bands[idx].q
                                     if optionDragStartQ == nil { optionDragStartQ = baseQ }
@@ -3342,11 +3351,13 @@ private struct PEQFrequencyGraphView: View {
                                 }
                             }
                             .onEnded { _ in
+                                draggingBandID = nil
                                 optionDragStartQ = nil
                             }
                     )
                 }
             }
+            .coordinateSpace(name: "peqGraphPlot")
         }
     }
 

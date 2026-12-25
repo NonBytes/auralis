@@ -131,10 +131,6 @@ private struct DesktopLyricsOverlayView: View {
     @ObservedObject var router: PlaybackRouter
     @ObservedObject var settings: AppSettings
 
-    private var isFollowingBackgroundApp: Bool {
-        router.liveControllingSource != router.activeSource && router.liveTrack.isValid
-    }
-
     private var displayTitle: String {
         if router.liveTrack.isValid { return router.liveTrack.title }
         return playbackState.title
@@ -192,13 +188,13 @@ private struct DesktopLyricsOverlayView: View {
     }
 
     var body: some View {
-        if isFollowingBackgroundApp && router.liveIsPlaying {
-            // Smooth cross-tab synced clock only while another app is playing in the background
-            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        if displayIsPlaying {
+            // Smooth interpolated clock for ALL sources (fixes 5s TIDAL heartbeat lag & script polling jitter)
+            TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                 overlayContent(at: router.liveEstimatedPosition())
             }
         } else {
-            overlayContent(at: isFollowingBackgroundApp ? router.liveEstimatedPosition() : clock.currentTime)
+            overlayContent(at: router.liveEstimatedPosition())
         }
     }
 

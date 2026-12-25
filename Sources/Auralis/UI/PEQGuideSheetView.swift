@@ -1,4 +1,62 @@
+import AppKit
 import SwiftUI
+
+/// Non-modal standalone window for the PEQ Studio & Audio Guide so users can drag it
+/// beside PEQ Studio and read while tweaking EQ, MSEB, FIR, or Spatial controls live.
+@MainActor
+final class PEQGuideWindowController: NSWindowController {
+    static let shared = PEQGuideWindowController()
+    private var hasPositionedOnce = false
+
+    private init() {
+        let window = EscClosableWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 680),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "PEQ Studio & Audio Guide"
+        window.minSize = NSSize(width: 480, height: 460)
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func showAndFocus(beside anchorWindow: NSWindow? = nil) {
+        guard let window else { return }
+        if window.contentViewController == nil {
+            let view = PEQGuideSheetView(onClose: { [weak self] in
+                self?.window?.orderOut(nil)
+            })
+            window.setContentViewControllerPreservingFrame(NSHostingController(rootView: view))
+        }
+        if !hasPositionedOnce {
+            hasPositionedOnce = true
+            if let anchor = anchorWindow ?? NSApp.keyWindow,
+               let screen = anchor.screen ?? NSScreen.main {
+                let vf = screen.visibleFrame
+                var frame = window.frame
+                let rightX = anchor.frame.maxX + 12
+                let leftX = anchor.frame.minX - frame.width - 12
+                if rightX + frame.width <= vf.maxX {
+                    frame.origin.x = rightX
+                } else if leftX >= vf.minX {
+                    frame.origin.x = leftX
+                } else {
+                    frame.origin.x = max(vf.minX, min(vf.maxX - frame.width, vf.midX - frame.width * 0.5))
+                }
+                frame.origin.y = max(vf.minY, min(vf.maxY - frame.height, anchor.frame.maxY - frame.height))
+                window.setFrame(frame, display: false)
+            } else {
+                window.center()
+            }
+        }
+        window.bringToFrontAndFocus(forceFront: false)
+    }
+}
 
 /// Dedicated interactive Guide for Audio & Parametric EQ Studio.
 /// Explains every control, filter type, mastering tool, and spatial knob —
@@ -286,7 +344,12 @@ struct PEQGuideSheetView: View {
                       whatEN: "Adjust playback tempo, toggle pitch preservation, and loop any song section.",
                       whatTH: "ปรับความเร็ว, ล็อก/ปล่อยคีย์เสียง และวนลูปท่อน A-B",
                       effectEN: "Great for podcasts, language study, practicing instruments, or replaying a favorite solo.",
-                      effectTH: "เหมาะมากสำหรับฟังพอดแคสต์ แกะเพลง ฝึกเครื่องดนตรี หรือวนฟังท่อนโซโล่")
+                      effectTH: "เหมาะมากสำหรับฟังพอดแคสต์ แกะเพลง ฝึกเครื่องดนตรี หรือวนฟังท่อนโซโล่"),
+                Entry("slider_scroll_guide", badge: "UX", titleEN: "Slider Scroll Wheel & Floating Guide", titleTH: "หมุนลูกกลิ้งบน Slider & คู่มือแยกหน้าต่าง",
+                      whatEN: "Hover over any slider (PEQ, Spatial, MSEB, Simple EQ) and scroll with a mouse wheel or trackpad; hold Option (⌥) for 0.25× fine control. Moving outside the slider restores normal scrolling.",
+                      whatTH: "ชี้เมาส์บน slider ตัวไหนก็ได้ (PEQ, Spatial, MSEB, Simple EQ) แล้วหมุนลูกกลิ้งหรือเลื่อน trackpad เพื่อปรับค่าได้เลย กด Option (⌥) ค้างเพื่อปรับละเอียด 0.25× พอออกจากกรอบจะกลับไป scroll หน้าปกติ",
+                      effectEN: "This guide opens as its own draggable, resizable window so you can keep it beside PEQ Studio while tuning.",
+                      effectTH: "หน้าต่างคู่มือนี้แยกออกมาอิสระ ลากไปวางข้างๆ และย่อ/ขยายได้ขณะปรับเสียงใน PEQ Studio")
             ]
         ),
         Section(
@@ -494,7 +557,8 @@ struct PEQGuideSheetView: View {
                 .padding(18)
             }
         }
-        .frame(width: 720, height: 640)
+        .frame(minWidth: 460, minHeight: 440)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
     }
@@ -506,7 +570,7 @@ struct PEQGuideSheetView: View {
         } label: {
             Text(label)
                 .font(isTH ? AppFonts.thai(size: 10.5, weight: active ? .semibold : .medium) : .system(size: 10.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? Color.white : Color.primary)
+                .foregroundStyle(active ? YTMTheme.accentForeground : Color.primary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4.5)

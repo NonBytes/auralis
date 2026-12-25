@@ -2600,27 +2600,36 @@ final class NativeAudioDSPService: ObservableObject {
             )
         )
         .combineLatest(
-            Publishers.CombineLatest3(
+            Publishers.CombineLatest(
                 settings.$skipSilenceEnabled,
-                settings.$spatialAudioMode,
-                settings.$spatialAudioDepth
+                settings.$spatialAudioMode
             )
         )
-        .combineLatest(
-            Publishers.CombineLatest4(
-                settings.$spatialRoomSize,
-                settings.$spatialWidth,
-                settings.$spatialDecay,
-                settings.$spatialBrightness
-            )
-        )
-        .combineLatest(settings.$spatialVocalFocus)
         .receive(on: DispatchQueue.main)
         .sink { [weak self] _, _ in
             guard let self = self else { return }
             self.pushDSPParameters()
             self.reconcilePipeline()
             self.updateMeterTimerSchedule()
+        }
+        .store(in: &cancellables)
+
+        // Continuous spatial tuning sliders only update kernel parameters (never affect needsDSP or tap membership).
+        Publishers.CombineLatest4(
+            settings.$spatialAudioDepth,
+            settings.$spatialRoomSize,
+            settings.$spatialWidth,
+            settings.$spatialDecay
+        )
+        .combineLatest(
+            Publishers.CombineLatest(
+                settings.$spatialBrightness,
+                settings.$spatialVocalFocus
+            )
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _ in
+            self?.pushDSPParameters()
         }
         .store(in: &cancellables)
 

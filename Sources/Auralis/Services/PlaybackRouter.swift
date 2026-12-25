@@ -81,17 +81,14 @@ final class PlaybackRouter: ObservableObject {
         settings.activeMusicSource
     }
 
-    /// Returns the accurate playback position for whichever app is currently playing —
-    /// even when the user is viewing a different tab in Auralis.
+    /// Returns the smoothly interpolated playback position for whichever app is currently playing —
+    /// both for background tabs and for the active tab (fixes 5s heartbeat lag on TIDAL stream & script polling jitter).
     func liveEstimatedPosition() -> Double {
-        if liveControllingSource == activeSource {
-            return playbackState.clock.currentTime
-        }
         switch liveControllingSource {
         case .youtubeMusic:
             return webViewController.estimatedWebPosition()
         case .localFiles:
-            return localPlayer?.estimatedPosition() ?? 0
+            return localPlayer?.estimatedPosition() ?? playbackState.clock.currentTime
         case .spotify, .appleMusic, .tidal:
             return externalBridge.estimatedPosition(for: liveControllingSource)
         }

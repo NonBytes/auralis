@@ -483,16 +483,21 @@ struct YTMSlimSlider: View {
     var bipolarCenter: Double? = nil
     var disabled: Bool = false
     var accentColor: Color = YTMTheme.red
+    var scrollStep: Double? = nil
     var onEditStart: (() -> Void)? = nil
 
     @State private var isHovering = false
     @State private var isDragging = false
 
+    private let knobSize: CGFloat = 12
+
     var body: some View {
         GeometryReader { geo in
             let span = max(range.upperBound - range.lowerBound, 1e-6)
             let norm = min(max((value - range.lowerBound) / span, 0), 1)
-            let knobX = norm * geo.size.width
+            let knobRadius = knobSize * 0.5
+            let usableWidth = max(geo.size.width - knobSize, 0)
+            let knobX = knobRadius + CGFloat(norm) * usableWidth
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -501,7 +506,7 @@ struct YTMSlimSlider: View {
 
                 if let center = bipolarCenter {
                     let centerNorm = min(max((center - range.lowerBound) / span, 0), 1)
-                    let centerX = centerNorm * geo.size.width
+                    let centerX = knobRadius + CGFloat(centerNorm) * usableWidth
                     let startX = min(centerX, knobX)
                     let width = abs(knobX - centerX)
                     Capsule()
@@ -516,35 +521,268 @@ struct YTMSlimSlider: View {
 
                 Circle()
                     .fill(disabled ? Color.secondary.opacity(0.5) : Color.white)
-                    .frame(width: (isDragging || isHovering) ? 13 : 11, height: (isDragging || isHovering) ? 13 : 11)
+                    .frame(width: knobSize, height: knobSize)
                     .overlay(
                         Circle()
                             .stroke(disabled ? Color.clear : accentColor.opacity(0.85), lineWidth: 1.5)
                     )
                     .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
-                    .offset(x: max(0, min(geo.size.width - 12, knobX - 6)))
+                    .scaleEffect((!disabled && (isDragging || isHovering)) ? 1.12 : 1.0)
+                    .animation(.easeOut(duration: 0.1), value: isDragging || isHovering)
+                    .offset(x: knobX - knobRadius)
             }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        guard !disabled else { return }
-                        if !isDragging {
-                            isDragging = true
-                            onEditStart?()
-                        }
-                        let t = min(max(Double(drag.location.x / max(geo.size.width, 1)), 0), 1)
-                        value = range.lowerBound + t * span
-                    }
-                    .onEnded { _ in
-                        isDragging = false
-                    }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .overlay(
+                SliderDragCatcher(
+                    range: range,
+                    currentValue: value,
+                    knobInset: knobRadius,
+                    disabled: disabled,
+                    allowScrollWheel: true,
+                    scrollStep: scrollStep,
+                    onEditStart: onEditStart,
+                    onValueChanged: { value = $0 },
+                    onDraggingChanged: { isDragging = $0 },
+                    onHoverChanged: { isHovering = $0 }
+                )
             )
         }
-        .frame(height: 18)
+        .frame(height: 20)
         .opacity(disabled ? 0.35 : 1.0)
-        .onHover { isHovering = $0 }
+    }
+}
+
+/// Native AppKit mouse-event overlay for sliders & scrubbers so dragging stays 100% responsive
+/// inside SwiftUI popovers, sheets, and background windows without layout/gesture fights.
+enum SliderDragAxis {
+    case horizontal
+    case vertical
+}
+
+struct SliderDragCatcher: NSViewRepresentable {
+    let range: ClosedRange<Double>
+    var currentValue: Double = 0
+    var knobInset: CGFloat = 6
+    var axis: SliderDragAxis = .horizontal
+    var disabled: Bool = false
+    var allowScrollWheel: Bool = false
+    var scrollStep: Double? = nil
+    var onEditStart: (() -> Void)? = nil
+    let onValueChanged: (Double) -> Void
+    var onDragEnded: ((Double) -> Void)? = nil
+    var onDraggingChanged: ((Bool) -> Void)? = nil
+    var onHoverChanged: ((Bool) -> Void)? = nil
+    var onDoubleClick: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> SliderDragCatcherView {
+        let view = SliderDragCatcherView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: SliderDragCatcherView, context: Context) {
+        update(nsView)
+    }
+
+    private func update(_ view: SliderDragCatcherView) {
+        view.range = range
+        view.syncCurrentValue(currentValue)
+        view.knobInset = knobInset
+        view.axis = axis
+        view.isDisabled = disabled
+        view.allowScrollWheel = allowScrollWheel
+        view.scrollStep = scrollStep
+        view.onEditStart = onEditStart
+        view.onValueChanged = onValueChanged
+        view.onDragEnded = onDragEnded
+        view.onDraggingChanged = onDraggingChanged
+        view.onHoverChanged = onHoverChanged
+        view.onDoubleClick = onDoubleClick
+    }
+}
+
+final class SliderDragCatcherView: NSView {
+    var range: ClosedRange<Double> = 0...1
+    var knobInset: CGFloat = 6
+    var axis: SliderDragAxis = .horizontal
+    var isDisabled: Bool = false {
+        didSet {
+            if isDisabled && isDragging {
+                endDrag()
+            }
+        }
+    }
+    var allowScrollWheel: Bool = false
+    var scrollStep: Double? = nil
+    var onEditStart: (() -> Void)?
+    var onValueChanged: ((Double) -> Void)?
+    var onDragEnded: ((Double) -> Void)?
+    var onDraggingChanged: ((Bool) -> Void)?
+    var onHoverChanged: ((Bool) -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    private var currentValue: Double = 0
+    private var scrollAnchor: Double = 0
+    private var lastScrollTime: TimeInterval = 0
+    private var hasActiveScrollEdit: Bool = false
+    private var isDragging = false
+    private var trackingAreaRef: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func syncCurrentValue(_ val: Double) {
+        currentValue = val
+        // Preserve unrounded scrollAnchor during active scrolling so rounded bindings never stall.
+        if CACurrentMediaTime() - lastScrollTime > 0.35 {
+            scrollAnchor = val
+            hasActiveScrollEdit = false
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isDisabled ? nil : super.hitTest(point)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard !isDisabled else { return }
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverChanged?(false)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard !isDisabled else { return }
+        if event.clickCount == 2, let onDoubleClick = onDoubleClick {
+            onDoubleClick()
+            scrollAnchor = currentValue
+            hasActiveScrollEdit = false
+            return
+        }
+        isDragging = true
+        onDraggingChanged?(true)
+        onEditStart?()
+        let val = value(for: event)
+        scrollAnchor = val
+        onValueChanged?(val)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging, !isDisabled else { return }
+        let val = value(for: event)
+        scrollAnchor = val
+        onValueChanged?(val)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        let finalValue = value(for: event)
+        if !isDisabled {
+            scrollAnchor = finalValue
+            onValueChanged?(finalValue)
+            onDragEnded?(finalValue)
+        }
+        endDrag()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        guard allowScrollWheel,
+              !isDisabled,
+              !isDragging,
+              bounds.contains(loc),
+              event.momentumPhase.isEmpty else {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        let span = max(range.upperBound - range.lowerBound, 1e-6)
+        let fineMultiplier = event.modifierFlags.contains(.option) ? 0.25 : 1.0
+        let delta: Double
+
+        if event.hasPreciseScrollingDeltas {
+            let primary = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+                ? (event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY)
+                : (event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX)
+            guard abs(primary) > 0.01 else { return }
+            delta = Double(primary) * (span / 260.0) * fineMultiplier
+        } else {
+            let primary = abs(event.deltaY) >= abs(event.deltaX)
+                ? (event.isDirectionInvertedFromDevice ? -event.deltaY : event.deltaY)
+                : (event.isDirectionInvertedFromDevice ? event.deltaX : -event.deltaX)
+            guard abs(primary) > 0.001 else { return }
+            let stepSize = scrollStep ?? (span * 0.025)
+            let sign: Double = primary > 0 ? 1.0 : -1.0
+            let accel = abs(primary) > 1.5 ? 2.0 : 1.0
+            delta = sign * stepSize * accel * fineMultiplier
+        }
+
+        let now = CACurrentMediaTime()
+        if event.phase == .began || now - lastScrollTime > 0.35 {
+            scrollAnchor = currentValue
+            hasActiveScrollEdit = false
+        }
+        lastScrollTime = now
+
+        if !hasActiveScrollEdit {
+            hasActiveScrollEdit = true
+            onEditStart?()
+        }
+
+        let next = min(max(scrollAnchor + delta, range.lowerBound), range.upperBound)
+        scrollAnchor = next
+        onValueChanged?(next)
+
+        if event.phase == .ended || event.phase == .cancelled {
+            hasActiveScrollEdit = false
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            if isDragging { endDrag() }
+            hasActiveScrollEdit = false
+            onHoverChanged?(false)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func endDrag() {
+        isDragging = false
+        onDraggingChanged?(false)
+    }
+
+    private func value(for event: NSEvent) -> Double {
+        let loc = convert(event.locationInWindow, from: nil)
+        let t: Double
+        switch axis {
+        case .horizontal:
+            let usable = max(bounds.width - knobInset * 2, 1)
+            t = min(max(Double((loc.x - knobInset) / usable), 0), 1)
+        case .vertical:
+            let usable = max(bounds.height - knobInset * 2, 1)
+            t = min(max(Double((loc.y - knobInset) / usable), 0), 1)
+        }
+        let span = max(range.upperBound - range.lowerBound, 1e-6)
+        return range.lowerBound + t * span
     }
 }
 
@@ -720,29 +958,28 @@ struct YTMScrubberBar: View {
                             .offset(x: max(0, min(geo.size.width - 10, fillWidth - 5)))
                     }
                 }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard clock.duration > 0 else { return }
-                            isScrubbing = true
-                            scrubRatio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
-                        }
-                        .onEnded { value in
-                            guard clock.duration > 0 else {
-                                isScrubbing = false
-                                return
-                            }
-                            let r = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
-                            let target = r * clock.duration
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .overlay(
+                    SliderDragCatcher(
+                        range: 0...1,
+                        knobInset: 0,
+                        disabled: clock.duration <= 0,
+                        onValueChanged: { ratio in
+                            scrubRatio = ratio
+                        },
+                        onDragEnded: { finalRatio in
+                            let target = finalRatio * clock.duration
                             clock.currentTime = target
-                            isScrubbing = false
                             onSeek(target)
+                        },
+                        onDraggingChanged: { dragging in
+                            isScrubbing = dragging
                         }
+                    )
                 )
             }
-            .frame(height: max(10, barHeight + 6))
+            .frame(height: max(14, barHeight + 10))
 
             HStack {
                 Text(PlaybackState.formatTime(isScrubbing ? scrubRatio * clock.duration : clock.currentTime))

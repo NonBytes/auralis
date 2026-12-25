@@ -598,12 +598,12 @@ private struct SyncedLyricsScrollView: View {
     @State private var hoveredLineID: Int?
 
     var body: some View {
-        if isFollowingBackgroundApp && router.liveIsPlaying {
-            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        if router.liveIsPlaying {
+            TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                 syncedScrollBody(at: router.liveEstimatedPosition())
             }
         } else {
-            syncedScrollBody(at: isFollowingBackgroundApp ? router.liveEstimatedPosition() : clock.currentTime)
+            syncedScrollBody(at: router.liveEstimatedPosition())
         }
     }
 
@@ -810,27 +810,26 @@ private struct LyricsFooterControlBar: View {
                             .offset(x: max(0, min(geo.size.width - 10, fillWidth - 5)))
                     }
                 }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { val in
-                            guard duration > 0, geo.size.width > 0 else { return }
-                            isScrubbingLive = true
-                            liveScrubRatio = min(max(val.location.x / geo.size.width, 0), 1)
-                        }
-                        .onEnded { val in
-                            guard duration > 0, geo.size.width > 0 else {
-                                isScrubbingLive = false
-                                return
-                            }
-                            let finalRatio = min(max(val.location.x / geo.size.width, 0), 1)
-                            isScrubbingLive = false
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .overlay(
+                    SliderDragCatcher(
+                        range: 0...1,
+                        knobInset: 0,
+                        disabled: duration <= 0 || geo.size.width <= 0,
+                        onValueChanged: { ratio in
+                            liveScrubRatio = ratio
+                        },
+                        onDragEnded: { finalRatio in
                             onSeek(duration * finalRatio)
+                        },
+                        onDraggingChanged: { dragging in
+                            isScrubbingLive = dragging
                         }
+                    )
                 )
             }
-            .frame(height: 12)
+            .frame(height: 16)
 
             HStack {
                 Text(PlaybackState.formatTime(isScrubbingLive ? duration * liveScrubRatio : currentTime))

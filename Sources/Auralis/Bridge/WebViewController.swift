@@ -304,6 +304,8 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
         let clamped = maxDur > 0 ? max(0, min(seconds, maxDur)) : max(0, seconds)
         lastLocalSeekAt = Date()
         playbackState.clock.currentTime = clamped
+        lastWebPosition = clamped
+        lastWebPositionUpdatedAt = Date()
         evaluate("window.__YTMApp && window.__YTMApp.seekTo(\(clamped))")
     }
 
@@ -409,7 +411,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
             lastWebTrack = .empty
         }
 
-        if let pos = payload["currentTime"] as? Double {
+        if !ignoreStaleSeek, let pos = payload["currentTime"] as? Double {
             lastWebPosition = pos
             lastWebPositionUpdatedAt = Date()
         }

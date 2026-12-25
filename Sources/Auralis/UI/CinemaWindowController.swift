@@ -23,6 +23,7 @@ final class CinemaWindowController: NSWindowController, NSWindowDelegate {
         self.makeRootView = {
             CinemaView(
                 playbackState: playbackState,
+                router: router,
                 lyricsService: lyricsService,
                 dspService: dspService,
                 abLoop: abLoop,

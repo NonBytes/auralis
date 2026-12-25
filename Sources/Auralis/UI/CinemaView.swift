@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CinemaView: View {
     @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var router: PlaybackRouter
     let lyricsService: LyricsService
     let dspService: NativeAudioDSPService
     @ObservedObject var abLoop: ABLoopService
@@ -124,7 +125,7 @@ struct CinemaView: View {
                     if showLyricsColumn {
                         CinemaSyncedLyricsColumn(
                             lyricsService: lyricsService,
-                            clock: playbackState.clock,
+                            router: router,
                             showRomanization: settings.lyricsShowRomanization,
                             onSeek: onSeek
                         )
@@ -300,57 +301,19 @@ struct CinemaView: View {
 
 private struct CinemaSyncedLyricsColumn: View {
     @ObservedObject var lyricsService: LyricsService
-    @ObservedObject var clock: PlaybackClock
+    @ObservedObject var router: PlaybackRouter
     let showRomanization: Bool
     let onSeek: (Double) -> Void
 
     var body: some View {
         switch lyricsService.content {
         case .synced(let lines):
-            let activeIndex = lyricsService.activeLineIndex(at: clock.currentTime)
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        Spacer().frame(height: 60)
-                        ForEach(lines) { line in
-                            let idx = line.id
-                            let isActive = (idx == activeIndex)
-                            let isPast = (activeIndex != nil && idx < activeIndex!)
-                            let romText = showRomanization ? lyricsService.romanizedLines[idx] : nil
-
-                            Button {
-                                onSeek(line.time)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(line.text)
-                                        .font(.system(size: isActive ? 25 : 21, weight: isActive ? .bold : .semibold))
-                                        .foregroundStyle(isActive ? Color.white : Color.white.opacity(isPast ? 0.28 : 0.48))
-
-                                    if let rom = romText, !rom.isEmpty {
-                                        Text(rom)
-                                            .font(.system(size: 14, weight: .regular))
-                                            .foregroundStyle(isActive ? YTMTheme.redSoft : Color.white.opacity(isPast ? 0.22 : 0.38))
-                                    }
-                                }
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .animation(.easeInOut(duration: 0.2), value: isActive)
-                            }
-                            .buttonStyle(.plain)
-                            .id(line.id)
-                        }
-                        Spacer().frame(height: 120)
-                    }
-                    .padding(.vertical, 12)
+            if router.liveIsPlaying {
+                TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                    syncedLyricsContent(lines: lines, at: router.liveEstimatedPosition())
                 }
-                .onChange(of: activeIndex) { _, newIdx in
-                    guard let idx = newIdx, lines.indices.contains(idx) else { return }
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        proxy.scrollTo(lines[idx].id, anchor: .center)
-                    }
-                }
+            } else {
+                syncedLyricsContent(lines: lines, at: router.liveEstimatedPosition())
             }
         case .plain(let text):
             ScrollView(showsIndicators: false) {
@@ -379,6 +342,55 @@ private struct CinemaSyncedLyricsColumn: View {
                     .foregroundStyle(.white.opacity(0.55))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func syncedLyricsContent(lines: [LyricLine], at currentTime: Double) -> some View {
+        let activeIndex = lyricsService.activeLineIndex(at: currentTime)
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    Spacer().frame(height: 60)
+                    ForEach(lines) { line in
+                        let idx = line.id
+                        let isActive = (idx == activeIndex)
+                        let isPast = (activeIndex != nil && idx < activeIndex!)
+                        let romText = showRomanization ? lyricsService.romanizedLines[idx] : nil
+
+                        Button {
+                            onSeek(line.time)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(line.text)
+                                    .font(.system(size: isActive ? 25 : 21, weight: isActive ? .bold : .semibold))
+                                    .foregroundStyle(isActive ? Color.white : Color.white.opacity(isPast ? 0.28 : 0.48))
+
+                                if let rom = romText, !rom.isEmpty {
+                                    Text(rom)
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(isActive ? YTMTheme.redSoft : Color.white.opacity(isPast ? 0.22 : 0.38))
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .animation(.easeInOut(duration: 0.2), value: isActive)
+                        }
+                        .buttonStyle(.plain)
+                        .id(line.id)
+                    }
+                    Spacer().frame(height: 120)
+                }
+                .padding(.vertical, 12)
+            }
+            .onChange(of: activeIndex) { _, newIdx in
+                guard let idx = newIdx, lines.indices.contains(idx) else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    proxy.scrollTo(lines[idx].id, anchor: .center)
+                }
+            }
         }
     }
 }

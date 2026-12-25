@@ -208,18 +208,21 @@ private struct MSEBBipolarSlider: View {
                     .offset(x: knobX - 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        let clampedX = min(max(drag.location.x, 6), width - 6)
-                        let ratio = Double((clampedX - midX) / max(1, midX - 6))
+            .allowsHitTesting(false)
+            .overlay(
+                SliderDragCatcher(
+                    range: -100.0...100.0,
+                    currentValue: value,
+                    knobInset: 6,
+                    allowScrollWheel: true,
+                    scrollStep: 2.0,
+                    onValueChanged: { raw in
                         // Subtle magnetic snap to center 0 within ±3 units
-                        let raw = ratio * 100.0
                         onChange(abs(raw) < 3.0 ? 0.0 : raw)
-                    }
+                    },
+                    onDoubleClick: onReset
+                )
             )
-            .onTapGesture(count: 2, perform: onReset)
         }
     }
 }
