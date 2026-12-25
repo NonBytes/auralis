@@ -340,10 +340,10 @@ final class ExternalPlayerBridge: ObservableObject {
         searchResultsCatalog = []
     }
 
-    func searchInTargetApp(_ query: String) {
+    func searchInTargetApp(_ query: String, for target: MusicSource? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        switch activeSource {
+        switch target ?? activeSource {
         case .spotify:
             if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                let url = URL(string: "spotify:search:\(encoded)") {

@@ -5,6 +5,7 @@ struct LyricsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var playbackState: PlaybackState
     @ObservedObject var lyricsService: LyricsService
+    @ObservedObject var bookmarkService: TrackBookmarkService
     @ObservedObject var settings: AppSettings
 
     let onSeek: (Double) -> Void
@@ -14,6 +15,9 @@ struct LyricsView: View {
     let onShareCard: () -> Void
     let onClose: () -> Void
 
+    @State private var showBookmarkPrompt: Bool = false
+    @State private var bookmarkNoteDraft: String = ""
+
     private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
@@ -21,6 +25,10 @@ struct LyricsView: View {
             headerBar
             Divider().opacity(0.4)
             lyricsToolsSubBar
+            if showBookmarkPrompt || !currentTrackBookmarks.isEmpty {
+                Divider().opacity(0.3)
+                bookmarksStrip
+            }
             Divider().opacity(0.35)
             lyricsBody
             Divider().opacity(0.35)
@@ -125,6 +133,25 @@ struct LyricsView: View {
                     }
 
                     YTMPillIconButton(
+                        icon: settings.isDesktopLyricsActive ? "captions.bubble.fill" : "captions.bubble",
+                        isActive: settings.isDesktopLyricsActive,
+                        size: 24,
+                        help: "Toggle Click-Through Desktop Lyrics"
+                    ) {
+                        settings.isDesktopLyricsActive.toggle()
+                    }
+
+                    YTMPillIconButton(
+                        icon: "bookmark.fill",
+                        isActive: showBookmarkPrompt,
+                        size: 24,
+                        help: "Bookmark Current Moment"
+                    ) {
+                        bookmarkNoteDraft = ""
+                        showBookmarkPrompt.toggle()
+                    }
+
+                    YTMPillIconButton(
                         icon: settings.lyricsAlwaysOnTop ? "pin.fill" : "pin",
                         isActive: settings.lyricsAlwaysOnTop,
                         size: 24,
@@ -146,6 +173,94 @@ struct LyricsView: View {
             .padding(.vertical, 11)
         }
         .frame(height: 56)
+    }
+
+    // MARK: - Song Moment Bookmarks Strip
+
+    private var currentTrackBookmarks: [TrackBookmark] {
+        bookmarkService.bookmarks(forTitle: playbackState.title, artist: playbackState.artist)
+    }
+
+    private var bookmarksStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if showBookmarkPrompt {
+                HStack(spacing: 6) {
+                    Text(TrackBookmarkService.formatTimestamp(playbackState.clock.currentTime))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(YTMTheme.red)
+                        .clipShape(Capsule())
+
+                    TextField("Note (e.g. guitar solo)", text: $bookmarkNoteDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                        .onSubmit { saveCurrentBookmark() }
+
+                    Button("Save") { saveCurrentBookmark() }
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(YTMTheme.red)
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(isDark ? 0.08 : 0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if !currentTrackBookmarks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(currentTrackBookmarks) { bm in
+                            HStack(spacing: 4) {
+                                Button {
+                                    onSeek(bm.timestamp)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(TrackBookmarkService.formatTimestamp(bm.timestamp))
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(YTMTheme.red)
+                                        Text(bm.note)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .help("Jump to \(TrackBookmarkService.formatTimestamp(bm.timestamp))")
+
+                                Button {
+                                    bookmarkService.removeBookmark(id: bm.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove bookmark \(bm.note)")
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(isDark ? 0.09 : 0.06))
+                            .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func saveCurrentBookmark() {
+        _ = bookmarkService.addBookmark(
+            title: playbackState.title,
+            artist: playbackState.artist,
+            timestamp: playbackState.clock.currentTime,
+            note: bookmarkNoteDraft
+        )
+        bookmarkNoteDraft = ""
+        showBookmarkPrompt = false
     }
 
     // MARK: - Romanization & Sync Offset Bar

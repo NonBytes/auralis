@@ -12,6 +12,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
     init(
         playbackState: PlaybackState,
         lyricsService: LyricsService,
+        bookmarkService: TrackBookmarkService,
         settings: AppSettings,
         router: PlaybackRouter,
         onShareCard: @escaping () -> Void
@@ -45,6 +46,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
             LyricsView(
                 playbackState: playbackState,
                 lyricsService: lyricsService,
+                bookmarkService: bookmarkService,
                 settings: settings,
                 onSeek: { router.seek(to: $0) },
                 onPlayPause: { router.playPause() },

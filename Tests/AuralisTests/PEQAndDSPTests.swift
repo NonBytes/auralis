@@ -237,4 +237,14 @@ final class PEQAndDSPTests: XCTestCase {
             XCTAssertLessThanOrEqual(profile44.headroomOvershootDB(sampleRate: 44_100), 0.05, "\(preset.name) must not clip at 44.1 kHz")
         }
     }
+
+    func testBookmarkKeyFormattingAndCrossAppQuery() {
+        XCTAssertEqual(TrackBookmarkService.trackKey(title: "  Song A ", artist: "Artist B"), "song a|artist b")
+        XCTAssertEqual(TrackBookmarkService.formatTimestamp(102.9), "1:42")
+        XCTAssertEqual(TrackBookmarkService.formatTimestamp(0), "0:00")
+        XCTAssertEqual(PlaybackRouter.crossAppSearchQuery(title: "Come Over", artist: "Artist"), "Artist Come Over")
+        XCTAssertEqual(PlaybackRouter.crossAppSearchQuery(title: "Only Title", artist: "  "), "Only Title")
+        XCTAssertEqual(AmbientScene.presets.count, 4)
+        XCTAssertEqual(AmbientChannel.allCases.count, 6)
+    }
 }

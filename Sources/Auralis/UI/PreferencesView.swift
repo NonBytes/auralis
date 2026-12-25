@@ -131,8 +131,8 @@ struct PreferencesView: View {
                     rowDivider
                     YTMSettingToggleRow(
                         icon: "menubar.rectangle",
-                        title: "Start hidden in Menu Bar",
-                        subtitle: "Keep the main window tucked away on startup",
+                        title: "Start hidden in Menu Bar at Login",
+                        subtitle: "Only hides the window when launched at login — opening manually always brings it up",
                         isOn: $settings.startHiddenInMenuBar
                     )
                     rowDivider

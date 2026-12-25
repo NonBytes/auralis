@@ -23,6 +23,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let onToggleLyrics: () -> Void
     private let onToggleCinema: () -> Void
     private let onToggleStats: () -> Void
+    private let onToggleAmbient: () -> Void
     private let onShareCard: () -> Void
     private let onOpenPreferences: () -> Void
     private let onQuit: () -> Void
@@ -52,6 +53,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         onToggleLyrics: @escaping () -> Void,
         onToggleCinema: @escaping () -> Void,
         onToggleStats: @escaping () -> Void,
+        onToggleAmbient: @escaping () -> Void,
         onShareCard: @escaping () -> Void,
         onOpenPreferences: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -72,6 +74,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         self.onToggleLyrics = onToggleLyrics
         self.onToggleCinema = onToggleCinema
         self.onToggleStats = onToggleStats
+        self.onToggleAmbient = onToggleAmbient
         self.onShareCard = onShareCard
         self.onOpenPreferences = onOpenPreferences
         self.onQuit = onQuit
@@ -131,6 +134,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             onToggleStats: { [weak self] in
                 self?.closePopover()
                 self?.onToggleStats()
+            },
+            onToggleAmbient: { [weak self] in
+                self?.closePopover()
+                self?.onToggleAmbient()
             },
             onShareCard: { [weak self] in
                 self?.closePopover()

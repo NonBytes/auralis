@@ -52,6 +52,7 @@ final class AppSettings: ObservableObject {
         static let miniPlayerOnAllSpaces = "miniPlayerOnAllSpaces"
         static let confirmQuitWhenPlaying = "confirmQuitWhenPlaying"
         static let showTrackInMenuBar = "showTrackInMenuBar"
+        static let showAlbumArtDockIcon = "showAlbumArtDockIcon"
         static let startHiddenInMenuBar = "startHiddenInMenuBar"
         static let globalShortcutsEnabled = "globalShortcutsEnabled"
         static let songNotificationsEnabled = "songNotificationsEnabled"
@@ -135,6 +136,7 @@ final class AppSettings: ObservableObject {
     @Published var miniPlayerOnAllSpaces: Bool { didSet { defaults.set(miniPlayerOnAllSpaces, forKey: Keys.miniPlayerOnAllSpaces) } }
     @Published var confirmQuitWhenPlaying: Bool { didSet { defaults.set(confirmQuitWhenPlaying, forKey: Keys.confirmQuitWhenPlaying) } }
     @Published var showTrackInMenuBar: Bool { didSet { defaults.set(showTrackInMenuBar, forKey: Keys.showTrackInMenuBar) } }
+    @Published var showAlbumArtDockIcon: Bool { didSet { defaults.set(showAlbumArtDockIcon, forKey: Keys.showAlbumArtDockIcon) } }
     @Published var startHiddenInMenuBar: Bool { didSet { defaults.set(startHiddenInMenuBar, forKey: Keys.startHiddenInMenuBar) } }
     @Published var globalShortcutsEnabled: Bool { didSet { defaults.set(globalShortcutsEnabled, forKey: Keys.globalShortcutsEnabled) } }
     @Published var songNotificationsEnabled: Bool { didSet { defaults.set(songNotificationsEnabled, forKey: Keys.songNotificationsEnabled) } }
@@ -210,6 +212,7 @@ final class AppSettings: ObservableObject {
 
     @Published var isMiniPlayerActive: Bool = false
     @Published var isLyricsActive: Bool = false
+    @Published var isDesktopLyricsActive: Bool = false
     @Published var isCinemaActive: Bool = false
     /// Stable fingerprint of the current app binary (version + executable mtime + size).
     /// Because ad-hoc signed macOS builds get a new CDHash on rebuild/brew-upgrade, keying permission
@@ -264,6 +267,7 @@ final class AppSettings: ObservableObject {
             Keys.miniPlayerOnAllSpaces: true,
             Keys.confirmQuitWhenPlaying: true,
             Keys.showTrackInMenuBar: false,
+            Keys.showAlbumArtDockIcon: true,
             Keys.startHiddenInMenuBar: false,
             Keys.globalShortcutsEnabled: true,
             Keys.songNotificationsEnabled: true,
@@ -348,6 +352,7 @@ final class AppSettings: ObservableObject {
         self.miniPlayerOnAllSpaces = defaults.bool(forKey: Keys.miniPlayerOnAllSpaces)
         self.confirmQuitWhenPlaying = defaults.bool(forKey: Keys.confirmQuitWhenPlaying)
         self.showTrackInMenuBar = defaults.bool(forKey: Keys.showTrackInMenuBar)
+        self.showAlbumArtDockIcon = defaults.bool(forKey: Keys.showAlbumArtDockIcon)
         self.startHiddenInMenuBar = defaults.bool(forKey: Keys.startHiddenInMenuBar)
         self.globalShortcutsEnabled = defaults.bool(forKey: Keys.globalShortcutsEnabled)
         self.songNotificationsEnabled = defaults.bool(forKey: Keys.songNotificationsEnabled)

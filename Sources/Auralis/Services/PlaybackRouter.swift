@@ -214,6 +214,28 @@ final class PlaybackRouter: ObservableObject {
         }
     }
 
+    /// Builds a clean search query from the currently playing song for Cross-App Song Jumping.
+    nonisolated static func crossAppSearchQuery(title: String, artist: String) -> String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return a }
+        if a.isEmpty { return t }
+        return "\(a) \(t)"
+    }
+
+    /// Opens the currently playing song in another music app (YouTube Music, Spotify, or Apple Music).
+    func jumpCurrentTrack(to target: MusicSource) {
+        let query = Self.crossAppSearchQuery(title: playbackState.title, artist: playbackState.artist)
+        guard !query.isEmpty else { return }
+        settings.activeMusicSource = target
+        switch target {
+        case .youtubeMusic:
+            webViewController.searchInYouTubeMusic(query)
+        case .spotify, .appleMusic:
+            externalBridge.searchInTargetApp(query, for: target)
+        }
+    }
+
     func cleanShareURL() -> String? {
         switch activeSource {
         case .youtubeMusic:

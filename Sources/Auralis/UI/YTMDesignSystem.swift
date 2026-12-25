@@ -43,6 +43,22 @@ enum AmbientBackdropCache {
 }
 
 extension NSWindow {
+    /// Brings this window to the front and activates Auralis reliably on macOS 14+.
+    @MainActor
+    func bringToFrontAndFocus(forceFront: Bool = false) {
+        if isMiniaturized {
+            deminiaturize(nil)
+        }
+        NSApp.activate()
+        if forceFront {
+            orderFrontRegardless()
+        }
+        makeKeyAndOrderFront(nil)
+        if !NSApp.isActive {
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+        }
+    }
+
     /// Mounts or unmounts a SwiftUI contentViewController without letting SwiftUI resize or jump the window frame.
     @MainActor
     func setContentViewControllerPreservingFrame(_ controller: NSViewController?) {

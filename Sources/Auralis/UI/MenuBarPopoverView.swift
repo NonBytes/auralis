@@ -25,6 +25,7 @@ struct MenuBarPopoverView: View {
     let onToggleLyrics: () -> Void
     let onToggleCinema: () -> Void
     let onToggleStats: () -> Void
+    let onToggleAmbient: () -> Void
     let onShareCard: () -> Void
     let onOpenPreferences: () -> Void
     let onReload: () -> Void
@@ -351,9 +352,19 @@ struct MenuBarPopoverView: View {
                             }
 
                             HStack(spacing: 6) {
-                                TimerPresetButton(label: "End of Track", isActive: sleepTimer.isEndOfTrack) {
-                                    sleepTimer.startEndOfTrack()
+                                ForEach([1, 2, 3, 5], id: \.self) { count in
+                                    let active = (count == 1 && sleepTimer.isEndOfTrack) || sleepTimer.remainingTrackCount == count
+                                    TimerPresetButton(label: count == 1 ? "End" : "\(count) songs", isActive: active) {
+                                        sleepTimer.startAfterTracks(count)
+                                    }
                                 }
+                            }
+
+                            HStack(spacing: 8) {
+                                compactToggle("Sleep Mac when done", isOn: Binding(
+                                    get: { sleepTimer.sleepMacWhenDone },
+                                    set: { sleepTimer.sleepMacWhenDone = $0 }
+                                ))
                                 if sleepTimer.isActive {
                                     TimerPresetButton(label: "Cancel", isActive: false, isDestructive: true) {
                                         sleepTimer.cancel()
@@ -408,9 +419,13 @@ struct MenuBarPopoverView: View {
                             set: { launchAtLogin.setEnabled($0) }
                         ))
                         compactToggle("Notch Dynamic HUD", isOn: $settings.dynamicHUDEnabled)
+                        compactToggle("Desktop Lyrics (Click-Through)", isOn: $settings.isDesktopLyricsActive)
+                        compactToggle("Album Art on Dock Icon", isOn: $settings.showAlbumArtDockIcon)
                         compactToggle("Audio-Only Mode", isOn: $settings.audioOnlyMode)
                         compactToggle("Loudness Normalization", isOn: $settings.loudnessNormalizationEnabled)
                         compactToggle("Show track in Menu Bar", isOn: $settings.showTrackInMenuBar)
+
+                        YTMPillButton(title: "Ambient Soundscapes Mixer…", icon: "cloud.rain.fill", height: 26, action: onToggleAmbient)
 
                         // Quick Spatial Audio Mode Switcher
                         VStack(alignment: .leading, spacing: 4) {

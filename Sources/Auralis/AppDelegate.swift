@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var miniPlayerController: MiniPlayerController!
     private var peqWindowController: PEQWindowController!
     private var lyricsWindowController: LyricsWindowController!
+    private var desktopLyricsController: DesktopLyricsController!
+    private var ambientMixerWindowController: AmbientMixerWindowController!
     private var cinemaWindowController: CinemaWindowController!
     private var statsWindowController: StatsWindowController!
     private var shareCardWindowController: ShareCardWindowController!
@@ -30,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var externalPlayerBridge: ExternalPlayerBridge!
     private var playbackRouter: PlaybackRouter!
     private var testToneGenerator = TestToneGeneratorService()
+    private var ambientSoundService = AmbientSoundService()
+    private var trackBookmarkService = TrackBookmarkService()
+    private var dockIconService: DockIconService!
     private var autoPauseService: AutoPauseService!
     private var abLoopService: ABLoopService!
     private var listeningStatsService: ListeningStatsService!
@@ -50,7 +55,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appearanceObservation: NSKeyValueObservation?
     private var bypassQuitConfirmation = false
 
+    private static func wasLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication,
+              let propData = event.paramDescriptor(forKeyword: keyAEPropData) else {
+            return false
+        }
+        return propData.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let shouldStartHidden = settings.startHiddenInMenuBar && Self.wasLaunchedAsLoginItem()
         NSApp.setActivationPolicy(.regular)
         applyAppTheme(settings.appTheme)
 
@@ -139,9 +154,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lyricsWindowController = LyricsWindowController(
             playbackState: playbackState,
             lyricsService: lyricsService,
+            bookmarkService: trackBookmarkService,
             settings: settings,
             router: playbackRouter,
             onShareCard: { [weak self] in self?.openShareCard() }
+        )
+
+        desktopLyricsController = DesktopLyricsController(
+            playbackState: playbackState,
+            lyricsService: lyricsService,
+            settings: settings
+        )
+
+        ambientMixerWindowController = AmbientMixerWindowController(
+            ambientService: ambientSoundService
+        )
+
+        dockIconService = DockIconService(
+            playbackState: playbackState,
+            settings: settings
         )
 
         cinemaWindowController = CinemaWindowController(
@@ -304,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleLyrics: { [weak self] in self?.toggleLyrics() },
             onToggleCinema: { [weak self] in self?.toggleCinemaMode() },
             onToggleStats: { [weak self] in self?.toggleListeningStats() },
+            onToggleAmbient: { [weak self] in self?.ambientMixerWindowController.toggle() },
             onShareCard: { [weak self] in self?.openShareCard() },
             onOpenPreferences: { [weak self] in self?.openPreferences() },
             onQuit: { [weak self] in self?.forceQuit() }
@@ -363,8 +395,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBuilder = AppMenuBuilder(appDelegate: self)
         NSApp.mainMenu = menuBuilder.buildMainMenu()
 
-        if !settings.startHiddenInMenuBar {
-            mainWindowController.showAndFocus()
+        if !shouldStartHidden {
+            mainWindowController.showAndFocus(forceFront: true)
+            // Re-assert frontmost focus once LaunchServices completes app startup on macOS 14+
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if !self.mainWindowController.isWindowVisible || !NSApp.isActive {
+                    self.mainWindowController.showAndFocus(forceFront: true)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                guard let self = self else { return }
+                if self.settings.audioCapturePermissionConfirmed && (!self.mainWindowController.isWindowVisible || !NSApp.isActive) {
+                    self.mainWindowController.showAndFocus(forceFront: true)
+                }
+            }
         }
 
         // Show clear permissions explanation before triggering macOS's System Audio Capture popup
@@ -576,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         listeningStatsService?.flushPendingSaves()
         externalPlayerBridge?.stop()
         testToneGenerator.stop()
+        ambientSoundService.stopAll()
         focusTimerService?.cancel()
         localAPIServer?.stop()
         autoPauseService?.stop()
@@ -938,6 +984,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.dynamicHUDController.showNotice(icon: "moon.zzz.fill", title: "Sleep Timer", subtitle: "Will pause at end of current track")
             }
         ))
+        for count in [2, 3, 5] {
+            all.append(PaletteCommand(
+                id: "sleep.tracks.\(count)",
+                icon: "moon.zzz",
+                title: "Sleep Timer: After \(count) Tracks",
+                subtitle: "Fade out & pause after \(count) songs",
+                category: "Timer",
+                shortcutHint: nil,
+                keywords: "sleep timer tracks songs \(count)",
+                run: { [weak self] in
+                    self?.sleepTimerService.startAfterTracks(count)
+                    self?.dynamicHUDController.showNotice(icon: "moon.zzz.fill", title: "Sleep Timer", subtitle: "Will pause after \(count) tracks")
+                }
+            ))
+        }
+        // Cross-App Song Jumper
+        if playbackState.hasTrack && !playbackState.title.isEmpty {
+            for target in MusicSource.allCases where target != settings.activeMusicSource {
+                all.append(PaletteCommand(
+                    id: "jump.\(target.rawValue)",
+                    icon: target.iconName,
+                    title: "Open Current Song in \(target.displayName)",
+                    subtitle: "\(playbackState.title) — \(playbackState.artist)",
+                    category: "Jump",
+                    shortcutHint: nil,
+                    keywords: "open jump switch cross app \(target.displayName) \(target.shortName)",
+                    run: { [weak self] in
+                        self?.expandFromMiniPlayer()
+                        self?.playbackRouter.jumpCurrentTrack(to: target)
+                    }
+                ))
+            }
+            all.append(PaletteCommand(
+                id: "bookmark.add",
+                icon: "bookmark.fill",
+                title: "Bookmark Current Moment",
+                subtitle: "Save timestamp \(TrackBookmarkService.formatTimestamp(playbackState.clock.currentTime)) in \(playbackState.title)",
+                category: "Bookmark",
+                shortcutHint: nil,
+                keywords: "bookmark save moment note timestamp",
+                run: { [weak self] in
+                    guard let self else { return }
+                    let ts = self.playbackState.clock.currentTime
+                    if let bm = self.trackBookmarkService.addBookmark(title: self.playbackState.title, artist: self.playbackState.artist, timestamp: ts) {
+                        self.dynamicHUDController.showNotice(icon: "bookmark.fill", title: "Saved Bookmark", subtitle: bm.note)
+                    }
+                }
+            ))
+            for bm in trackBookmarkService.bookmarks(forTitle: playbackState.title, artist: playbackState.artist) {
+                all.append(PaletteCommand(
+                    id: "bookmark.jump.\(bm.id.uuidString)",
+                    icon: "arrow.uturn.right.circle",
+                    title: "Jump to \(TrackBookmarkService.formatTimestamp(bm.timestamp)) — \(bm.note)",
+                    subtitle: bm.title,
+                    category: "Bookmark",
+                    shortcutHint: nil,
+                    keywords: "bookmark jump moment \(bm.note)",
+                    run: { [weak self] in
+                        self?.playbackRouter.seek(to: bm.timestamp)
+                    }
+                ))
+            }
+        }
+        // Ambient Soundscapes Mixer & Quick Scenes
+        all.append(PaletteCommand(
+            id: "ambient.toggle",
+            icon: "cloud.rain.fill",
+            title: "Ambient Soundscapes Mixer",
+            subtitle: ambientSoundService.isPlaying ? "Playing (\(ambientSoundService.activeCount) layers)" : "Rain, Brown/Pink Noise, Wind, Ocean & Fireplace",
+            category: "Ambient",
+            shortcutHint: nil,
+            keywords: "ambient rain brown pink noise wind ocean fireplace focus mixer",
+            run: { [weak self] in self?.ambientMixerWindowController.toggle() }
+        ))
+        for scene in AmbientScene.presets {
+            all.append(PaletteCommand(
+                id: "ambient.scene.\(scene.id)",
+                icon: scene.icon,
+                title: "Ambient Scene: \(scene.name)",
+                subtitle: "Start offline procedural soundscape",
+                category: "Ambient",
+                shortcutHint: nil,
+                keywords: "ambient soundscape \(scene.name)",
+                run: { [weak self] in
+                    self?.ambientSoundService.applyScene(scene)
+                    self?.dynamicHUDController.showNotice(icon: scene.icon, title: "Ambient: \(scene.name)", subtitle: "Playing in background")
+                }
+            ))
+        }
+        if ambientSoundService.isPlaying {
+            all.append(PaletteCommand(
+                id: "ambient.stop",
+                icon: "stop.circle",
+                title: "Stop Ambient Soundscapes",
+                subtitle: "Silence all background ambient layers",
+                category: "Ambient",
+                shortcutHint: nil,
+                keywords: "ambient stop mute clear off",
+                run: { [weak self] in self?.ambientSoundService.stopAll() }
+            ))
+        }
+        // Click-Through Desktop Lyrics
+        all.append(PaletteCommand(
+            id: "win.desktopLyrics",
+            icon: "captions.bubble.fill",
+            title: settings.isDesktopLyricsActive ? "Hide Desktop Lyrics Overlay" : "Show Click-Through Desktop Lyrics",
+            subtitle: "Transparent karaoke line floating above all apps",
+            category: "Window",
+            shortcutHint: nil,
+            keywords: "desktop lyrics overlay karaoke click through transparent floating",
+            run: { [weak self] in self?.desktopLyricsController.toggle() }
+        ))
         if sleepTimerService.isActive {
             all.append(PaletteCommand(
                 id: "sleep.cancel",
@@ -1291,4 +1449,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuSourceAppleMusic() { settings.activeMusicSource = .appleMusic }
     @objc func menuShowMainWindow() { expandFromMiniPlayer() }
     @objc func menuOpenPermissions() { openPermissions() }
+    @objc func menuToggleDesktopLyrics() { desktopLyricsController.toggle() }
+    @objc func menuToggleAmbientMixer() { ambientMixerWindowController.toggle() }
+    @objc func menuJumpToSource(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let src = MusicSource(rawValue: raw) else { return }
+        expandFromMiniPlayer()
+        playbackRouter.jumpCurrentTrack(to: src)
+    }
+    @objc func menuSwitchSourceFromDock(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let src = MusicSource(rawValue: raw) else { return }
+        settings.activeMusicSource = src
+    }
+    @objc func menuApplySimplePresetFromDock(_ sender: NSMenuItem) {
+        guard let idString = sender.representedObject as? String,
+              let id = UUID(uuidString: idString),
+              let preset = SimpleEQPreset.all.first(where: { $0.id == id }) else {
+            peqStore.isEnabled = false
+            return
+        }
+        peqStore.activeProfile = preset.makeProfile(sampleRate: nativeAudioDSPService.liveSampleRate)
+        peqStore.isEnabled = true
+    }
+
+    // MARK: - Smart Dock Menu
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu(title: "Auralis")
+
+        if playbackState.hasTrack && !playbackState.title.isEmpty {
+            let trackTitle = playbackState.artist.isEmpty
+                ? playbackState.title
+                : "\(playbackState.title) — \(playbackState.artist)"
+            let header = NSMenuItem(title: trackTitle, action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            menu.addItem(.separator())
+        }
+
+        let playPause = NSMenuItem(title: playbackState.isPlaying ? "Pause" : "Play", action: #selector(menuPlayPause), keyEquivalent: "")
+        playPause.target = self
+        menu.addItem(playPause)
+
+        let next = NSMenuItem(title: "Next Track", action: #selector(menuNextTrack), keyEquivalent: "")
+        next.target = self
+        menu.addItem(next)
+
+        let prev = NSMenuItem(title: "Previous Track", action: #selector(menuPreviousTrack), keyEquivalent: "")
+        prev.target = self
+        menu.addItem(prev)
+
+        menu.addItem(.separator())
+
+        // Switch Source submenu
+        let sourceItem = NSMenuItem(title: "Music Source", action: nil, keyEquivalent: "")
+        let sourceMenu = NSMenu()
+        for src in MusicSource.allCases {
+            let item = NSMenuItem(title: src.displayName, action: #selector(menuSwitchSourceFromDock(_:)), keyEquivalent: "")
+            item.representedObject = src.rawValue
+            item.state = settings.activeMusicSource == src ? .on : .off
+            item.target = self
+            sourceMenu.addItem(item)
+        }
+        sourceItem.submenu = sourceMenu
+        menu.addItem(sourceItem)
+
+        // Cross-App Song Jumper submenu
+        if playbackState.hasTrack && !playbackState.title.isEmpty {
+            let jumpItem = NSMenuItem(title: "Open Current Song In…", action: nil, keyEquivalent: "")
+            let jumpMenu = NSMenu()
+            for src in MusicSource.allCases where src != settings.activeMusicSource {
+                let item = NSMenuItem(title: src.displayName, action: #selector(menuJumpToSource(_:)), keyEquivalent: "")
+                item.representedObject = src.rawValue
+                item.target = self
+                jumpMenu.addItem(item)
+            }
+            jumpItem.submenu = jumpMenu
+            menu.addItem(jumpItem)
+        }
+
+        // Quick Simple EQ Presets submenu
+        let eqItem = NSMenuItem(title: "Simple EQ Preset", action: nil, keyEquivalent: "")
+        let eqMenu = NSMenu()
+        let offItem = NSMenuItem(title: "EQ OFF", action: #selector(menuApplySimplePresetFromDock(_:)), keyEquivalent: "")
+        offItem.state = peqStore.isEnabled ? .off : .on
+        offItem.target = self
+        eqMenu.addItem(offItem)
+        eqMenu.addItem(.separator())
+        for preset in SimpleEQPreset.all {
+            let item = NSMenuItem(title: preset.name, action: #selector(menuApplySimplePresetFromDock(_:)), keyEquivalent: "")
+            item.representedObject = preset.id.uuidString
+            item.state = (peqStore.isEnabled && preset.matches(peqStore.activeProfile)) ? .on : .off
+            item.target = self
+            eqMenu.addItem(item)
+        }
+        eqItem.submenu = eqMenu
+        menu.addItem(eqItem)
+
+        menu.addItem(.separator())
+
+        let desktopLyricsItem = NSMenuItem(title: "Desktop Lyrics Overlay", action: #selector(menuToggleDesktopLyrics), keyEquivalent: "")
+        desktopLyricsItem.state = settings.isDesktopLyricsActive ? .on : .off
+        desktopLyricsItem.target = self
+        menu.addItem(desktopLyricsItem)
+
+        let ambientItem = NSMenuItem(title: "Ambient Soundscapes Mixer…", action: #selector(menuToggleAmbientMixer), keyEquivalent: "")
+        ambientItem.target = self
+        menu.addItem(ambientItem)
+
+        return menu
+    }
 }

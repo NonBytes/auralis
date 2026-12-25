@@ -42,8 +42,7 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
             window.setContentViewControllerPreservingFrame(NSHostingController(rootView: makeRootView()))
         }
         window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        window?.bringToFrontAndFocus(forceFront: true)
     }
 
     func closeWindow() {

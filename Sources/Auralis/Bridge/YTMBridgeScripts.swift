@@ -140,12 +140,28 @@ enum YTMBridgeScripts {
           border-top: 1px solid rgba(0, 0, 0, 0.10) !important;
           box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.05) !important;
           color: #141417 !important;
+          --ytmusic-color-white1: #141417 !important;
+          --ytmusic-color-white1-alpha95: #141417 !important;
           --ytmusic-text-primary: #141417 !important;
+          --ytmusic-text-primary-inverse: #141417 !important;
+          --ytmusic-overlay-text-primary: #141417 !important;
           --ytmusic-text-secondary: #52525B !important;
           --ytmusic-static-brand-white: #141417 !important;
+          --ytmusic-player-bar-title-color: #141417 !important;
+          --ytmusic-ts-title-color: #141417 !important;
+          --yt-endpoint-color: #141417 !important;
+          --yt-endpoint-visited-color: #141417 !important;
+          --yt-endpoint-hover-color: #141417 !important;
           --yt-spec-text-primary: #141417 !important;
+          --yt-spec-text-primary-inverse: #141417 !important;
           --yt-spec-text-secondary: #52525B !important;
           --yt-spec-static-brand-white: #141417 !important;
+          --yt-spec-static-overlay-text-primary: #141417 !important;
+          --yt-sys-color-baseline--text-primary: #141417 !important;
+          --yt-sys-color-baseline--text-primary-inverse: #141417 !important;
+          --yt-sys-color-baseline--overlay-text-primary: #141417 !important;
+          --yt-sys-color-baseline--static-brand-white: #141417 !important;
+          --yt-sys-color-baseline--static-white: #141417 !important;
           --yt-spec-icon-active-other: #141417 !important;
           --yt-spec-icon-inactive: #52525B !important;
           --iron-icon-fill-color: #18181B !important;
@@ -158,6 +174,12 @@ enum YTMBridgeScripts {
         html.ytm-light-theme ytmusic-player-bar .content-info-wrapper *,
         html.ytm-light-theme ytmusic-player-bar .title,
         html.ytm-light-theme ytmusic-player-bar .title *,
+        html.ytm-light-theme ytmusic-player-bar yt-formatted-string.title,
+        html.ytm-light-theme ytmusic-player-bar yt-formatted-string.title *,
+        html.ytm-light-theme ytmusic-player-bar yt-attributed-string.title,
+        html.ytm-light-theme ytmusic-player-bar yt-attributed-string.title *,
+        html.ytm-light-theme ytmusic-player-bar .title a,
+        html.ytm-light-theme ytmusic-player-bar .title span,
         html.ytm-light-theme ytmusic-player-bar button,
         html.ytm-light-theme ytmusic-player-bar button span,
         html.ytm-light-theme ytmusic-player-bar tp-yt-paper-icon-button,
@@ -165,6 +187,11 @@ enum YTMBridgeScripts {
         html.ytm-light-theme ytmusic-player-bar .yt-spec-button-shape-next {
           color: #141417 !important;
           -webkit-text-fill-color: #141417 !important;
+        }
+        html.ytm-light-theme ytmusic-player-bar .content-info-wrapper,
+        html.ytm-light-theme ytmusic-player-bar .title,
+        html.ytm-light-theme ytmusic-player-bar .title * {
+          opacity: 1 !important;
         }
         html.ytm-light-theme ytmusic-player-bar yt-icon,
         html.ytm-light-theme ytmusic-player-bar .yt-icon-shape,
@@ -655,14 +682,27 @@ enum YTMBridgeScripts {
       function parseRGB(str) {
         if (!str) return null;
         const m = str.match(/rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)/);
-        if (!m) return null;
-        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+        if (m) {
+          return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+        }
+        // WebKit may emit color(srgb r g b / a) on macOS 15+
+        const s = str.match(/color\\(\\s*srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\s*\\)/i);
+        if (s) {
+          return {
+            r: Number(s[1]) * 255,
+            g: Number(s[2]) * 255,
+            b: Number(s[3]) * 255,
+            a: s[4] !== undefined ? Number(s[4]) : 1
+          };
+        }
+        return null;
       }
 
-      function hasDarkBackground(el) {
+      function hasDarkBackground(el, stopRoot) {
         let cur = el;
         let depth = 0;
         while (cur && depth < 6) {
+          if (cur === stopRoot) break;
           if (cur.nodeType === 1) {
             const bg = parseRGB(getComputedStyle(cur).backgroundColor);
             if (bg && bg.a > 0.5 && bg.r < 90 && bg.g < 90 && bg.b < 90) return true;
@@ -691,17 +731,22 @@ enum YTMBridgeScripts {
             if (el.getAttribute('data-ytm-light-fixed') === '1') {
               el.style.removeProperty('color');
               el.style.removeProperty('-webkit-text-fill-color');
+              el.style.removeProperty('opacity');
               el.removeAttribute('data-ytm-light-fixed');
             }
-          } else if (hasDirectText(el) && !hasDarkBackground(el)) {
+          } else if (hasDirectText(el) && !hasDarkBackground(el, root)) {
             const cs = getComputedStyle(el);
             const c = parseRGB(cs.color);
-            const tf = parseRGB(cs.webkitTextFillColor);
-            const tooLightColor = c && c.a > 0.1 && c.r > 190 && c.g > 190 && c.b > 190;
-            const tooLightFill = tf && tf.a > 0.1 && tf.r > 190 && tf.g > 190 && tf.b > 190;
-            if (tooLightColor || tooLightFill) {
+            const tfRaw = cs.webkitTextFillColor;
+            const tf = (tfRaw === cs.color) ? c : parseRGB(tfRaw);
+            const isTitleEl = Boolean(el.closest && el.closest('.title'));
+            const tooLightColor = c && c.a > 0.05 && c.r > 175 && c.g > 175 && c.b > 175;
+            const tooLightFill = tf && tf.a > 0.05 && tf.r > 175 && tf.g > 175 && tf.b > 175;
+            const fadedTitle = isTitleEl && Number(cs.opacity) < 0.7;
+            if (tooLightColor || tooLightFill || fadedTitle) {
               el.style.setProperty('color', '#141417', 'important');
               el.style.setProperty('-webkit-text-fill-color', '#141417', 'important');
+              if (fadedTitle) el.style.setProperty('opacity', '1', 'important');
               el.setAttribute('data-ytm-light-fixed', '1');
             }
           }
@@ -715,6 +760,10 @@ enum YTMBridgeScripts {
 
       function syncLightThemeBottomBar() {
         try {
+          const style = document.getElementById('ytm-desktop-style');
+          if (style && document.head && document.head.lastElementChild !== style) {
+            document.head.appendChild(style);
+          }
           const bar = getPlayerBar();
           if (bar) walkLightFix(bar, isLightThemeActive);
           // Also check any floating player bar rendered outside ytmusic-player-bar
@@ -1011,6 +1060,7 @@ enum YTMBridgeScripts {
           mutationQueued = false;
           bindVideoEvents();
           enforceAudioOnlySwitch();
+          if (isLightThemeActive) scheduleLightBarSync();
           emitState(false);
         }, 250);
       });

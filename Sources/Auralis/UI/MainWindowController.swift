@@ -393,13 +393,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
     // MARK: - Window Visibility
 
-    func showAndFocus() {
-        guard let window = window else { return }
-        if window.isMiniaturized {
-            window.deminiaturize(nil)
-        }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    func showAndFocus(forceFront: Bool = false) {
+        window?.bringToFrontAndFocus(forceFront: forceFront)
     }
 
     func hideWindow() {
