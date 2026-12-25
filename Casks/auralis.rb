@@ -1,6 +1,6 @@
 cask "auralis" do
-  version "1.7.3"
-  sha256 "9b5c8ba05a2cb77903f56ef777d95d1b2f9cffeff21dbefc47e94599bdc8a8b5"
+  version "1.8.1"
+  sha256 "f284245fa8a2f95e942c18a0f4060ce9bf7f0b13988d24482f255c012e753100"
 
   url "https://github.com/NonBytes/auralis/releases/download/v#{version}/Auralis-#{version}-arm64.zip"
   name "Auralis"
