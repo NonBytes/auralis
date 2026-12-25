@@ -897,9 +897,8 @@ html[lang="th"] .hero-subtitle {
 
 /* Responsive Tables */
 .table-wrapper {
-  overflow: auto;
+  overflow-x: auto;
   max-inline-size: 100%;
-  max-block-size: min(560px, 78vh);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -924,46 +923,63 @@ table {
 caption {
   caption-side: top;
   text-align: start;
-  padding: 0.8rem 1.05rem;
+  padding: 0.9rem 1.15rem;
   font-weight: 700;
-  font-size: 0.9rem;
-  letter-spacing: -0.01em;
+  font-size: 0.96rem;
+  letter-spacing: -0.015em;
   color: var(--text);
-  background: var(--surface-soft);
+  background: var(--surface);
   border-block-end: 1px solid var(--border);
+  inline-size: 100%;
 }
 
-thead {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
+html[lang="th"] caption {
+  letter-spacing: 0;
 }
 
 thead th {
   text-align: start;
-  padding: 0.68rem 1.05rem;
-  font-size: 0.75rem;
+  padding: 0.6rem 1.15rem;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
   background: var(--surface-soft);
   border-block-end: 1px solid var(--border);
   white-space: nowrap;
 }
 
+thead th:last-child,
+tbody td:last-child {
+  text-align: end;
+}
+
+#api thead th:last-child,
+#api tbody td:last-child {
+  text-align: start;
+}
+
 tbody th,
 tbody td {
-  padding: 0.66rem 1.05rem;
+  padding: 0.66rem 1.15rem;
   text-align: start;
-  vertical-align: top;
+  vertical-align: middle;
   border-block-end: 1px solid var(--border);
 }
 
 tbody th {
-  font-weight: 600;
+  font-weight: 550;
   color: var(--text);
   background: var(--surface);
+}
+
+tbody td {
+  white-space: nowrap;
+}
+
+#api tbody td {
+  white-space: normal;
 }
 
 tbody tr {
@@ -980,17 +996,19 @@ tbody tr:last-child td {
   border-block-end: 0;
 }
 
-@container (width < 560px) {
-  table, thead, tbody, tr, th, td { display: block; }
+@container (width < 340px) {
+  table, caption, thead, tbody, tr, th, td { display: block; inline-size: 100%; }
   thead { display: none; }
   tbody tr {
     padding: 0.5rem 0;
     border-block-end: 1px solid var(--border);
   }
   tbody th, tbody td {
-    padding: 0.3rem 1rem;
+    padding: 0.3rem 1.05rem;
     border-block-end: 0;
     background: transparent;
+    text-align: start !important;
+    white-space: normal;
   }
   tbody td::before {
     content: attr(data-label) ": ";
