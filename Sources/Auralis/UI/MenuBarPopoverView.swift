@@ -555,7 +555,7 @@ struct MenuBarPopoverView: View {
                         if settings.isDesktopLyricsActive {
                             VStack(spacing: 6) {
                                 compactToggle("Lock Position (Click-Through)", isOn: $settings.desktopLyricsLocked)
-                                compactToggle("Show 2nd Line (Translation / Romaji)", isOn: $settings.desktopLyricsShowSecondLine)
+                                compactToggle("Show Extra Lines (Romaji / Translation)", isOn: $settings.desktopLyricsShowSecondLine)
                                 HStack(spacing: 8) {
                                     Text("Size")
                                         .font(.system(size: 10.5))

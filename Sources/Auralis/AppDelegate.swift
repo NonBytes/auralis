@@ -1273,11 +1273,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         all.append(PaletteCommand(
             id: "lyrics.desktop.secondline",
             icon: "captions.bubble.fill",
-            title: settings.desktopLyricsShowSecondLine ? "Desktop Lyrics: Single Line" : "Desktop Lyrics: Dual Line",
-            subtitle: "Show translation or Romaji below main lyric line",
+            title: settings.desktopLyricsShowSecondLine ? "Desktop Lyrics: Single Line" : "Desktop Lyrics: Multi-Line (Romaji / Translation)",
+            subtitle: "Show Romaji and translation below main lyric line",
             category: "Lyrics",
             shortcutHint: nil,
-            keywords: "desktop lyrics dual line translation romaji",
+            keywords: "desktop lyrics dual multi line 3 line translation romaji",
             run: { [weak self] in self?.settings.desktopLyricsShowSecondLine.toggle() }
         ))
         if playbackState.hasTrack && !playbackState.title.isEmpty {

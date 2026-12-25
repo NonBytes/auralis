@@ -18,7 +18,7 @@ final class DesktopLyricsController: NSObject, NSWindowDelegate {
         self.lyricsService = lyricsService
 
         let p = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 112),
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 156),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -51,7 +51,7 @@ final class DesktopLyricsController: NSObject, NSWindowDelegate {
         hosting.view.wantsLayer = true
         hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
         p.contentViewController = hosting
-        p.setContentSize(NSSize(width: 760, height: 112))
+        p.setContentSize(NSSize(width: 840, height: 156))
         reposition()
 
         settings.$isDesktopLyricsActive
@@ -61,6 +61,19 @@ final class DesktopLyricsController: NSObject, NSWindowDelegate {
                 if active { self?.show() } else { self?.hide() }
             }
             .store(in: &cancellables)
+
+        Publishers.CombineLatest3(
+            settings.$lyricsShowRomanization,
+            settings.$lyricsShowTranslation,
+            settings.$lyricsTranslationLang
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] rom, trans, lang in
+            guard let self, self.isVisible else { return }
+            self.lyricsService.setRomanizationEnabled(rom)
+            self.lyricsService.setTranslation(enabled: trans, targetLang: lang)
+        }
+        .store(in: &cancellables)
 
         settings.$desktopLyricsLocked
             .removeDuplicates()
@@ -85,8 +98,10 @@ final class DesktopLyricsController: NSObject, NSWindowDelegate {
     func show() {
         guard !isVisible else { return }
         isVisible = true
+        lyricsService.setRomanizationEnabled(settings.lyricsShowRomanization)
+        lyricsService.setTranslation(enabled: settings.lyricsShowTranslation, targetLang: settings.lyricsTranslationLang)
         lyricsService.setActiveConsumer(true)
-        panel.setContentSize(NSSize(width: 760, height: 112))
+        panel.setContentSize(NSSize(width: 840, height: 156))
         reposition()
         panel.orderFrontRegardless()
     }
@@ -140,30 +155,30 @@ private struct DesktopLyricsOverlayView: View {
         router.liveTrack.isValid ? router.liveIsPlaying : playbackState.isPlaying
     }
 
-    private func activeLineInfo(at time: Double) -> (index: Int, text: String, secondary: String?)? {
+    private func activeLineInfo(at time: Double) -> (index: Int, text: String, romanization: String?, translation: String?)? {
         guard case let .synced(lines) = lyricsService.content,
               let idx = lyricsService.activeLineIndex(at: time),
               lines.indices.contains(idx) else { return nil }
         let line = lines[idx]
         let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let secondary: String?
+
+        var romanization: String? = nil
+        var translation: String? = nil
         if settings.desktopLyricsShowSecondLine {
-            if settings.lyricsShowTranslation,
-               let tr = lyricsService.translatedLines[line.id],
-               !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                secondary = tr
-            } else if settings.lyricsShowRomanization,
-                      let rom = lyricsService.romanizedLines[line.id],
-                      !rom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                secondary = rom
-            } else {
-                secondary = nil
+            if settings.lyricsShowRomanization,
+               let rom = lyricsService.romanizedLines[line.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rom.isEmpty,
+               rom.lowercased() != trimmed.lowercased() {
+                romanization = rom
             }
-        } else {
-            secondary = nil
+            if settings.lyricsShowTranslation,
+               let tr = lyricsService.translatedLines[line.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !tr.isEmpty {
+                translation = tr
+            }
         }
-        return (line.id, trimmed, secondary)
+        return (line.id, trimmed, romanization, translation)
     }
 
     private var fallbackMessage: String? {
@@ -203,17 +218,25 @@ private struct DesktopLyricsOverlayView: View {
         let isUnlocked = !settings.desktopLyricsLocked
         Group {
             if let info = activeLineInfo(at: time) {
-                VStack(spacing: 3) {
+                VStack(spacing: 2.5) {
                     Text(info.text)
                         .font(AppFonts.ui(size: settings.desktopLyricsFontSize, weight: .bold, forText: info.text))
                         .foregroundStyle(.white.opacity(displayIsPlaying ? 1.0 : 0.72))
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .lineLimit((info.romanization != nil && info.translation != nil) ? 1 : 2)
 
-                    if let sec = info.secondary, !sec.isEmpty {
-                        Text(sec)
-                            .font(AppFonts.ui(size: max(11, settings.desktopLyricsFontSize - 4.5), weight: .medium, forText: sec))
-                            .foregroundStyle(.white.opacity(displayIsPlaying ? 0.84 : 0.6))
+                    if let rom = info.romanization, !rom.isEmpty {
+                        Text(rom)
+                            .font(AppFonts.ui(size: max(10.5, settings.desktopLyricsFontSize - 5.5), weight: .medium, forText: rom))
+                            .foregroundStyle(.white.opacity(displayIsPlaying ? 0.76 : 0.54))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                    }
+
+                    if let tr = info.translation, !tr.isEmpty {
+                        Text(tr)
+                            .font(AppFonts.ui(size: max(11, settings.desktopLyricsFontSize - 4.5), weight: .medium, forText: tr))
+                            .foregroundStyle(.white.opacity(displayIsPlaying ? 0.90 : 0.64))
                             .multilineTextAlignment(.center)
                             .lineLimit(1)
                     }
