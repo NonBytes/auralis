@@ -5,6 +5,12 @@
   const metaScheme = document.querySelector('meta[name="color-scheme"]');
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  const header = document.querySelector(".site-header");
+  const inner = header?.querySelector(".header-inner");
+  const menu = document.getElementById("site-menu");
+  let lastCollapsedWidth = 0;
+  let rafPending = false;
+
   // 1. Bilingual switcher (EN | TH)
   const langButtons = Array.from(document.querySelectorAll("[data-set-lang]"));
 
@@ -77,11 +83,6 @@
   });
 
   // 3. Responsive navbar (inline when links fit, native popover when narrow)
-  const header = document.querySelector(".site-header");
-  const inner = header?.querySelector(".header-inner");
-  const menu = document.getElementById("site-menu");
-  let lastCollapsedWidth = 0;
-
   function measureNav() {
     if (!header || !inner || !menu) return;
     const wasOpen = menu.matches?.(":popover-open") ?? false;
@@ -105,7 +106,6 @@
     requestAnimationFrame(() => header.classList.remove("is-measuring"));
   }
 
-  let rafPending = false;
   function scheduleNavMeasure() {
     if (rafPending) return;
     rafPending = true;
