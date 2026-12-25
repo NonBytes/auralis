@@ -37,6 +37,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private let onShareCard: () -> Void
     private let onOpenPreferences: () -> Void
     private let onOpenHelp: () -> Void
+    private let onOpenTidalPermissions: (() -> Void)?
     private var cancellables = Set<AnyCancellable>()
     private var frameSaveTask: Task<Void, Never>?
 
@@ -48,6 +49,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var webFocusTask: Task<Void, Never>?
     private let ytmDSPBarHeight: CGFloat = 76
     private let sourceSelection: ToolbarSourceSelection
+    private var sourceSwitcherWidthConstraint: NSLayoutConstraint?
     private var backButton: NSButton?
     private var forwardButton: NSButton?
     private var reloadButton: NSButton?
@@ -79,7 +81,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         onToggleStats: @escaping () -> Void,
         onShareCard: @escaping () -> Void,
         onOpenPreferences: @escaping () -> Void,
-        onOpenHelp: @escaping () -> Void
+        onOpenHelp: @escaping () -> Void,
+        onOpenTidalPermissions: (() -> Void)? = nil
     ) {
         self.webViewController = webViewController
         self.playbackState = playbackState
@@ -88,7 +91,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         self.dspService = dspService
         self.externalBridge = externalBridge
         self.router = router
-        self.sourceSelection = ToolbarSourceSelection(selected: settings.activeMusicSource)
+        self.sourceSelection = ToolbarSourceSelection(
+            selected: settings.activeMusicSource,
+            visibleSources: settings.orderedVisibleSources
+        )
         self.onToggleMiniPlayer = onToggleMiniPlayer
         self.onTogglePEQ = onTogglePEQ
         self.onToggleLyrics = onToggleLyrics
@@ -97,6 +103,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         self.onShareCard = onShareCard
         self.onOpenPreferences = onOpenPreferences
         self.onOpenHelp = onOpenHelp
+        self.onOpenTidalPermissions = onOpenTidalPermissions
 
         let defaultRect = NSRect(x: 0, y: 0, width: 1240, height: 820)
         let window = NSWindow(
@@ -238,6 +245,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             }
             .store(in: &cancellables)
 
+        settings.$hiddenMusicSources
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let visible = self.settings.orderedVisibleSources
+                self.sourceSelection.visibleSources = visible
+                self.sourceSwitcherWidthConstraint?.constant = ToolbarSourceSwitcherView.preferredWidth(for: visible)
+            }
+            .store(in: &cancellables)
+
         Publishers.CombineLatest(playbackState.$title, playbackState.$isPlaying)
             .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
             .receive(on: DispatchQueue.main)
@@ -352,7 +370,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             onToggleLyrics: onToggleLyrics,
             onToggleCinema: onToggleCinema,
             onToggleStats: onToggleStats,
-            onShareCard: onShareCard
+            onShareCard: onShareCard,
+            onOpenTidalPermissions: onOpenTidalPermissions
         )
         let hosting = HitSafeHostingView(rootView: deck)
         hosting.frame = rootContainerView.bounds
@@ -562,13 +581,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             hosting.translatesAutoresizingMaskIntoConstraints = false
             hosting.wantsLayer = true
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
+            let width = ToolbarSourceSwitcherView.preferredWidth(for: sourceSelection.visibleSources)
+            let widthConstraint = hosting.widthAnchor.constraint(equalToConstant: width)
+            self.sourceSwitcherWidthConstraint = widthConstraint
             NSLayoutConstraint.activate([
-                hosting.widthAnchor.constraint(equalToConstant: 304),
-                hosting.heightAnchor.constraint(equalToConstant: 26)
+                widthConstraint,
+                hosting.heightAnchor.constraint(equalToConstant: 30)
             ])
             item.view = hosting
             item.label = "Music Source"
-            item.toolTip = "Switch Music Source (⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4)"
+            item.toolTip = "Switch Music Source (⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 / ⌥⌘5)"
         case ToolbarID.transportControls:
             let hosting = NonDraggableHostingView(
                 rootView: ToolbarTransportControlsView(
@@ -582,7 +604,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             hosting.layer?.backgroundColor = NSColor.clear.cgColor
             NSLayoutConstraint.activate([
                 hosting.widthAnchor.constraint(equalToConstant: ToolbarTransportControlsView.defaultWidth),
-                hosting.heightAnchor.constraint(equalToConstant: 26)
+                hosting.heightAnchor.constraint(equalToConstant: 30)
             ])
             item.view = hosting
             item.label = "Playback Controls"
@@ -693,16 +715,27 @@ private final class HitSafeHostingView<Content: View>: NSHostingView<Content> {
 @MainActor
 private final class ToolbarSourceSelection: ObservableObject {
     @Published var selected: MusicSource
+    @Published var visibleSources: [MusicSource]
 
-    init(selected: MusicSource) {
+    init(selected: MusicSource, visibleSources: [MusicSource]) {
         self.selected = selected
+        self.visibleSources = visibleSources
     }
 }
 
 /// Instant mouse-down toolbar source switcher with 0.4s settle debounce:
-/// the red pill responds immediately at 0ms on every click, while the actual page switch
-/// commits once after 0.4s of no further tab clicks — eliminating all rapid-click thrashing.
+/// each tab uses its own app brand color, and width adapts dynamically to the user's visible tabs.
 private struct ToolbarSourceSwitcherView: View {
+    static func preferredWidth(for sources: [MusicSource]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        let textSum = sources.reduce(CGFloat(0)) { sum, src in
+            let w = (src.shortName as NSString).size(withAttributes: [.font: font]).width
+            return sum + ceil(w) + 24 // 12pt horizontal padding on each side
+        }
+        let spacing = CGFloat(max(0, sources.count - 1)) * 4
+        return textSum + spacing + 6 // 3pt outer capsule padding on each side
+    }
+
     @ObservedObject var selection: ToolbarSourceSelection
     let onSelect: (MusicSource) -> Void
     @State private var visualSelection: MusicSource
@@ -716,17 +749,18 @@ private struct ToolbarSourceSwitcherView: View {
     }
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(MusicSource.allCases) { src in
+        let sources = selection.visibleSources
+        HStack(spacing: 4) {
+            ForEach(sources) { src in
                 let isSelected = visualSelection == src
                 Text(src.shortName)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .foregroundStyle(isSelected ? .white : .primary.opacity(0.8))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 22)
-                    .background(isSelected ? YTMTheme.red : Color.clear)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(isSelected ? src.accentForegroundColor : .primary.opacity(0.82))
+                    .padding(.horizontal, 12)
+                    .frame(height: 24)
+                    .background(isSelected ? src.accentColor : Color.clear)
                     .clipShape(Capsule())
                     .contentShape(Capsule())
                     .gesture(
@@ -752,12 +786,12 @@ private struct ToolbarSourceSwitcherView: View {
                     )
             }
         }
-        .padding(2)
+        .padding(3)
         .background(Color.primary.opacity(0.07))
         .clipShape(Capsule())
-        .frame(width: 304, height: 26)
+        .frame(width: Self.preferredWidth(for: sources), height: 30)
         .onChange(of: selection.selected) { _, newSource in
-            // Keep pill synced when switched via shortcuts (⌥⌘1..4), Menu Bar, ⌘K, or Auto-Follow
+            // Keep pill synced when switched via shortcuts (⌥⌘1..5), Menu Bar, ⌘K, or Auto-Follow
             commitTask?.cancel()
             commitTask = nil
             if visualSelection != newSource {
@@ -863,11 +897,11 @@ private struct ToolbarTransportControlsView: View {
                 } label: {
                     ZStack {
                         Circle()
-                            .fill(router.liveIsPlaying ? YTMTheme.red : Color.primary.opacity(0.10))
+                            .fill(router.liveIsPlaying ? router.liveControllingSource.accentColor : Color.primary.opacity(0.10))
                             .frame(width: 22, height: 22)
                         Image(systemName: router.liveIsPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(router.liveIsPlaying ? .white : .primary)
+                            .foregroundStyle(router.liveIsPlaying ? router.liveControllingSource.accentForegroundColor : .primary)
                             .offset(x: router.liveIsPlaying ? 0 : 0.7)
                     }
                     .contentShape(Circle())
@@ -903,11 +937,11 @@ private struct ToolbarTransportControlsView: View {
                 .buttonStyle(.plain)
                 .help("\(router.liveIsMuted ? "Unmute" : "Mute") \(targetName)")
             }
-            .padding(.horizontal, 6)
-            .frame(width: totalWidth - Self.leadingGap, height: 26)
+            .padding(.horizontal, 7)
+            .frame(width: totalWidth - Self.leadingGap, height: 30)
             .background(Color.primary.opacity(0.07))
             .clipShape(Capsule())
         }
-        .frame(width: totalWidth, height: 26)
+        .frame(width: totalWidth, height: 30)
     }
 }

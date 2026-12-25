@@ -22,7 +22,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
 
         // Native titled-transparent resizable panel so dragging and edge-resizing always work smoothly
         let panel = EscClosablePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -34,7 +34,7 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
         panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.isMovableByWindowBackground = true
         panel.hasShadow = true
-        panel.minSize = NSSize(width: 320, height: 360)
+        panel.minSize = NSSize(width: 420, height: 360)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
 
@@ -45,13 +45,14 @@ final class LyricsWindowController: NSWindowController, NSWindowDelegate {
         self.makeRootView = { [weak self] in
             LyricsView(
                 playbackState: playbackState,
+                router: router,
                 lyricsService: lyricsService,
                 bookmarkService: bookmarkService,
                 settings: settings,
-                onSeek: { router.seek(to: $0) },
-                onPlayPause: { router.playPause() },
-                onNext: { router.nextTrack() },
-                onPrevious: { router.previousTrack() },
+                onSeek: { router.liveSeek(to: $0) },
+                onPlayPause: { router.livePlayPause() },
+                onNext: { router.liveNextTrack() },
+                onPrevious: { router.livePreviousTrack() },
                 onShareCard: onShareCard,
                 onClose: { [weak self] in self?.hide() }
             )

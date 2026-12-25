@@ -18,6 +18,7 @@ struct LocalLibraryDeckView: View {
 
     private var isDark: Bool { colorScheme == .dark }
     private var hiResAmber: Color { MusicSource.localFiles.accentColor }
+    private var accentFg: Color { MusicSource.localFiles.accentForegroundColor }
 
     private var localDSPStatusOverride: (label: String, color: Color) {
         let outName = dspService.currentOutputDeviceName
@@ -92,7 +93,7 @@ struct LocalLibraryDeckView: View {
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
-        .tint(YTMTheme.red)
+        .tint(hiResAmber)
     }
 
     private var ambientBackdrop: some View {
@@ -112,7 +113,7 @@ struct LocalLibraryDeckView: View {
                     RadialGradient(
                         colors: [
                             hiResAmber.opacity(isDark ? 0.14 : 0.08),
-                            YTMTheme.red.opacity(isDark ? 0.08 : 0.04),
+                            hiResAmber.opacity(isDark ? 0.06 : 0.03),
                             Color.clear
                         ],
                         center: .topLeading,
@@ -178,7 +179,7 @@ struct LocalLibraryDeckView: View {
             .clipShape(Capsule())
             .overlay(Capsule().stroke(YTMTheme.cardBorder(colorScheme), lineWidth: 1))
 
-            YTMPillButton(title: "Add Files / Folder", icon: "plus", isAccent: true, height: 28) {
+            YTMPillButton(title: "Add Files / Folder", icon: "plus", isAccent: true, accentColor: hiResAmber, accentForeground: accentFg, height: 28) {
                 player.pickAndAddFiles()
             }
 
@@ -270,6 +271,7 @@ struct LocalLibraryDeckView: View {
                     YTMScrubberBar(
                         clock: playbackState.clock,
                         barHeight: 4.5,
+                        fillColor: hiResAmber,
                         showKnobOnScrub: true,
                         onSeek: { player.seek(to: $0) }
                     )
@@ -279,7 +281,7 @@ struct LocalLibraryDeckView: View {
                         Button { player.toggleShuffle() } label: {
                             Image(systemName: "shuffle")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(player.shuffleEnabled ? YTMTheme.red : .secondary)
+                                .foregroundStyle(player.shuffleEnabled ? hiResAmber : .secondary)
                         }
                         .buttonStyle(.plain)
 
@@ -293,12 +295,12 @@ struct LocalLibraryDeckView: View {
                         Button { player.playPause() } label: {
                             ZStack {
                                 Circle()
-                                    .fill(YTMTheme.red)
+                                    .fill(hiResAmber)
                                     .frame(width: 46, height: 46)
-                                    .shadow(color: YTMTheme.red.opacity(0.32), radius: 10, x: 0, y: 3)
+                                    .shadow(color: hiResAmber.opacity(0.32), radius: 10, x: 0, y: 3)
                                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 18, weight: .bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(accentFg)
                                     .offset(x: player.isPlaying ? 0 : 1.5)
                             }
                         }
@@ -314,7 +316,7 @@ struct LocalLibraryDeckView: View {
                         Button { player.cycleRepeatMode() } label: {
                             Image(systemName: player.repeatMode.iconName)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(player.repeatMode != .off ? YTMTheme.red : .secondary)
+                                .foregroundStyle(player.repeatMode != .off ? hiResAmber : .secondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -334,7 +336,8 @@ struct LocalLibraryDeckView: View {
                                 get: { player.bitPerfectEnabled ? 100 : (player.isMuted ? 0 : player.volume) },
                                 set: { player.setVolume($0) }
                             ),
-                            range: 0...100
+                            range: 0...100,
+                            accentColor: hiResAmber
                         )
                         .disabled(player.bitPerfectEnabled)
                         .opacity(player.bitPerfectEnabled ? 0.45 : 1.0)
@@ -362,8 +365,8 @@ struct LocalLibraryDeckView: View {
                     }
 
                     HStack(spacing: 6) {
-                        YTMPillButton(title: "Lyrics", icon: "quote.bubble", isAccent: settings.isLyricsActive, height: 24, action: onToggleLyrics)
-                        YTMPillButton(title: "Cinema", icon: "sparkles.tv", isAccent: settings.isCinemaActive, height: 24, action: onToggleCinema)
+                        YTMPillButton(title: "Lyrics", icon: "quote.bubble", isAccent: settings.isLyricsActive, accentColor: hiResAmber, accentForeground: accentFg, height: 24, action: onToggleLyrics)
+                        YTMPillButton(title: "Cinema", icon: "sparkles.tv", isAccent: settings.isCinemaActive, accentColor: hiResAmber, accentForeground: accentFg, height: 24, action: onToggleCinema)
                         YTMPillButton(title: "Stats", icon: "chart.bar.fill", height: 24, action: onToggleStats)
                         if let t = player.currentTrack {
                             YTMPillIconButton(icon: "folder", size: 24, help: "Reveal in Finder") {
@@ -459,7 +462,8 @@ struct LocalLibraryDeckView: View {
                             .background(YTMTheme.red)
                             .clipShape(Capsule())
                     } else {
-                        Text(player.bitPerfectEnabled ? "UNITY 0.0 dB" : String(format: "GR -%.1f dB", dspService.meter.gainReductionDB))
+                        let gr = dspService.meter.gainReductionDB
+                        Text(player.bitPerfectEnabled ? "UNITY 0.0 dB" : (gr < 0.05 ? "GR 0.0 dB" : String(format: "GR -%.1f dB", gr)))
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
@@ -520,10 +524,10 @@ struct LocalLibraryDeckView: View {
                             Text("PEQ Studio")
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
-                        .foregroundStyle(peqActive ? .white : .primary)
+                        .foregroundStyle(peqActive ? accentFg : .primary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 28)
-                        .background(peqActive ? YTMTheme.red : Color.primary.opacity(0.07))
+                        .background(peqActive ? hiResAmber : Color.primary.opacity(0.07))
                         .clipShape(Capsule())
                         .contentShape(Capsule())
                     }
@@ -668,10 +672,10 @@ struct LocalLibraryDeckView: View {
                                     } label: {
                                         Text(chip)
                                             .font(.system(size: 10.5, weight: selected ? .bold : .medium))
-                                            .foregroundStyle(selected ? .white : .primary.opacity(0.8))
+                                            .foregroundStyle(selected ? accentFg : .primary.opacity(0.8))
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 4)
-                                            .background(selected ? YTMTheme.red : Color.primary.opacity(0.06))
+                                            .background(selected ? hiResAmber : Color.primary.opacity(0.06))
                                             .clipShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
@@ -751,7 +755,7 @@ struct LocalLibraryDeckView: View {
                         if isCurrent {
                             Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
                                 .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(YTMTheme.red)
+                                .foregroundStyle(hiResAmber)
                         } else {
                             Text("\(index)")
                                 .font(.system(size: 11, design: .monospaced))
@@ -763,7 +767,7 @@ struct LocalLibraryDeckView: View {
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text(track.title)
                             .font(.system(size: 12.5, weight: isCurrent ? .bold : .semibold))
-                            .foregroundStyle(isCurrent ? YTMTheme.red : .primary)
+                            .foregroundStyle(isCurrent ? hiResAmber : .primary)
                             .lineLimit(1)
                         Text(track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)")
                             .font(.system(size: 10.5))
@@ -820,7 +824,7 @@ struct LocalLibraryDeckView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-        .background(isCurrent ? YTMTheme.red.opacity(0.10) : (index % 2 == 0 ? Color.primary.opacity(0.02) : Color.clear))
+        .background(isCurrent ? hiResAmber.opacity(0.12) : (index % 2 == 0 ? Color.primary.opacity(0.02) : Color.clear))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
@@ -865,7 +869,7 @@ struct LocalLibraryDeckView: View {
             }
 
             // Unobstructed full-width Live 64-bit FFT spectrum visualizer
-            LocalDeckSpectrumVisualizer(meter: dspService.meter, accent: player.bitPerfectEnabled ? hiResAmber : YTMTheme.red)
+            LocalDeckSpectrumVisualizer(meter: dspService.meter, accent: hiResAmber)
                 .frame(height: 118)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
@@ -908,7 +912,7 @@ struct LocalLibraryDeckView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
-            YTMPillButton(title: "Add Files / Folder", icon: "folder.badge.plus", isAccent: true, height: 32) {
+            YTMPillButton(title: "Add Files / Folder", icon: "folder.badge.plus", isAccent: true, accentColor: hiResAmber, accentForeground: accentFg, height: 32) {
                 player.pickAndAddFiles()
             }
         }
@@ -974,7 +978,7 @@ private struct LocalDeckSpectrumVisualizer: View {
     }
 }
 
-private struct LocalStereoLevelMeter: View {
+struct LocalStereoLevelMeter: View {
     @ObservedObject var meter: DSPMeterState
     let accent: Color
 

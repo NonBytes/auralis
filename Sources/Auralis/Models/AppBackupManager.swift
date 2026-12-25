@@ -84,6 +84,7 @@ struct AppBackupPayload: Codable {
 
     // Personal Library & Comfort (optional for backward compatibility)
     var nightModeEnabled: Bool?
+    var hiddenMusicSources: [String]?
     var trackMemories: [TrackMemoryEntry]?
     var bookmarks: [TrackBookmark]?
     var customAmbientPresets: [CustomAmbientPreset]?
@@ -184,6 +185,7 @@ enum AppBackupManager {
             appBindings: peqStore.appBindings,
             listeningEvents: statsService.events,
             nightModeEnabled: settings.nightModeEnabled,
+            hiddenMusicSources: Array(settings.hiddenMusicSources).sorted(),
             trackMemories: trackMemory?.allEntriesSorted,
             bookmarks: bookmarkService?.bookmarks,
             customAmbientPresets: ambientService?.customPresets
@@ -217,8 +219,25 @@ enum AppBackupManager {
 
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
 
+        let maxBackupBytes = 25 * 1024 * 1024
+        func clampFinite(_ value: Double, min lo: Double, max hi: Double, fallback: Double) -> Double {
+            guard value.isFinite else { return fallback }
+            return min(max(value, lo), hi)
+        }
+        let allowedFIRExtensions: Set<String> = ["wav", "aif", "aiff", "flac"]
+
         do {
+            let rv = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard rv.isSymbolicLink != true, rv.isRegularFile == true else {
+                return "Restore failed: backup must be a regular file"
+            }
+            if let size = rv.fileSize, size > maxBackupBytes {
+                return "Restore failed: backup file exceeds 25 MB limit"
+            }
             let data = try Data(contentsOf: url)
+            guard data.count <= maxBackupBytes else {
+                return "Restore failed: backup file exceeds 25 MB limit"
+            }
             let payload = try JSONDecoder().decode(AppBackupPayload.self, from: data)
 
             if let theme = AppTheme(rawValue: payload.appTheme) { settings.appTheme = theme }
@@ -249,24 +268,24 @@ enum AppBackupManager {
             }
             settings.loudnessNormalizationEnabled = payload.loudnessNormalizationEnabled
             if let cf = CrossfeedMode(rawValue: payload.crossfeedMode) { settings.crossfeedMode = cf }
-            settings.stereoBalance = payload.stereoBalance
+            settings.stereoBalance = clampFinite(payload.stereoBalance, min: -1.0, max: 1.0, fallback: 0.0)
             settings.monoAudioEnabled = payload.monoAudioEnabled
             if let swap = payload.channelSwapEnabled { settings.channelSwapEnabled = swap }
-            settings.stereoWidth = payload.stereoWidth
-            settings.tubeWarmth = payload.tubeWarmth
+            settings.stereoWidth = clampFinite(payload.stereoWidth, min: 0.0, max: 2.0, fallback: 1.0)
+            settings.tubeWarmth = clampFinite(payload.tubeWarmth, min: 0.0, max: 1.0, fallback: 0.0)
             if let spRaw = payload.spatialAudioMode, let sp = SpatialAudioMode(rawValue: spRaw) {
                 settings.spatialAudioMode = sp
             }
             if let spDepth = payload.spatialAudioDepth {
-                settings.spatialAudioDepth = min(max(spDepth, 0.0), 1.0)
+                settings.spatialAudioDepth = clampFinite(spDepth, min: 0.0, max: 1.0, fallback: 0.5)
             }
-            if let v = payload.spatialRoomSize { settings.spatialRoomSize = min(max(v, 0.5), 2.0) }
-            if let v = payload.spatialWidth { settings.spatialWidth = min(max(v, 0.0), 1.0) }
-            if let v = payload.spatialDecay { settings.spatialDecay = min(max(v, 0.0), 1.0) }
-            if let v = payload.spatialBrightness { settings.spatialBrightness = min(max(v, 0.0), 1.0) }
-            if let v = payload.spatialVocalFocus { settings.spatialVocalFocus = min(max(v, 0.0), 1.0) }
-            settings.toneBassDB = payload.toneBassDB
-            settings.toneTrebleDB = payload.toneTrebleDB
+            if let v = payload.spatialRoomSize { settings.spatialRoomSize = clampFinite(v, min: 0.5, max: 2.0, fallback: 1.0) }
+            if let v = payload.spatialWidth { settings.spatialWidth = clampFinite(v, min: 0.0, max: 1.0, fallback: 0.5) }
+            if let v = payload.spatialDecay { settings.spatialDecay = clampFinite(v, min: 0.0, max: 1.0, fallback: 0.5) }
+            if let v = payload.spatialBrightness { settings.spatialBrightness = clampFinite(v, min: 0.0, max: 1.0, fallback: 0.5) }
+            if let v = payload.spatialVocalFocus { settings.spatialVocalFocus = clampFinite(v, min: 0.0, max: 1.0, fallback: 0.5) }
+            settings.toneBassDB = clampFinite(payload.toneBassDB, min: -12.0, max: 12.0, fallback: 0.0)
+            settings.toneTrebleDB = clampFinite(payload.toneTrebleDB, min: -12.0, max: 12.0, fallback: 0.0)
             settings.showSpectrumAnalyzer = payload.showSpectrumAnalyzer
             if let v = payload.showPreEQSpectrum { settings.showPreEQSpectrum = v }
             if let v = payload.showSpectrumPeakHold { settings.showSpectrumPeakHold = v }
@@ -275,18 +294,29 @@ enum AppBackupManager {
             if let ghost = payload.showABGhostCurve { settings.showABGhostCurve = ghost }
             if let v = payload.abEqualLoudnessMatch { settings.abEqualLoudnessMatch = v }
             if let v = payload.firConvolutionEnabled { settings.firConvolutionEnabled = v }
-            if let v = payload.firConvolutionPath { settings.firConvolutionPath = v }
-            if let v = payload.firConvolutionMix { settings.firConvolutionMix = min(max(v, 0.0), 1.0) }
+            if let v = payload.firConvolutionPath {
+                if v.isEmpty {
+                    settings.firConvolutionPath = ""
+                } else {
+                    let firURL = URL(fileURLWithPath: v)
+                    let ext = firURL.pathExtension.lowercased()
+                    let firRV = try? firURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    if allowedFIRExtensions.contains(ext), firRV?.isSymbolicLink != true, firRV?.isRegularFile == true {
+                        settings.firConvolutionPath = v
+                    }
+                }
+            }
+            if let v = payload.firConvolutionMix { settings.firConvolutionMix = clampFinite(v, min: 0.0, max: 1.0, fallback: 1.0) }
             if let fade = payload.smoothFadeEnabled { settings.smoothFadeEnabled = fade }
             if let api = payload.localAPIEnabled { settings.localAPIEnabled = api }
             if let port = payload.localAPIPort, port >= 1024 && port <= 65535 { settings.localAPIPort = port }
             settings.globalHotKeys = payload.globalHotKeys
             settings.audioOnlyMode = payload.audioOnlyMode
-            settings.playbackRate = payload.playbackRate
+            settings.playbackRate = clampFinite(payload.playbackRate, min: 0.5, max: 2.0, fallback: 1.0)
             settings.preservesPitch = payload.preservesPitch
 
             settings.lyricsAlwaysOnTop = payload.lyricsAlwaysOnTop
-            settings.lyricsFontSize = payload.lyricsFontSize
+            settings.lyricsFontSize = clampFinite(payload.lyricsFontSize, min: 10.0, max: 40.0, fallback: 18.0)
             settings.lyricsShowRomanization = payload.lyricsShowRomanization
             lyricsService.importTrackOffsets(payload.lyricsTrackOffsets)
             settings.discordRPCEnabled = payload.discordRPCEnabled
@@ -302,6 +332,16 @@ enum AppBackupManager {
             )
             statsService.replaceAllEvents(payload.listeningEvents)
             if let night = payload.nightModeEnabled { settings.nightModeEnabled = night }
+            if let hidden = payload.hiddenMusicSources {
+                var filtered = Set(hidden.filter { MusicSource(rawValue: $0) != nil })
+                if filtered.count >= MusicSource.allCases.count {
+                    filtered.remove(MusicSource.youtubeMusic.rawValue)
+                }
+                settings.hiddenMusicSources = filtered
+                if !settings.isSourceVisible(settings.activeMusicSource), let fallback = settings.orderedVisibleSources.first {
+                    settings.activeMusicSource = fallback
+                }
+            }
             if let mems = payload.trackMemories { trackMemory?.replaceAllEntries(mems) }
             if let bms = payload.bookmarks { bookmarkService?.replaceAllBookmarks(bms) }
             if let amb = payload.customAmbientPresets { ambientService?.replaceCustomPresets(amb) }

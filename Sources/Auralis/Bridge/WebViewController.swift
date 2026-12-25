@@ -36,6 +36,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     private var lastWebPosition: Double = 0
     private var lastWebPositionUpdatedAt: Date = .distantPast
     private var suppressPlaybackStartUntil: Date = .distantPast
+    private var pendingAutoPlaySearch: Bool = false
     private(set) var webView: WKWebView!
     private var loadingOverlay: NSView!
     private var loadingSpinner: NSProgressIndicator!
@@ -201,11 +202,46 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     func searchInYouTubeMusic(_ query: String) {
+        pendingAutoPlaySearch = false
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://music.youtube.com/search?q=\(encoded)") else { return }
         webView.load(URLRequest(url: url))
+    }
+
+    /// Loads YouTube Music search results and automatically plays the top matching song once rendered.
+    func searchAndAutoPlayInYouTubeMusic(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://music.youtube.com/search?q=\(encoded)") else { return }
+        pendingAutoPlaySearch = true
+        webView.load(URLRequest(url: url))
+    }
+
+    private func triggerPendingAutoPlaySearchIfNeeded() {
+        guard pendingAutoPlaySearch else { return }
+        pendingAutoPlaySearch = false
+        let js = """
+        (function() {
+          var tries = 0;
+          function tryClick() {
+            tries++;
+            var topPlay = document.querySelector('ytmusic-card-shelf-renderer yt-button-renderer.play-button button, ytmusic-card-shelf-renderer [aria-label^="Play"]');
+            if (topPlay) { topPlay.click(); return; }
+            var firstItem = document.querySelector('ytmusic-responsive-list-item-renderer ytmusic-play-button-renderer, ytmusic-responsive-list-item-renderer .play-button');
+            if (firstItem) {
+              var btn = firstItem.querySelector('button') || firstItem;
+              btn.click();
+              return;
+            }
+            if (tries < 14) { setTimeout(tryClick, 300); }
+          }
+          setTimeout(tryClick, 350);
+        })();
+        """
+        evaluate(js)
     }
 
     func reload() {
@@ -342,6 +378,8 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "ytmBridge",
+              message.frameInfo.isMainFrame,
+              isInAppHost(message.frameInfo.securityOrigin.host),
               let payload = message.body as? [String: Any] else { return }
 
         let webIsPlaying = (payload["isPlaying"] as? Bool) ?? false
@@ -433,16 +471,30 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    private func isSafeWebScheme(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "https" || scheme == "http"
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "about" {
             decisionHandler(.allow)
+            return
+        }
+
+        guard scheme == "https" || scheme == "http" else {
+            decisionHandler(.cancel)
             return
         }
 
         // Keep auth/in-app domains inside the app; open unrelated external links in default browser
         if navigationAction.navigationType == .linkActivated,
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
            !isInAppHost(url.host) {
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
@@ -457,6 +509,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
             playbackState.isLoading = false
             hideLoadingOverlay()
             forceSync()
+            triggerPendingAutoPlaySearchIfNeeded()
             onPageReady?()
         }
     }
@@ -489,9 +542,12 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url, !isInAppHost(url.host) {
-            NSWorkspace.shared.open(url)
-            return nil
+        if let url = navigationAction.request.url {
+            guard isSafeWebScheme(url) else { return nil }
+            if !isInAppHost(url.host) {
+                NSWorkspace.shared.open(url)
+                return nil
+            }
         }
 
         let popupWebView = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 680), configuration: configuration)

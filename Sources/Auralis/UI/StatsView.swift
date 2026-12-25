@@ -21,6 +21,7 @@ struct StatsView: View {
     let onPlayTrack: (_ videoId: String, _ searchQuery: String) -> Void
 
     @State private var selectedPeriod: StatsPeriod = .week
+    @State private var selectedSource: MusicSource? = nil
     @State private var activityMetric: ActivityMetric = .minutes
     @State private var activityStyle: ActivityChartStyle = .bar
     @State private var showClearConfirm: Bool = false
@@ -33,7 +34,7 @@ struct StatsView: View {
     }()
 
     var body: some View {
-        let snap = statsService.dashboardSnapshot(for: selectedPeriod)
+        let snap = statsService.dashboardSnapshot(for: selectedPeriod, source: selectedSource)
         let now = Date()
 
         VStack(spacing: 0) {
@@ -118,6 +119,15 @@ struct StatsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    // Source Filter Strip
+                    HStack(spacing: 6) {
+                        sourceFilterChip(title: "All Sources", source: nil, accent: YTMTheme.red, fg: .white)
+                        ForEach(MusicSource.allCases) { src in
+                            sourceFilterChip(title: src.shortName, source: src, accent: src.accentColor, fg: src.accentForegroundColor)
+                        }
+                        Spacer()
+                    }
+
                     // KPI Row
                     HStack(spacing: 10) {
                         kpiCard(icon: "clock.fill", title: "Listening Time", value: ListeningStatsService.formatDurationLong(snap.totalSeconds))
@@ -402,6 +412,30 @@ struct StatsView: View {
         }
     }
 
+    private func sourceFilterChip(title: String, source: MusicSource?, accent: Color, fg: Color) -> some View {
+        let active = selectedSource == source
+        return Button {
+            selectedSource = source
+        } label: {
+            HStack(spacing: 5) {
+                if let source {
+                    Circle()
+                        .fill(active ? fg.opacity(0.9) : source.accentColor)
+                        .frame(width: 6, height: 6)
+                }
+                Text(title)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? fg : .primary.opacity(0.8))
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(active ? accent : Color.primary.opacity(0.06))
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func sourceBadge(for raw: String) -> (label: String, color: Color)? {
         switch raw {
         case MusicSource.youtubeMusic.rawValue:
@@ -409,7 +443,9 @@ struct StatsView: View {
         case MusicSource.spotify.rawValue:
             return ("Spotify", YTMTheme.green)
         case MusicSource.appleMusic.rawValue:
-            return ("Apple Music", Color(red: 0.98, green: 0.22, blue: 0.36))
+            return ("Apple Music", MusicSource.appleMusic.accentColor)
+        case MusicSource.tidal.rawValue:
+            return ("TIDAL", MusicSource.tidal.accentColor)
         case MusicSource.localFiles.rawValue:
             return ("Local", MusicSource.localFiles.accentColor)
         default:

@@ -11,7 +11,14 @@ struct LiveTrackMetadata: Equatable {
 
     static let empty = LiveTrackMetadata(videoId: "", title: "", artist: "", album: "", artworkURL: "", duration: 0)
     var isValid: Bool {
-        !title.isEmpty && title != "YouTube Music" && title != "Auralis" && title != "Spotify" && title != "Apple Music"
+        !title.isEmpty
+            && title != "YouTube Music"
+            && title != "Auralis"
+            && title != "Spotify"
+            && title != "Apple Music"
+            && title != "TIDAL"
+            && title != "TIDAL Connected · DSP Active"
+            && title != "Local Lossless"
     }
 }
 
@@ -85,7 +92,7 @@ final class PlaybackRouter: ObservableObject {
             return webViewController.estimatedWebPosition()
         case .localFiles:
             return localPlayer?.estimatedPosition() ?? 0
-        case .spotify, .appleMusic:
+        case .spotify, .appleMusic, .tidal:
             return externalBridge.estimatedPosition(for: liveControllingSource)
         }
     }
@@ -100,6 +107,8 @@ final class PlaybackRouter: ObservableObject {
             playingSrc = .spotify
         } else if externalBridge.isAppleMusicPlaying {
             playingSrc = .appleMusic
+        } else if externalBridge.isTidalPlaying {
+            playingSrc = .tidal
         } else {
             playingSrc = nil
         }
@@ -122,7 +131,7 @@ final class PlaybackRouter: ObservableObject {
             muted = localPlayer?.isMuted ?? false
             track = localPlayer?.currentTrackMetadata ?? .empty
             rawTitle = localPlayer?.currentTrackTitle ?? ""
-        case .spotify, .appleMusic:
+        case .spotify, .appleMusic, .tidal:
             muted = externalBridge.isMuted(for: target)
             track = externalBridge.trackMetadata(for: target)
             rawTitle = externalBridge.trackTitle(for: target)
@@ -146,7 +155,7 @@ final class PlaybackRouter: ObservableObject {
         switch target {
         case .youtubeMusic: webViewController.playPause()
         case .localFiles: localPlayer?.playPause()
-        case .spotify, .appleMusic: externalBridge.playPause(for: target)
+        case .spotify, .appleMusic, .tidal: externalBridge.playPause(for: target)
         }
         refreshLiveTransportState()
     }
@@ -155,7 +164,7 @@ final class PlaybackRouter: ObservableObject {
         switch liveControllingSource {
         case .youtubeMusic: webViewController.previousTrack()
         case .localFiles: localPlayer?.previousTrack()
-        case .spotify, .appleMusic: externalBridge.previousTrack(for: liveControllingSource)
+        case .spotify, .appleMusic, .tidal: externalBridge.previousTrack(for: liveControllingSource)
         }
     }
 
@@ -163,7 +172,15 @@ final class PlaybackRouter: ObservableObject {
         switch liveControllingSource {
         case .youtubeMusic: webViewController.nextTrack()
         case .localFiles: localPlayer?.nextTrack()
-        case .spotify, .appleMusic: externalBridge.nextTrack(for: liveControllingSource)
+        case .spotify, .appleMusic, .tidal: externalBridge.nextTrack(for: liveControllingSource)
+        }
+    }
+
+    func liveSeek(to seconds: Double) {
+        switch liveControllingSource {
+        case .youtubeMusic: webViewController.seek(to: seconds)
+        case .localFiles: localPlayer?.seek(to: seconds)
+        case .spotify, .appleMusic, .tidal: externalBridge.seek(to: seconds, for: liveControllingSource)
         }
     }
 
@@ -171,7 +188,7 @@ final class PlaybackRouter: ObservableObject {
         switch liveControllingSource {
         case .youtubeMusic: webViewController.toggleMute()
         case .localFiles: localPlayer?.toggleMute()
-        case .spotify, .appleMusic: externalBridge.toggleMute(for: liveControllingSource)
+        case .spotify, .appleMusic, .tidal: externalBridge.toggleMute(for: liveControllingSource)
         }
         refreshLiveTransportState()
     }
@@ -185,7 +202,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.playPause()
         case .localFiles: localPlayer?.playPause()
-        case .spotify, .appleMusic: externalBridge.playPause()
+        case .spotify, .appleMusic, .tidal: externalBridge.playPause()
         }
     }
 
@@ -194,7 +211,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.play()
         case .localFiles: localPlayer?.play()
-        case .spotify, .appleMusic: externalBridge.play()
+        case .spotify, .appleMusic, .tidal: externalBridge.play()
         }
     }
 
@@ -202,7 +219,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.pause()
         case .localFiles: localPlayer?.pause()
-        case .spotify, .appleMusic: externalBridge.pause()
+        case .spotify, .appleMusic, .tidal: externalBridge.pause()
         }
     }
 
@@ -210,7 +227,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.nextTrack()
         case .localFiles: localPlayer?.nextTrack()
-        case .spotify, .appleMusic: externalBridge.nextTrack()
+        case .spotify, .appleMusic, .tidal: externalBridge.nextTrack()
         }
     }
 
@@ -218,7 +235,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.previousTrack()
         case .localFiles: localPlayer?.previousTrack()
-        case .spotify, .appleMusic: externalBridge.previousTrack()
+        case .spotify, .appleMusic, .tidal: externalBridge.previousTrack()
         }
     }
 
@@ -226,7 +243,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.seek(to: seconds)
         case .localFiles: localPlayer?.seek(to: seconds)
-        case .spotify, .appleMusic: externalBridge.seek(to: seconds)
+        case .spotify, .appleMusic, .tidal: externalBridge.seek(to: seconds)
         }
     }
 
@@ -234,7 +251,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.setVolume(percent)
         case .localFiles: localPlayer?.setVolume(percent)
-        case .spotify, .appleMusic: externalBridge.setVolume(percent)
+        case .spotify, .appleMusic, .tidal: externalBridge.setVolume(percent)
         }
     }
 
@@ -246,7 +263,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.toggleMute()
         case .localFiles: localPlayer?.toggleMute()
-        case .spotify, .appleMusic: externalBridge.toggleMute()
+        case .spotify, .appleMusic, .tidal: externalBridge.toggleMute()
         }
     }
 
@@ -258,7 +275,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.fadeOutAndPause(durationMs: durationMs)
         case .localFiles: localPlayer?.pause()
-        case .spotify, .appleMusic: externalBridge.fadeOutAndPause(durationMs: durationMs)
+        case .spotify, .appleMusic, .tidal: externalBridge.fadeOutAndPause(durationMs: durationMs)
         }
     }
 
@@ -266,7 +283,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.forceSync()
         case .localFiles: localPlayer?.syncToPlaybackStateIfActive()
-        case .spotify, .appleMusic: externalBridge.refreshStateNow()
+        case .spotify, .appleMusic, .tidal: externalBridge.refreshStateNow()
         }
     }
 
@@ -274,7 +291,7 @@ final class PlaybackRouter: ObservableObject {
         switch activeSource {
         case .youtubeMusic: webViewController.searchInYouTubeMusic(query)
         case .localFiles: localPlayer?.searchQuery = query
-        case .spotify, .appleMusic: externalBridge.searchInTargetApp(query)
+        case .spotify, .appleMusic, .tidal: externalBridge.searchInTargetApp(query)
         }
     }
 
@@ -287,17 +304,21 @@ final class PlaybackRouter: ObservableObject {
         return "\(a) \(t)"
     }
 
-    /// Opens the currently playing song in another music source.
+    /// Opens the currently playing song in another music source (auto-playing on YouTube Music, Apple Music Library, and Local Lossless when matched).
     func jumpCurrentTrack(to target: MusicSource) {
         let query = Self.crossAppSearchQuery(title: playbackState.title, artist: playbackState.artist)
         guard !query.isEmpty else { return }
         settings.activeMusicSource = target
         switch target {
         case .youtubeMusic:
-            webViewController.searchInYouTubeMusic(query)
+            webViewController.searchAndAutoPlayInYouTubeMusic(query)
         case .localFiles:
-            localPlayer?.searchQuery = playbackState.title
-        case .spotify, .appleMusic:
+            if localPlayer?.playMatchingTrack(title: playbackState.title, artist: playbackState.artist) != true {
+                localPlayer?.searchQuery = playbackState.title
+            }
+        case .appleMusic:
+            externalBridge.searchInTargetApp(query, for: .appleMusic, autoPlayTitle: playbackState.title)
+        case .spotify, .tidal:
             externalBridge.searchInTargetApp(query, for: target)
         }
     }
@@ -309,7 +330,7 @@ final class PlaybackRouter: ObservableObject {
             return "https://music.youtube.com/watch?v=\(playbackState.videoId)"
         case .localFiles:
             return nil
-        case .spotify, .appleMusic:
+        case .spotify, .appleMusic, .tidal:
             let url = externalBridge.externalTrackURL
             return url.isEmpty ? nil : url
         }

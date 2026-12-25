@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import NaturalLanguage
 
 struct LyricLine: Codable, Identifiable, Equatable {
     let id: Int
@@ -57,6 +58,7 @@ final class LyricsService: ObservableObject {
     @Published private(set) var romanizedLines: [Int: String] = [:]
     @Published private(set) var translatedLines: [Int: String] = [:]
     @Published private(set) var isTranslating: Bool = false
+    @Published private(set) var translationError: String? = nil
 
     private static let offsetsDefaultsKey = "lyrics.trackOffsets"
     nonisolated private static let maxDiskCacheEntries = 500
@@ -88,7 +90,6 @@ final class LyricsService: ObservableObject {
     private var trackOffsets: [String: Double] = [:]
     private let maxCacheEntries = 80
     private var activeTask: Task<Void, Never>?
-    private var translationTask: Task<Void, Never>?
     private var bilingualTask: Task<Void, Never>?
     private var lastQueriedKey: String = ""
     private var activeConsumerCount: Int = 0
@@ -171,10 +172,9 @@ final class LyricsService: ObservableObject {
             if activeConsumerCount == 0 {
                 activeTask?.cancel()
                 activeTask = nil
-                translationTask?.cancel()
-                translationTask = nil
                 bilingualTask?.cancel()
                 bilingualTask = nil
+                isTranslating = false
             }
         }
     }
@@ -194,7 +194,9 @@ final class LyricsService: ObservableObject {
         if !enabled {
             bilingualTask?.cancel()
             translatedLines = [:]
+            translationError = nil
         } else if changed {
+            translationError = nil
             prepareBilingualTranslationIfNeeded()
         }
     }
@@ -242,7 +244,7 @@ final class LyricsService: ObservableObject {
         }
     }
 
-    private func loadForCurrentTrackIfNeeded() {
+    private func currentTrackInfo() -> (title: String, artist: String, album: String, duration: Double)? {
         let liveTrack = router?.liveTrack
         let useLive = (liveTrack?.isValid == true)
         let title = useLive ? liveTrack!.title : playbackState.title
@@ -250,7 +252,16 @@ final class LyricsService: ObservableObject {
         let album = useLive ? liveTrack!.album : playbackState.album
         let duration = useLive ? liveTrack!.duration : playbackState.duration
         let hasValidTrack = useLive || (playbackState.hasTrack && !title.isEmpty && title != "YouTube Music")
-        guard hasValidTrack, !title.isEmpty, title != "YouTube Music" else {
+        guard hasValidTrack, !title.isEmpty, title != "YouTube Music" else { return nil }
+        return (title, artist, album, duration)
+    }
+
+    private func loadForCurrentTrackIfNeeded() {
+        guard let info = currentTrackInfo() else {
+            activeTask?.cancel()
+            bilingualTask?.cancel()
+            isTranslating = false
+            translationError = nil
             content = .idle
             lastQueriedKey = ""
             currentOffset = 0.0
@@ -258,19 +269,20 @@ final class LyricsService: ObservableObject {
             translatedLines = [:]
             return
         }
-        let key = "\(title)|\(artist)"
+        let key = "\(info.title)|\(info.artist)"
         guard key != lastQueriedKey else {
             prepareLanguageOverlaysIfNeeded()
             prepareBilingualTranslationIfNeeded()
             return
         }
         lastQueriedKey = key
-        currentTrackTitle = title
-        currentTrackArtist = artist
+        currentTrackTitle = info.title
+        currentTrackArtist = info.artist
         currentOffset = trackOffsets[key] ?? 0.0
         romanizedLines = romanCache[key] ?? [:]
         translatedLines = transCache["\(key)::\(translationLang)"] ?? [:]
-        fetchLyrics(title: title, artist: artist, album: album, duration: duration, key: key)
+        translationError = nil
+        fetchLyrics(title: info.title, artist: info.artist, album: info.album, duration: info.duration, key: key)
     }
 
     /// O(log n) binary search for the active synced lyric line (respecting per-track sync offset).
@@ -294,13 +306,14 @@ final class LyricsService: ObservableObject {
     }
 
     func refreshCurrentTrack() {
-        let title = playbackState.title
-        let artist = playbackState.artist
-        guard playbackState.hasTrack, !title.isEmpty, title != "YouTube Music" else { return }
-        let key = "\(title)|\(artist)"
+        guard let info = currentTrackInfo() else { return }
+        let key = "\(info.title)|\(info.artist)"
+        lastQueriedKey = key
+        currentTrackTitle = info.title
+        currentTrackArtist = info.artist
         cache.removeValue(forKey: key)
         diskCache.removeValue(forKey: key)
-        fetchLyrics(title: title, artist: artist, album: playbackState.album, duration: playbackState.duration, key: key)
+        fetchLyrics(title: info.title, artist: info.artist, album: info.album, duration: info.duration, key: key)
     }
 
     private func storeInCache(_ value: LyricsContent, forKey key: String) {
@@ -357,8 +370,9 @@ final class LyricsService: ObservableObject {
         }
 
         activeTask?.cancel()
-        translationTask?.cancel()
         bilingualTask?.cancel()
+        isTranslating = false
+        translationError = nil
         content = .loading
         romanizedLines = [:]
         translatedLines = [:]
@@ -391,7 +405,7 @@ final class LyricsService: ObservableObject {
         }
     }
 
-    // MARK: - Bilingual Translation (Cloud, Batched, Cached)
+    // MARK: - Bilingual Translation (MyMemory Public API, Language-Aware, Deduplicated & Cached)
 
     private func prepareBilingualTranslationIfNeeded() {
         guard wantTranslation else { return }
@@ -403,89 +417,237 @@ final class LyricsService: ObservableObject {
         let cacheKey = "\(key)::\(lang)"
         if let cached = transCache[cacheKey] {
             translatedLines = cached
+            translationError = nil
             return
         }
 
         bilingualTask?.cancel()
         isTranslating = true
+        translationError = nil
         let linePairs = lines.map { ($0.id, $0.text) }
         bilingualTask = Task { [weak self] in
-            let transResult = await Self.fetchBatchTranslation(lines: linePairs, targetLang: lang)
+            let result = await Self.fetchBatchTranslation(lines: linePairs, targetLang: lang)
             guard !Task.isCancelled, let self = self else { return }
             self.isTranslating = false
-            if !transResult.isEmpty {
+            if !result.translations.isEmpty {
                 if self.transCache.count >= self.maxCacheEntries { self.transCache.removeAll(keepingCapacity: true) }
-                self.transCache[cacheKey] = transResult
+                self.transCache[cacheKey] = result.translations
                 if self.lastQueriedKey == key && self.translationLang == lang {
-                    self.translatedLines = transResult
+                    self.translatedLines = result.translations
+                    self.translationError = result.error
                 }
+            } else if self.lastQueriedKey == key && self.translationLang == lang {
+                self.translationError = result.error ?? "Translation unavailable"
             }
         }
     }
 
-    nonisolated private static func buildTranslateChunks(from lines: [(id: Int, text: String)]) -> [[(id: Int, text: String)]] {
-        let valid = lines.filter { !$0.text.isEmpty && $0.text != "♪" }
-        var chunks: [[(id: Int, text: String)]] = []
-        var curChunk: [(id: Int, text: String)] = []
-        var curLen = 0
-        for item in valid {
-            if !curChunk.isEmpty && (curLen + item.text.count > 900 || curChunk.count >= 25) {
-                chunks.append(curChunk)
-                curChunk = []
-                curLen = 0
+    nonisolated static func detectSourceLanguage(
+        for text: String,
+        songHint: String? = nil,
+        recognizer sharedRecognizer: NLLanguageRecognizer? = nil
+    ) -> String {
+        var hasHangul = false
+        var hasKana = false
+        var hasThai = false
+        var hasCJK = false
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0xAC00...0xD7A3).contains(v) || (0x3130...0x318F).contains(v) {
+                hasHangul = true
+            } else if (0x3040...0x30FF).contains(v) {
+                hasKana = true
+            } else if (0x0E00...0x0E7F).contains(v) {
+                hasThai = true
+            } else if (0x4E00...0x9FFF).contains(v) {
+                hasCJK = true
             }
-            curChunk.append(item)
-            curLen += item.text.count + 1
         }
-        if !curChunk.isEmpty { chunks.append(curChunk) }
+        if hasKana { return "ja" }
+        if hasHangul { return "ko" }
+        if hasThai { return "th" }
+        if hasCJK { return (songHint == "ja") ? "ja" : "zh-CN" }
+
+        let recognizer = sharedRecognizer ?? NLLanguageRecognizer()
+        recognizer.reset()
+        recognizer.processString(text)
+        if let dominant = recognizer.dominantLanguage,
+           let hyp = recognizer.languageHypotheses(withMaximum: 1)[dominant],
+           hyp >= 0.65 {
+            switch dominant {
+            case .english: return "en"
+            case .korean: return "ko"
+            case .japanese: return "ja"
+            case .thai: return "th"
+            case .simplifiedChinese, .traditionalChinese: return "zh-CN"
+            case .spanish: return "es"
+            case .french: return "fr"
+            case .german: return "de"
+            case .italian: return "it"
+            case .portuguese: return "pt"
+            case .russian: return "ru"
+            case .vietnamese: return "vi"
+            case .indonesian: return "id"
+            default: break
+            }
+        }
+        return songHint ?? "en"
+    }
+
+    nonisolated private static func isSameLanguage(_ a: String, _ b: String) -> Bool {
+        a.prefix(2).lowercased() == b.prefix(2).lowercased()
+    }
+
+    /// Groups unique non-empty lyric lines into UTF-8 byte-safe chunks (<= 380 bytes, <= 8 lines)
+    /// so MyMemory GET requests stay well under its 500-byte limit and chorus repeats aren't billed twice.
+    nonisolated static func buildMyMemoryChunks(from uniqueLines: [String], maxBytes: Int = 380, maxLines: Int = 8) -> [[String]] {
+        var chunks: [[String]] = []
+        var cur: [String] = []
+        var curBytes = 0
+        for raw in uniqueLines {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "♪" else { continue }
+            let byteLen = trimmed.utf8.count
+            if !cur.isEmpty && (curBytes + 1 + byteLen > maxBytes || cur.count >= maxLines) {
+                chunks.append(cur)
+                cur = []
+                curBytes = 0
+            }
+            cur.append(trimmed)
+            curBytes += (cur.count == 1 ? byteLen : byteLen + 1)
+        }
+        if !cur.isEmpty { chunks.append(cur) }
         return chunks
+    }
+
+    nonisolated static func parseMyMemoryResponse(_ data: Data) -> (text: String?, quotaFinished: Bool, status: Int) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, false, 0)
+        }
+        let quotaFinished = (root["quotaFinished"] as? Bool) ?? false
+        let status: Int
+        if let s = root["responseStatus"] as? Int {
+            status = s
+        } else if let str = root["responseStatus"] as? String, let parsed = Int(str) {
+            status = parsed
+        } else {
+            status = 0
+        }
+        let respData = root["responseData"] as? [String: Any]
+        let translated = respData?["translatedText"] as? String
+        return (translated, quotaFinished, status)
+    }
+
+    nonisolated private static func requestMyMemory(text: String, sourceLang: String, targetLang: String) async -> (text: String?, error: String?) {
+        guard var comps = URLComponents(string: "https://api.mymemory.translated.net/get") else {
+            return (nil, "Invalid translation URL")
+        }
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: text),
+            URLQueryItem(name: "langpair", value: "\(sourceLang)|\(targetLang)")
+        ]
+        guard let url = comps.url else { return (nil, "Invalid translation URL") }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue("Auralis-macOS/1.7", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else {
+            return (nil, "Network error")
+        }
+        if http.statusCode == 429 {
+            return (nil, "Rate limited — try again later")
+        }
+        guard http.statusCode == 200 else {
+            return (nil, "Translation failed (HTTP \(http.statusCode))")
+        }
+        guard data.count <= 1_048_576 else {
+            return (nil, "Translation response too large")
+        }
+        let parsed = parseMyMemoryResponse(data)
+        if parsed.quotaFinished {
+            return (nil, "Daily translation quota reached")
+        }
+        guard parsed.status == 200, let translated = parsed.text, !translated.isEmpty else {
+            return (nil, "Translation unavailable")
+        }
+        return (translated, nil)
     }
 
     nonisolated private static func fetchBatchTranslation(
         lines: [(id: Int, text: String)],
         targetLang: String
-    ) async -> [Int: String] {
-        var out: [Int: String] = [:]
-        for chunk in buildTranslateChunks(from: lines) {
-            guard !Task.isCancelled else { break }
-            let joined = chunk.map(\.text).joined(separator: "\n")
-            guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { continue }
-            comps.queryItems = [
-                URLQueryItem(name: "client", value: "gtx"),
-                URLQueryItem(name: "sl", value: "auto"),
-                URLQueryItem(name: "tl", value: targetLang),
-                URLQueryItem(name: "dt", value: "t"),
-                URLQueryItem(name: "q", value: joined)
-            ]
-            guard let url = comps.url else { continue }
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 10
-            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+    ) async -> (translations: [Int: String], error: String?) {
+        let joinedAll = lines.map(\.text).joined(separator: " ")
+        let songHint: String? = {
+            if joinedAll.unicodeScalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) { return "ja" }
+            if joinedAll.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) { return "ko" }
+            return nil
+        }()
 
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
-                  let segments = root.first as? [[Any]] else { continue }
-
-            var translatedJoined = ""
-            for seg in segments {
-                if let piece = seg.first as? String {
-                    translatedJoined += piece
-                }
+        // Deduplicate unique lyric lines per detected source language to preserve chorus consistency & quota
+        var uniqueByLang: [String: [String]] = [:]
+        var seenText = Set<String>()
+        let recognizer = NLLanguageRecognizer()
+        for item in lines {
+            let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "♪" else { continue }
+            let srcLang = detectSourceLanguage(for: trimmed, songHint: songHint, recognizer: recognizer)
+            if isSameLanguage(srcLang, targetLang) { continue }
+            if seenText.insert(trimmed).inserted {
+                uniqueByLang[srcLang, default: []].append(trimmed)
             }
-            let transLines = translatedJoined.components(separatedBy: "\n")
-            for (idx, item) in chunk.enumerated() where idx < transLines.count {
-                let t = transLines[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty && t.caseInsensitiveCompare(item.text) != .orderedSame {
-                    out[item.id] = t
+        }
+
+        var dictBySourceText: [String: String] = [:]
+        var firstError: String?
+
+        for (srcLang, uniqueLines) in uniqueByLang {
+            for chunk in buildMyMemoryChunks(from: uniqueLines) {
+                guard !Task.isCancelled else { break }
+                let joined = chunk.joined(separator: "\n")
+                let resp = await requestMyMemory(text: joined, sourceLang: srcLang, targetLang: targetLang)
+                if let err = resp.error {
+                    if firstError == nil { firstError = err }
+                    if err.contains("quota") || err.contains("Rate limited") {
+                        break
+                    }
+                    continue
+                }
+                guard let translatedJoined = resp.text else { continue }
+                let transLines = translatedJoined.components(separatedBy: "\n")
+                if transLines.count == chunk.count {
+                    for (src, tr) in zip(chunk, transLines) {
+                        let clean = tr.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !clean.isEmpty && clean.caseInsensitiveCompare(src) != .orderedSame {
+                            dictBySourceText[src] = clean
+                        }
+                    }
+                } else {
+                    // Fallback per-line only if line count diverged, avoiding misaligned subtitles
+                    for src in chunk {
+                        guard !Task.isCancelled else { break }
+                        let single = await requestMyMemory(text: src, sourceLang: srcLang, targetLang: targetLang)
+                        if let clean = single.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !clean.isEmpty && clean.caseInsensitiveCompare(src) != .orderedSame {
+                            dictBySourceText[src] = clean
+                        }
+                    }
                 }
             }
         }
-        return out
+
+        var out: [Int: String] = [:]
+        for item in lines {
+            let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let tr = dictBySourceText[trimmed] {
+                out[item.id] = tr
+            }
+        }
+        return (out, out.isEmpty ? firstError : nil)
     }
 
-    // MARK: - Romanization (Instant Offline Hangul/Kana + Cloud Kanji)
+    // MARK: - Romanization (Instant Offline Hangul/Kana/CJK)
 
     private func prepareLanguageOverlaysIfNeeded() {
         guard wantRomanization else { return }
@@ -493,99 +655,26 @@ final class LyricsService: ObservableObject {
         guard !key.isEmpty else { return }
         guard case let .synced(lines) = content, !lines.isEmpty else { return }
 
-        // 1. Instant offline Korean Hangul / Japanese Kana romanization right away
-        if romanCache[key] == nil {
-            var offlineMap: [Int: String] = [:]
-            for line in lines {
-                if let rom = Self.romanizeOfflineIfNeeded(line.text) {
-                    offlineMap[line.id] = rom
-                }
-            }
-            if !offlineMap.isEmpty {
-                romanizedLines = offlineMap
-            }
-        } else if let cached = romanCache[key] {
+        if let cached = romanCache[key] {
             romanizedLines = cached
             return
         }
 
-        let needKanjiRomNet = lines.contains(where: { Self.containsCJKOrNonLatin($0.text) })
-        guard needKanjiRomNet else { return }
-
-        translationTask?.cancel()
-        isTranslating = true
-
-        let linePairs = lines.map { ($0.id, $0.text) }
-        translationTask = Task { [weak self] in
-            let romResult = await Self.fetchBatchRomanization(lines: linePairs)
-            guard !Task.isCancelled, let self = self else { return }
-            self.isTranslating = false
-
-            if !romResult.isEmpty {
-                var merged = self.romanizedLines
-                for (k, v) in romResult { merged[k] = v }
-                if self.romanCache.count >= self.maxCacheEntries { self.romanCache.removeAll(keepingCapacity: true) }
-                self.romanCache[key] = merged
-                if self.lastQueriedKey == key { self.romanizedLines = merged }
+        // Instant offline romanization: Revised Romanization for Korean Hangul, ICU Latin transform for Kana/CJK
+        var offlineMap: [Int: String] = [:]
+        for line in lines {
+            if let rom = Self.romanizeOfflineIfNeeded(line.text) {
+                offlineMap[line.id] = rom
+            } else if Self.containsCJKOrNonLatin(line.text),
+                      let latin = line.text.applyingTransform(.toLatin, reverse: false)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !latin.isEmpty,
+                      latin != line.text {
+                offlineMap[line.id] = latin
             }
         }
-    }
-
-    nonisolated private static func fetchBatchRomanization(
-        lines: [(id: Int, text: String)]
-    ) async -> [Int: String] {
-        var romanOut: [Int: String] = [:]
-        for chunk in buildTranslateChunks(from: lines) {
-            guard !Task.isCancelled else { break }
-            let joined = chunk.map(\.text).joined(separator: "\n")
-            guard var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single") else { continue }
-            comps.queryItems = [
-                URLQueryItem(name: "client", value: "gtx"),
-                URLQueryItem(name: "sl", value: "auto"),
-                URLQueryItem(name: "tl", value: "en"),
-                URLQueryItem(name: "dt", value: "rm"),
-                URLQueryItem(name: "q", value: joined)
-            ]
-            guard let url = comps.url else { continue }
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 10
-            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
-
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
-                  let segments = root.first as? [[Any]] else { continue }
-
-            var romanJoined = ""
-            for seg in segments {
-                if seg.count > 3, let rm = seg[3] as? String, !rm.isEmpty {
-                    romanJoined += rm
-                }
-            }
-
-            if !romanJoined.isEmpty {
-                let romLines = romanJoined.components(separatedBy: "\n")
-                for (idx, item) in chunk.enumerated() where idx < romLines.count {
-                    let r = romLines[idx].trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !r.isEmpty && Self.containsNonLatin(item.text) {
-                        romanOut[item.id] = r
-                    }
-                }
-            }
-        }
-
-        return romanOut
-    }
-
-    nonisolated private static func containsNonLatin(_ text: String) -> Bool {
-        for scalar in text.unicodeScalars {
-            let v = scalar.value
-            if (0xAC00...0xD7A3).contains(v) || (0x3040...0x30FF).contains(v) || (0x4E00...0x9FFF).contains(v) || (0x0E00...0x0E7F).contains(v) {
-                return true
-            }
-        }
-        return false
+        if self.romanCache.count >= self.maxCacheEntries { self.romanCache.removeAll(keepingCapacity: true) }
+        self.romanCache[key] = offlineMap
+        self.romanizedLines = offlineMap
     }
 
     nonisolated private static func containsCJKOrNonLatin(_ text: String) -> Bool {

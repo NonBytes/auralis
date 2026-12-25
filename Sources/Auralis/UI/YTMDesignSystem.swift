@@ -264,6 +264,8 @@ struct YTMPillButton: View {
     let title: String
     let icon: String?
     var isAccent: Bool = false
+    var accentColor: Color = YTMTheme.red
+    var accentForeground: Color = .white
     var height: CGFloat = 26
     let action: () -> Void
 
@@ -279,12 +281,12 @@ struct YTMPillButton: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: isAccent ? .semibold : .medium))
             }
-            .foregroundStyle(isAccent ? .white : .primary)
+            .foregroundStyle(isAccent ? accentForeground : .primary)
             .padding(.horizontal, 11)
             .frame(height: height)
             .background(
                 isAccent
-                    ? (hovering ? YTMTheme.redSoft : YTMTheme.red)
+                    ? accentColor.opacity(hovering ? 0.86 : 1.0)
                     : Color.primary.opacity(hovering ? 0.12 : 0.065)
             )
             .clipShape(Capsule())
@@ -334,6 +336,8 @@ struct YTMToggleChip: View {
     let title: String
     let icon: String
     @Binding var isOn: Bool
+    var accentColor: Color = YTMTheme.red
+    var accentForeground: Color = .white
 
     @State private var hovering = false
 
@@ -349,12 +353,12 @@ struct YTMToggleChip: View {
                 Text(title)
                     .font(.system(size: 11, weight: isOn ? .semibold : .medium))
             }
-            .foregroundStyle(isOn ? .white : .primary)
+            .foregroundStyle(isOn ? accentForeground : .primary)
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(
                 isOn
-                    ? YTMTheme.red
+                    ? accentColor
                     : Color.primary.opacity(hovering ? 0.12 : 0.065)
             )
             .clipShape(Capsule())
@@ -405,6 +409,7 @@ struct YTMSlimSlider: View {
     let range: ClosedRange<Double>
     var bipolarCenter: Double? = nil
     var disabled: Bool = false
+    var accentColor: Color = YTMTheme.red
     var onEditStart: (() -> Void)? = nil
 
     @State private var isHovering = false
@@ -427,12 +432,12 @@ struct YTMSlimSlider: View {
                     let startX = min(centerX, knobX)
                     let width = abs(knobX - centerX)
                     Capsule()
-                        .fill(disabled ? Color.secondary.opacity(0.35) : YTMTheme.red)
+                        .fill(disabled ? Color.secondary.opacity(0.35) : accentColor)
                         .frame(width: max(0, width), height: 4)
                         .offset(x: startX)
                 } else {
                     Capsule()
-                        .fill(disabled ? Color.secondary.opacity(0.35) : YTMTheme.red)
+                        .fill(disabled ? Color.secondary.opacity(0.35) : accentColor)
                         .frame(width: max(0, knobX), height: 4)
                 }
 
@@ -441,7 +446,7 @@ struct YTMSlimSlider: View {
                     .frame(width: (isDragging || isHovering) ? 13 : 11, height: (isDragging || isHovering) ? 13 : 11)
                     .overlay(
                         Circle()
-                            .stroke(disabled ? Color.clear : YTMTheme.red.opacity(0.85), lineWidth: 1.5)
+                            .stroke(disabled ? Color.clear : accentColor.opacity(0.85), lineWidth: 1.5)
                     )
                     .shadow(color: .black.opacity(0.22), radius: 2, x: 0, y: 1)
                     .offset(x: max(0, min(geo.size.width - 12, knobX - 6)))
@@ -610,6 +615,7 @@ struct YTMScrubberBar: View {
     @ObservedObject var clock: PlaybackClock
     var barHeight: CGFloat = 4
     var trackColor: Color = Color.primary.opacity(0.14)
+    var fillColor: Color = YTMTheme.red
     var timeColor: Color = .secondary
     var showKnobOnScrub: Bool = false
     var centerActionTitle: String? = nil
@@ -630,14 +636,14 @@ struct YTMScrubberBar: View {
                         .frame(height: barHeight)
 
                     Capsule()
-                        .fill(YTMTheme.red)
+                        .fill(fillColor)
                         .frame(width: fillWidth, height: barHeight)
 
                     if showKnobOnScrub && isScrubbing {
                         Circle()
                             .fill(Color.white)
                             .frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(YTMTheme.red, lineWidth: 1.5))
+                            .overlay(Circle().stroke(fillColor, lineWidth: 1.5))
                             .offset(x: max(0, min(geo.size.width - 10, fillWidth - 5)))
                     }
                 }

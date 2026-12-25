@@ -1,45 +1,84 @@
 #!/usr/bin/env bash
 # Zero-dependency CLI companion for Auralis Localhost API (127.0.0.1:26538)
-# Enable "Local HTTP API" in Auralis Settings -> Power Tools first.
+# Enable "Localhost HTTP API" in Auralis Settings -> General and provide your Bearer token via:
+#   export AURALIS_TOKEN="<token>"
+# or save it to ~/.config/auralis/api-token (chmod 600).
 set -euo pipefail
 
 PORT="${AURALIS_PORT:-26538}"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); then
+  echo "Invalid AURALIS_PORT: must be 1024-65535" >&2
+  exit 1
+fi
 BASE="http://127.0.0.1:${PORT}"
+
+TOKEN="${AURALIS_TOKEN:-}"
+TOKEN_FILE="${HOME}/.config/auralis/api-token"
+if [[ -z "$TOKEN" && -r "$TOKEN_FILE" ]]; then
+  TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
+fi
+
+if [[ -z "$TOKEN" ]]; then
+  cat >&2 <<'EOF'
+Missing API Bearer token.
+Copy your token from Auralis Settings -> General -> Local Remote API, then either:
+  export AURALIS_TOKEN="<token>"
+or save it with restricted permissions:
+  mkdir -p ~/.config/auralis && chmod 700 ~/.config/auralis
+  printf '%s' "<token>" > ~/.config/auralis/api-token && chmod 600 ~/.config/auralis/api-token
+EOF
+  exit 1
+fi
 
 usage() {
   cat <<'EOF'
 Usage: auralis-cli <command> [arg]
 
 Commands:
-  status                    Show current playback & DSP status
-  play | pause | toggle     Toggle play / pause
-  next | prev               Skip track
-  vol <0-100>               Set volume percent
-  source <yt|spotify|apple> Switch music source
-  eq <on|off|profile-name>  Toggle PEQ or load a profile by name
-  night <on|off|toggle>     Toggle Late-Night Compressor
-  ambient <scene|off>       Apply ambient scene (focus-rain, deep-study, cozy-night, ocean-breeze, off)
-  mood <name>               Apply mood mode (coding, late-night, podcast, cinema)
-  duck <on|off|toggle>      Quickly duck audio to 15% or restore
-  focus <start [min]|stop>  Start/stop Pomodoro focus session
-  desktop-lyrics <on|off>   Toggle floating Desktop Lyrics overlay
-  stats                     Show monthly listening summary
+  status                         Show current playback & DSP status
+  play | pause | toggle          Playback control
+  next | prev                    Skip track
+  vol <0-100>                    Set volume percent
+  source <yt|spotify|apple|tidal|local> Switch music source
+  outputs [name]                 List or switch audio output device
+  eq <on|off|profile-name>       Toggle PEQ or load a profile by name
+  night <on|off|toggle>          Toggle Late-Night Compressor
+  ambient <scene|off>            Apply ambient scene (focus-rain, deep-study, cozy-night, ocean-breeze, off)
+  mood <name>                    Apply mood mode (coding, late-night, podcast, cinema)
+  duck <on|off|toggle>           Quickly duck audio to 15% or restore
+  focus <start [min]|stop>       Start/stop Pomodoro focus session
+  desktop-lyrics <on|off>        Toggle floating Desktop Lyrics overlay
+  stats                          Show monthly listening summary
 EOF
 }
 
 cmd="${1:-help}"
 arg="${2:-}"
 
-req_get() { curl -fsS "${BASE}${1}"; echo; }
-req_post() { curl -fsS -X POST "${BASE}${1}"; echo; }
+# Pass Authorization header via curl stdin config (-K -) so the token does not appear in process args.
+req() {
+  local method="$1"
+  local path="$2"
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -fsS -K - -X "$method" "${BASE}${path}"
+  echo
+}
+
+req_get() { req GET "$1"; }
+req_post() { req POST "$1"; }
+
+urlencode() {
+  python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+}
 
 case "$cmd" in
   status) req_get "/api/status" ;;
-  play|pause|toggle|playpause) req_post "/api/playpause" ;;
+  play) req_post "/api/play" ;;
+  pause) req_post "/api/pause" ;;
+  toggle|playpause) req_post "/api/playpause" ;;
   next) req_post "/api/next" ;;
   prev|previous) req_post "/api/previous" ;;
   vol|volume)
-    [[ -n "$arg" ]] || { echo "Missing volume (0-100)" >&2; exit 1; }
+    [[ -n "$arg" && "$arg" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "Use numeric volume (0-100)" >&2; exit 1; }
     req_post "/api/volume?value=${arg}"
     ;;
   source)
@@ -47,16 +86,24 @@ case "$cmd" in
       yt|ytm|youtube|youtubeMusic) src="youtubeMusic" ;;
       spotify) src="spotify" ;;
       apple|music|appleMusic) src="appleMusic" ;;
-      *) echo "Use: yt | spotify | apple" >&2; exit 1 ;;
+      tidal) src="tidal" ;;
+      local|files|lossless|localFiles) src="localFiles" ;;
+      *) echo "Use: yt | spotify | apple | tidal | local" >&2; exit 1 ;;
     esac
     req_post "/api/source?app=${src}"
+    ;;
+  outputs)
+    if [[ -z "$arg" ]]; then
+      req_get "/api/outputs"
+    else
+      req_post "/api/outputs?name=$(urlencode "$arg")"
+    fi
     ;;
   eq)
     if [[ -z "$arg" || "$arg" == "toggle" ]]; then
       req_post "/api/peq/toggle"
     else
-      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
-      req_post "/api/peq/profile?name=${enc}"
+      req_post "/api/peq/profile?name=$(urlencode "$arg")"
     fi
     ;;
   night)
@@ -72,16 +119,14 @@ case "$cmd" in
     elif [[ "$arg" == "off" ]]; then
       req_post "/api/ambient?off=true"
     else
-      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
-      req_post "/api/ambient?scene=${enc}"
+      req_post "/api/ambient?scene=$(urlencode "$arg")"
     fi
     ;;
   mood)
     if [[ -z "$arg" ]]; then
       req_get "/api/mood"
     else
-      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
-      req_post "/api/mood?name=${enc}"
+      req_post "/api/mood?name=$(urlencode "$arg")"
     fi
     ;;
   duck)
@@ -93,10 +138,18 @@ case "$cmd" in
     ;;
   focus)
     case "$arg" in
-      start) req_post "/api/focus?action=start&minutes=${3:-25}" ;;
-      break) req_post "/api/focus?action=break&minutes=${3:-5}" ;;
+      start)
+        mins="${3:-25}"
+        [[ "$mins" =~ ^[0-9]+$ ]] || { echo "Minutes must be a positive integer" >&2; exit 1; }
+        req_post "/api/focus?action=start&minutes=${mins}"
+        ;;
+      break)
+        mins="${3:-5}"
+        [[ "$mins" =~ ^[0-9]+$ ]] || { echo "Minutes must be a positive integer" >&2; exit 1; }
+        req_post "/api/focus?action=break&minutes=${mins}"
+        ;;
       stop|cancel) req_post "/api/focus?action=cancel" ;;
-      *) req_post "/api/focus" ;;
+      *) req_get "/api/focus" ;;
     esac
     ;;
   desktop-lyrics|lyrics)

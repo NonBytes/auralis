@@ -7,7 +7,7 @@ Thanks for contributing to **Auralis**. Auralis is a native macOS app built with
 Requirements: macOS 14.2+ (Apple Silicon recommended) and Xcode Command Line Tools.
 
 ```bash
-# Run unit tests (PEQ parser, DSP math, FIR unity gain, AutoEQMatcher, Cloud Sync, lyrics, stats)
+# Run unit tests (PEQ parser, DSP math, FIR unity gain, AutoEQMatcher, Cloud Sync, lyrics, stats, URL scheme, sample-rate matching)
 swift test
 
 # Build release bundle at dist/Auralis.app
@@ -28,12 +28,12 @@ Pull requests and pushes to `main` automatically run `swift test` and `swift bui
 
 ## Releasing a New Version (Maintainers)
 
-1. Ensure `main` is up to date and CI passes, then push an annotated Git tag matching the new version (for example `v1.2.0`):
+1. Ensure `main` is up to date and CI passes, then push an annotated Git tag matching the new version (for example `v1.7.0`):
    ```bash
-   git tag -a v1.2.0 -m "Release v1.2.0"
-   git push origin v1.2.0
+   git tag -a vX.Y.Z -m "Auralis vX.Y.Z"
+   git push origin vX.Y.Z
    ```
-2. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs automatically on `macos-15` to:
+2. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs automatically on `macos-latest` (`macos-26`) to:
    - Build and ad-hoc sign `Auralis.app` (`arm64`)
    - Upload `.zip`, `.dmg`, and `SHA256SUMS.txt` to GitHub Releases
    - Update [`VERSION`](VERSION) and [`Casks/auralis.rb`](Casks/auralis.rb) (including the matching `sha256`) on `main`
@@ -42,5 +42,9 @@ Pull requests and pushes to `main` automatically run `swift test` and `swift bui
 
 3. For **local packaging tests only** (without publishing):
    ```bash
-   ./scripts/release.sh 1.2.0
+   ./scripts/release.sh X.Y.Z
    ```
+
+## Documentation
+
+When changing user-facing features, API endpoints, URL scheme routes, or shortcuts, keep [`README.md`](README.md) concise and update the corresponding file under [`docs/`](docs/FEATURES.md) (`FEATURES.md`, `API.md`, `SHORTCUTS.md`).

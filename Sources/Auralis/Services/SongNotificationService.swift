@@ -101,7 +101,11 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
               hasTrack,
               isPlaying,
               !title.isEmpty,
-              title != "YouTube Music" else { return }
+              title != "YouTube Music",
+              title != "Spotify",
+              title != "Apple Music",
+              title != "TIDAL",
+              title != "TIDAL Connected · DSP Active" else { return }
 
         let key = "\(title)|\(artist)"
         guard key != lastNotifiedTrackKey else { return }
@@ -122,8 +126,18 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
     private func deliverNotification(title: String, artist: String, album: String, artwork: NSImage?) {
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] notifSettings in
-            guard notifSettings.authorizationStatus == .authorized || notifSettings.authorizationStatus == .provisional else {
-                Task { @MainActor in self?.requestAuthorizationIfNeeded() }
+            switch notifSettings.authorizationStatus {
+            case .authorized, .provisional:
+                break
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert]) { granted, _ in
+                    guard granted else { return }
+                    Task { @MainActor [weak self] in
+                        self?.deliverNotification(title: title, artist: artist, album: album, artwork: artwork)
+                    }
+                }
+                return
+            default:
                 return
             }
 
@@ -136,8 +150,10 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
             }
 
             if let artwork = artwork, let fileURL = Self.writeTempArtwork(artwork) {
-                if let attachment = try? UNNotificationAttachment(identifier: "artwork", url: fileURL, options: nil) {
+                if let attachment = try? UNNotificationAttachment(identifier: "artwork-\(UUID().uuidString)", url: fileURL, options: nil) {
                     content.attachments = [attachment]
+                } else {
+                    try? FileManager.default.removeItem(at: fileURL)
                 }
             }
 
@@ -157,9 +173,10 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
               let pngData = bitmap.representation(using: .png, properties: [:]) else {
             return nil
         }
-        // Reuse a single fixed temp file so repeated notifications never accumulate orphan PNGs
+        // `UNNotificationAttachment` moves the source file into Apple's store,
+        // so each notification needs a unique temp filename (avoids collision/missing-file bugs).
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("auralis-now-playing-artwork.png")
+            .appendingPathComponent("auralis-np-\(UUID().uuidString).png")
         do {
             try pngData.write(to: url, options: .atomic)
             return url
@@ -175,7 +192,7 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner])
+        completionHandler([.banner, .list])
     }
 
     nonisolated func userNotificationCenter(

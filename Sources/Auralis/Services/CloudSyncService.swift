@@ -195,9 +195,15 @@ final class CloudSyncService: ObservableObject {
                 let coordinator = NSFileCoordinator()
                 coordinator.coordinate(writingItemAt: fileURL, options: .forMerging, error: &coordError) { url in
                     do {
+                        let maxSyncBytes = 20 * 1024 * 1024
                         let remote: CloudSyncPayload?
                         if FileManager.default.fileExists(atPath: url.path),
-                           let data = try? Data(contentsOf: url) {
+                           let rv = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                           rv.isSymbolicLink != true,
+                           rv.isRegularFile == true,
+                           (rv.fileSize ?? 0) <= maxSyncBytes,
+                           let data = try? Data(contentsOf: url),
+                           data.count <= maxSyncBytes {
                             remote = try? Self.isoDecoder.decode(CloudSyncPayload.self, from: data)
                         } else {
                             remote = nil

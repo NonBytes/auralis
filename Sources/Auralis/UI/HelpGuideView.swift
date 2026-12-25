@@ -73,12 +73,12 @@ struct HelpGuideView: View {
         GuideSection(
             id: "hub",
             icon: "music.note.house.fill",
-            title: "4-Source Unified Music Hub",
+            title: "5-Source Unified Music Hub",
             items: [
                 GuideItem(
-                    name: "YouTube Music / Spotify / Apple Music / Local Lossless",
+                    name: "YouTube Music / Spotify / Apple Music / TIDAL / Local Lossless",
                     detail: "Switch tabs instantly using the top toolbar pill or shortcuts. Drag & drop FLAC, ALAC, WAV, AIFF, M4A, or MP3 files/folders into Local for Direct-to-DSP or Bit-Perfect playback with auto DAC sample-rate matching.",
-                    keys: "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4"
+                    keys: "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 / ⌥⌘5"
                 ),
                 GuideItem(
                     name: "Unified Toolbar Transport",
@@ -207,7 +207,7 @@ struct HelpGuideView: View {
 
     private static let shortcuts: [(action: String, keys: String)] = [
         ("Command Palette", "⌘K"),
-        ("Switch Music Source", "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4"),
+        ("Switch Music Source", "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 / ⌥⌘5"),
         ("Audio & EQ Studio", "⇧⌘E"),
         ("Swap PEQ Compare Slot (A ↔ B)", "⌘B"),
         ("Synced Lyrics", "⇧⌘K"),

@@ -68,6 +68,7 @@ enum AuralisURLParser {
             case "yt", "ytm", "youtube", "youtubemusic": return .source(.youtubeMusic)
             case "spotify": return .source(.spotify)
             case "apple", "music", "applemusic": return .source(.appleMusic)
+            case "tidal": return .source(.tidal)
             case "local", "files", "lossless", "localfiles": return .source(.localFiles)
             default: return nil
             }

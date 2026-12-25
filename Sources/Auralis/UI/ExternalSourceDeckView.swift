@@ -22,6 +22,7 @@ struct ExternalSourceDeckView: View {
     let onToggleCinema: () -> Void
     let onToggleStats: () -> Void
     let onShareCard: () -> Void
+    let onOpenTidalPermissions: (() -> Void)?
 
     private var source: MusicSource { settings.activeMusicSource }
     private var isDark: Bool { colorScheme == .dark }
@@ -30,7 +31,7 @@ struct ExternalSourceDeckView: View {
         ZStack {
             ExternalDeckAmbientBackdrop(artwork: playbackState.artworkImage, colorScheme: colorScheme)
 
-            ExternalDeckSpectrumVisualizer(meter: dspService.meter)
+            ExternalDeckSpectrumVisualizer(meter: dspService.meter, accent: source.accentColor)
                 .frame(height: 220)
                 .padding(.bottom, 86)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -71,9 +72,9 @@ struct ExternalSourceDeckView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(source.accentForegroundColor)
                         .frame(width: 152, height: 28)
-                        .background(YTMTheme.red)
+                        .background(source.accentColor)
                         .clipShape(Capsule())
                         .contentShape(Capsule())
                     }
@@ -90,6 +91,17 @@ struct ExternalSourceDeckView: View {
                     nowPlayingStage
                 }
 
+                if source == .tidal {
+                    TidalAudiophilePanel(
+                        playbackState: playbackState,
+                        peqStore: peqStore,
+                        dspService: dspService,
+                        externalBridge: externalBridge,
+                        onOpenPermissions: onOpenTidalPermissions
+                    )
+                    .padding(.horizontal, 24)
+                }
+
                 Spacer(minLength: 0)
 
                 // Bottom 64-bit CoreAudio DSP & Quick Actions Card
@@ -103,7 +115,7 @@ struct ExternalSourceDeckView: View {
                 .padding(.bottom, 22)
             }
         }
-        .tint(YTMTheme.red)
+        .tint(source.accentColor)
     }
 
     private var notRunningCard: some View {
@@ -127,11 +139,38 @@ struct ExternalSourceDeckView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 440)
 
+                if source == .tidal && externalBridge.tidalHelperName == nil {
+                    VStack(spacing: 6) {
+                        Text("Optional: enable Now Playing metadata & transport controls (no Accessibility permission needed)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Text(TidalMediaBridge.installCommand)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.primary.opacity(0.06))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            YTMPillButton(title: "Copy", icon: "doc.on.doc", height: 24) {
+                                TidalMediaBridge.copyInstallCommand()
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+
                 HStack(spacing: 10) {
-                    YTMPillButton(title: "Launch \(source.displayName)", icon: "play.fill", isAccent: true, height: 32) {
-                        externalBridge.openTargetApp()
+                    if externalBridge.isTargetAppInstalled {
+                        YTMPillButton(title: "Launch \(source.displayName)", icon: "play.fill", isAccent: true, accentColor: source.accentColor, accentForeground: source.accentForegroundColor, height: 32) {
+                            externalBridge.openTargetApp()
+                        }
+                    } else if source == .tidal, let dlURL = URL(string: "https://tidal.com/download") {
+                        YTMPillButton(title: "Download TIDAL", icon: "arrow.down.circle.fill", isAccent: true, accentColor: source.accentColor, accentForeground: source.accentForegroundColor, height: 32) {
+                            NSWorkspace.shared.open(dlURL)
+                        }
                     }
                     YTMPillButton(title: "Refresh Status", icon: "arrow.clockwise", height: 32) {
+                        externalBridge.refreshTidalHelper()
                         externalBridge.refreshStateNow()
                     }
                 }
@@ -192,6 +231,7 @@ struct ExternalSourceDeckView: View {
             YTMScrubberBar(
                 clock: playbackState.clock,
                 barHeight: 5,
+                fillColor: source.accentColor,
                 showKnobOnScrub: true,
                 onSeek: onSeek
             )
@@ -211,12 +251,12 @@ struct ExternalSourceDeckView: View {
                 Button(action: onPlayPause) {
                     ZStack {
                         Circle()
-                            .fill(YTMTheme.red)
+                            .fill(source.accentColor)
                             .frame(width: 48, height: 48)
-                            .shadow(color: YTMTheme.red.opacity(0.35), radius: 10, x: 0, y: 3)
+                            .shadow(color: source.accentColor.opacity(0.35), radius: 10, x: 0, y: 3)
                         Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(source.accentForegroundColor)
                             .offset(x: playbackState.isPlaying ? 0 : 1.5)
                     }
                     .contentShape(Circle())
@@ -251,7 +291,8 @@ struct ExternalSourceDeckView: View {
                             get: { playbackState.isMuted ? 0 : playbackState.volume },
                             set: { onSetVolume($0) }
                         ),
-                        range: 0...100
+                        range: 0...100,
+                        accentColor: source.accentColor
                     )
                     .frame(width: 110)
 
@@ -264,9 +305,9 @@ struct ExternalSourceDeckView: View {
 
             // Quick Studio Actions
             HStack(spacing: 8) {
-                YTMPillButton(title: "PEQ Studio", icon: "slider.horizontal.3", isAccent: peqStore.isEnabled, height: 28, action: onTogglePEQ)
-                YTMPillButton(title: "Lyrics", icon: "quote.bubble", isAccent: settings.isLyricsActive, height: 28, action: onToggleLyrics)
-                YTMPillButton(title: "Cinema Mode", icon: "sparkles.tv", isAccent: settings.isCinemaActive, height: 28, action: onToggleCinema)
+                YTMPillButton(title: "PEQ Studio", icon: "slider.horizontal.3", isAccent: peqStore.isEnabled, accentColor: source.accentColor, accentForeground: source.accentForegroundColor, height: 28, action: onTogglePEQ)
+                YTMPillButton(title: "Lyrics", icon: "quote.bubble", isAccent: settings.isLyricsActive, accentColor: source.accentColor, accentForeground: source.accentForegroundColor, height: 28, action: onToggleLyrics)
+                YTMPillButton(title: "Cinema Mode", icon: "sparkles.tv", isAccent: settings.isCinemaActive, accentColor: source.accentColor, accentForeground: source.accentForegroundColor, height: 28, action: onToggleCinema)
                 YTMPillButton(title: "Stats", icon: "chart.bar.fill", height: 28, action: onToggleStats)
                 YTMPillButton(title: "Share Card", icon: "square.and.arrow.up", height: 28, action: onShareCard)
             }
@@ -290,7 +331,7 @@ struct DSPQuickStatusBarView: View {
             return "All Mac"
         case .selectedApps:
             let extra = settings.customAudioApps.count
-            return extra > 0 ? "Apps (4+\(extra))" : "Apps (4)"
+            return extra > 0 ? "Apps (5+\(extra))" : "Apps (5)"
         }
     }
 
@@ -330,10 +371,14 @@ struct DSPQuickStatusBarView: View {
 
                 Spacer(minLength: 6)
 
+                let themeAccent = settings.activeMusicSource.accentColor
+                let themeFg = settings.activeMusicSource.accentForegroundColor
                 YTMToggleChip(
                     title: peqStore.isEnabled ? "PEQ: \(peqStore.activeProfile.name)" : "PEQ OFF",
                     icon: "waveform",
-                    isOn: $peqStore.isEnabled
+                    isOn: $peqStore.isEnabled,
+                    accentColor: themeAccent,
+                    accentForeground: themeFg
                 )
 
                 Button {
@@ -345,10 +390,10 @@ struct DSPQuickStatusBarView: View {
                         Text("Spatial: \(settings.spatialAudioMode.displayName)")
                             .font(.system(size: 11, weight: settings.spatialAudioMode != .off ? .semibold : .medium))
                     }
-                    .foregroundStyle(settings.spatialAudioMode != .off ? .white : .primary)
+                    .foregroundStyle(settings.spatialAudioMode != .off ? themeFg : .primary)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .background(settings.spatialAudioMode != .off ? YTMTheme.red : Color.primary.opacity(0.065))
+                    .background(settings.spatialAudioMode != .off ? themeAccent : Color.primary.opacity(0.065))
                     .clipShape(Capsule())
                     .contentShape(Capsule())
                 }
@@ -364,10 +409,10 @@ struct DSPQuickStatusBarView: View {
                         Text(scopeLabel)
                             .font(.system(size: 10.5, weight: settings.dspAudioScope == .systemWide ? .semibold : .medium))
                     }
-                    .foregroundStyle(settings.dspAudioScope == .systemWide ? .white : .primary)
+                    .foregroundStyle(settings.dspAudioScope == .systemWide ? themeFg : .primary)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(settings.dspAudioScope == .systemWide ? YTMTheme.red : Color.primary.opacity(0.065))
+                    .background(settings.dspAudioScope == .systemWide ? themeAccent : Color.primary.opacity(0.065))
                     .clipShape(Capsule())
                     .contentShape(Capsule())
                 }
@@ -392,7 +437,7 @@ struct DSPQuickStatusBarView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "headphones")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(YTMTheme.red)
+                            .foregroundStyle(themeAccent)
                         Text(dspService.currentOutputDeviceName)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.primary)
@@ -528,6 +573,7 @@ private struct ExternalDeckAmbientBackdrop: View {
 private struct ExternalDeckSpectrumVisualizer: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var meter: DSPMeterState
+    var accent: Color = YTMTheme.red
 
     var body: some View {
         Canvas { context, size in
@@ -540,7 +586,7 @@ private struct ExternalDeckSpectrumVisualizer: View {
             let barWidth = max(1.5, (size.width - totalSpacing) / CGFloat(count))
             let maxBarHeight = size.height * 0.92
             let cornerRadius = min(2, barWidth / 2)
-            let barColor = YTMTheme.red.opacity(colorScheme == .dark ? 0.24 : 0.16)
+            let barColor = accent.opacity(colorScheme == .dark ? 0.24 : 0.16)
 
             // Merge every bar into one Path so the frame costs a single fill call, not N.
             var bars = Path()
@@ -792,5 +838,390 @@ private struct ExternalDeckSearchBar: View {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Compact Audiophile Control & Diagnostics Panel for TIDAL Desktop:
+/// - Signal Path (`TIDAL → PEQ / Flat → Output DAC @ kHz`) + 1-click PEQ ON/BYPASS toggle
+/// - Live L/R Stereo Peak Meter (reuses `LocalStereoLevelMeter`)
+/// - DAC Sample Rate Quick-Switch chips (filtered to supported rates)
+/// - Helper Status badge (`media-control · Live` / `nowplaying-cli · Poll` / `No helper`) + Re-check
+/// - Gentle Exclusive Mode warning when TIDAL is playing yet CoreAudio Process Tap receives silence
+private struct TidalAudiophilePanel: View {
+    @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var peqStore: PEQStore
+    @ObservedObject var dspService: NativeAudioDSPService
+    @ObservedObject var externalBridge: ExternalPlayerBridge
+    let onOpenPermissions: (() -> Void)?
+
+    @State private var supportedRates: [Double] = []
+    @State private var silentSince: Date? = nil
+    @State private var showExclusiveWarning: Bool = false
+    @State private var copiedInstallCmd: Bool = false
+    @State private var showHelperPopover: Bool = false
+
+    private var tidalAccent: Color { MusicSource.tidal.accentColor }
+
+    private var helperBadgeText: String {
+        if let name = externalBridge.tidalHelperName {
+            return externalBridge.tidalStreamActive ? "\(name) · Live" : "\(name) · Poll"
+        }
+        return "No helper"
+    }
+
+    private func rateLabel(_ hz: Double) -> String {
+        let khz = hz / 1000.0
+        return abs(khz.rounded() - khz) < 0.05
+            ? String(format: "%.0f kHz", khz)
+            : String(format: "%.1f kHz", khz)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if showExclusiveWarning {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.62, blue: 0.04))
+                    Text("No audio signal detected — turn off Exclusive Mode in TIDAL settings so 64-bit PEQ & spectrum can capture audio.")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.9))
+                        .lineLimit(2)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(red: 0.96, green: 0.62, blue: 0.04).opacity(0.4), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if externalBridge.tidalHelperName == nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(tidalAccent)
+                    Text("For song title, artwork & controls:")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(TidalMediaBridge.installCommand)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Spacer(minLength: 4)
+                    YTMPillButton(
+                        title: copiedInstallCmd ? "Copied" : "Copy",
+                        icon: copiedInstallCmd ? "checkmark" : "doc.on.doc",
+                        height: 22
+                    ) {
+                        TidalMediaBridge.copyInstallCommand()
+                        copiedInstallCmd = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copiedInstallCmd = false }
+                    }
+                    YTMPillButton(title: "Re-check", icon: "arrow.clockwise", height: 22) {
+                        externalBridge.refreshTidalHelper()
+                        externalBridge.refreshStateNow()
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(tidalAccent.opacity(0.09))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(tidalAccent.opacity(0.28), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            HStack(spacing: 12) {
+                // Signal Path + PEQ Bypass + Helper Status + DAC Sample Rate Chips
+                YTMCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(peqStore.isEnabled ? YTMTheme.green : tidalAccent)
+                            Text("Signal Path")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Spacer()
+                            Button {
+                                peqStore.isEnabled.toggle()
+                            } label: {
+                                Text(peqStore.isEnabled ? "PEQ ON" : "PEQ BYPASS")
+                                    .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(peqStore.isEnabled ? .white : .secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(peqStore.isEnabled ? YTMTheme.green : Color.primary.opacity(0.08))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        HStack(spacing: 5) {
+                            Text("TIDAL")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(tidalAccent)
+                            Image(systemName: "chevron.right").font(.system(size: 8)).foregroundStyle(.tertiary)
+                            Text(peqStore.isEnabled ? peqStore.activeProfile.name : "Flat")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 8)).foregroundStyle(.tertiary)
+                            Text("\(dspService.currentOutputDeviceName) · \(rateLabel(dspService.liveSampleRate))")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 6) {
+                            Button {
+                                showHelperPopover.toggle()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(externalBridge.tidalHelperName != nil ? YTMTheme.green : .orange)
+                                        .frame(width: 6, height: 6)
+                                    Text(helperBadgeText)
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                    if externalBridge.tidalHelperName == nil {
+                                        Image(systemName: "questionmark.circle")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06))
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(externalBridge.tidalHelperName == nil ? "Click for TIDAL helper setup instructions" : "View TIDAL helper status")
+                            .popover(isPresented: $showHelperPopover, arrowEdge: .bottom) {
+                                helperSetupPopover
+                            }
+
+                            Button {
+                                externalBridge.refreshTidalHelper()
+                                externalBridge.refreshStateNow()
+                            } label: {
+                                Label("Re-check", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer()
+
+                            if !supportedRates.isEmpty {
+                                HStack(spacing: 3) {
+                                    ForEach(supportedRates, id: \.self) { rate in
+                                        let active = abs(dspService.liveSampleRate - rate) <= 10.0
+                                        Button {
+                                            _ = dspService.matchOutputSampleRateIfNeeded(targetSampleRate: rate)
+                                        } label: {
+                                            Text(rateLabel(rate).replacingOccurrences(of: " kHz", with: "k"))
+                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(active ? .white : .secondary)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(active ? tidalAccent : Color.primary.opacity(0.07))
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                // Live L/R Output Levels Card (reuses LocalStereoLevelMeter)
+                YTMCard(padding: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chart.bar.xaxis")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(tidalAccent)
+                            Text("Live Output Levels")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Spacer()
+                            if dspService.meter.isClipping {
+                                Text("CLIP")
+                                    .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(YTMTheme.red)
+                                    .clipShape(Capsule())
+                            } else {
+                                let gr = dspService.meter.gainReductionDB
+                                Text(gr < 0.05 ? "GR 0.0 dB" : String(format: "GR -%.1f dB", gr))
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        LocalStereoLevelMeter(meter: dspService.meter, accent: peqStore.isEnabled ? YTMTheme.green : tidalAccent)
+
+                        HStack {
+                            Text("-48"); Spacer(); Text("-24"); Spacer(); Text("-12"); Spacer(); Text("-6"); Spacer(); Text("-3"); Spacer(); Text("0 dB")
+                        }
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary.opacity(0.65))
+                        .padding(.leading, 17)
+                        .padding(.trailing, 38)
+                        .padding(.top, -3)
+                    }
+                }
+                .frame(width: 290)
+            }
+        }
+        .frame(maxWidth: 880)
+        .onAppear {
+            supportedRates = dspService.supportedCommonSampleRates()
+        }
+        .onChange(of: dspService.currentOutputDeviceName) { _, _ in
+            supportedRates = dspService.supportedCommonSampleRates()
+        }
+        .task(id: externalBridge.isTargetAppRunning && playbackState.isPlaying) {
+            // Only poll silence detector while TIDAL is actually playing (zero wakeups when idle/paused).
+            guard externalBridge.isTargetAppRunning && playbackState.isPlaying else {
+                silentSince = nil
+                if showExclusiveWarning { showExclusiveWarning = false }
+                return
+            }
+            while !Task.isCancelled {
+                let peak = max(dspService.meter.levelL, dspService.meter.levelR)
+                if peak < 0.002 {
+                    if let since = silentSince {
+                        if Date().timeIntervalSince(since) >= 3.0 && !showExclusiveWarning {
+                            showExclusiveWarning = true
+                        }
+                    } else {
+                        silentSince = Date()
+                    }
+                } else {
+                    silentSince = nil
+                    if showExclusiveWarning { showExclusiveWarning = false }
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    private var helperSetupPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: externalBridge.tidalHelperName != nil ? "checkmark.circle.fill" : "terminal.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(externalBridge.tidalHelperName != nil ? YTMTheme.green : tidalAccent)
+                Text(externalBridge.tidalHelperName != nil ? "TIDAL Helper Active" : "Enable TIDAL Metadata & Controls")
+                    .font(.system(size: 13, weight: .bold))
+                Spacer()
+            }
+
+            if let helper = externalBridge.tidalHelperName {
+                Text("Connected via **\(helper)** (\(externalBridge.tidalStreamActive ? "real-time stream" : "polling fallback")). Metadata works without Accessibility; grant it below for silent background switching.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Tip: If playback plays but the meter stays flat, turn off **Exclusive Mode** in TIDAL settings so 64-bit PEQ & spectrum can capture audio.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider().opacity(0.45)
+
+                HStack(spacing: 8) {
+                    Image(systemName: externalBridge.tidalAccessibilityTrusted ? "checkmark.shield.fill" : "hand.raised.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(externalBridge.tidalAccessibilityTrusted ? YTMTheme.green : .orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(externalBridge.tidalAccessibilityTrusted ? "Background Switching Ready" : "Background Switching (Optional)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(externalBridge.tidalAccessibilityTrusted
+                             ? "Resumes TIDAL silently even after playing Apple Music / Spotify"
+                             : "Allow Accessibility to resume TIDAL from background after switching apps")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !externalBridge.tidalAccessibilityTrusted {
+                        YTMPillButton(title: "Grant", icon: "lock.open", height: 22) {
+                            externalBridge.requestTidalAccessibility()
+                        }
+                    }
+                }
+            } else {
+                Text("64-bit PEQ, Spatial Audio, and Spectrum already work for TIDAL. To also display song title, artwork, progress bar & playback controls (no Accessibility permission needed):")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("1. Open Terminal and run:")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(TidalMediaBridge.installCommand)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                Text("2. Click **Re-check** below — no restart required.")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+
+            HStack(spacing: 8) {
+                if externalBridge.tidalHelperName == nil {
+                    YTMPillButton(
+                        title: copiedInstallCmd ? "Copied!" : "Copy Command",
+                        icon: copiedInstallCmd ? "checkmark" : "doc.on.doc",
+                        isAccent: true,
+                        accentColor: tidalAccent,
+                        height: 26
+                    ) {
+                        TidalMediaBridge.copyInstallCommand()
+                        copiedInstallCmd = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copiedInstallCmd = false }
+                    }
+
+                    YTMPillButton(title: "Open Terminal", icon: "terminal", height: 26) {
+                        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+                            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+                        }
+                    }
+                }
+
+                Spacer()
+
+                if let onOpenPermissions {
+                    YTMPillButton(title: "Permissions…", icon: "checkmark.shield", height: 26) {
+                        showHelperPopover = false
+                        onOpenPermissions()
+                    }
+                }
+
+                YTMPillButton(title: "Re-check", icon: "arrow.clockwise", height: 26) {
+                    externalBridge.refreshTidalHelper()
+                    externalBridge.refreshStateNow()
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 400)
     }
 }

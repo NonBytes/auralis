@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct LyricsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var router: PlaybackRouter
     @ObservedObject var lyricsService: LyricsService
     @ObservedObject var bookmarkService: TrackBookmarkService
     @ObservedObject var settings: AppSettings
@@ -18,8 +19,40 @@ struct LyricsView: View {
 
     @State private var showBookmarkPrompt: Bool = false
     @State private var bookmarkNoteDraft: String = ""
+    @State private var liveArtwork: NSImage? = nil
+    @State private var showTranslationLangPopover: Bool = false
+
+    private static let liveArtworkCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 16
+        return c
+    }()
 
     private var isDark: Bool { colorScheme == .dark }
+
+    private var isFollowingBackgroundApp: Bool {
+        router.liveControllingSource != router.activeSource && router.liveTrack.isValid
+    }
+
+    private var displayTitle: String {
+        router.liveTrack.isValid ? router.liveTrack.title : playbackState.title
+    }
+
+    private var displayArtist: String {
+        router.liveTrack.isValid ? router.liveTrack.artist : playbackState.artist
+    }
+
+    private var displayAlbum: String {
+        router.liveTrack.isValid ? router.liveTrack.album : playbackState.album
+    }
+
+    private var displayArtwork: NSImage? {
+        isFollowingBackgroundApp ? liveArtwork : playbackState.artworkImage
+    }
+
+    private var currentDisplayTime: Double {
+        isFollowingBackgroundApp ? router.liveEstimatedPosition() : playbackState.clock.currentTime
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,7 +69,9 @@ struct LyricsView: View {
             // Isolated footer clock observer — blurred background & header never re-render on playback ticks
             LyricsFooterControlBar(
                 playbackState: playbackState,
+                router: router,
                 clock: playbackState.clock,
+                isFollowingBackgroundApp: isFollowingBackgroundApp,
                 onSeek: onSeek,
                 onPlayPause: onPlayPause,
                 onNext: onNext,
@@ -46,6 +81,36 @@ struct LyricsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(backgroundLayer)
         .tint(YTMTheme.red)
+        .task(id: isFollowingBackgroundApp ? router.liveTrack.artworkURL : "") {
+            let raw = isFollowingBackgroundApp ? router.liveTrack.artworkURL : ""
+            guard !raw.isEmpty, let url = URL(string: raw) else {
+                liveArtwork = nil
+                return
+            }
+            if let cached = Self.liveArtworkCache.object(forKey: raw as NSString) {
+                liveArtwork = cached
+                return
+            }
+            if url.isFileURL {
+                let img = NSImage(contentsOf: url)
+                if let img { Self.liveArtworkCache.setObject(img, forKey: raw as NSString) }
+                liveArtwork = img
+                return
+            }
+            guard url.scheme == "https" || url.scheme == "http" else {
+                liveArtwork = nil
+                return
+            }
+            liveArtwork = nil
+            if let (data, resp) = try? await URLSession.shared.data(from: url),
+               !Task.isCancelled,
+               data.count <= 8 * 1024 * 1024,
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let img = NSImage(data: data) {
+                Self.liveArtworkCache.setObject(img, forKey: raw as NSString)
+                liveArtwork = img
+            }
+        }
         .onAppear {
             lyricsService.setRomanizationEnabled(settings.lyricsShowRomanization)
             lyricsService.setTranslation(enabled: settings.lyricsShowTranslation, targetLang: settings.lyricsTranslationLang)
@@ -67,7 +132,7 @@ struct LyricsView: View {
             ZStack {
                 YTMTheme.canvas(colorScheme)
 
-                if let art = playbackState.artworkImage {
+                if let art = displayArtwork {
                     Image(nsImage: AmbientBackdropCache.blurredImage(for: art, radius: 12.0))
                         .resizable()
                         .interpolation(.medium)
@@ -93,7 +158,7 @@ struct LyricsView: View {
             HStack(spacing: 10) {
                 // Mini artwork
                 Group {
-                    if let art = playbackState.artworkImage {
+                    if let art = displayArtwork {
                         Image(nsImage: art)
                             .resizable()
                             .scaledToFill()
@@ -111,14 +176,21 @@ struct LyricsView: View {
                 .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(playbackState.title)
+                    Text(displayTitle)
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(playbackState.artist)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if isFollowingBackgroundApp {
+                            Circle()
+                                .fill(router.liveControllingSource.accentColor)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(isFollowingBackgroundApp ? "\(router.liveControllingSource.displayName) · \(displayArtist)" : displayArtist)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .allowsHitTesting(false)
 
@@ -196,14 +268,14 @@ struct LyricsView: View {
     // MARK: - Song Moment Bookmarks Strip
 
     private var currentTrackBookmarks: [TrackBookmark] {
-        bookmarkService.bookmarks(forTitle: playbackState.title, artist: playbackState.artist)
+        bookmarkService.bookmarks(forTitle: displayTitle, artist: displayArtist)
     }
 
     private var bookmarksStrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             if showBookmarkPrompt {
                 HStack(spacing: 6) {
-                    Text(TrackBookmarkService.formatTimestamp(playbackState.clock.currentTime))
+                    Text(TrackBookmarkService.formatTimestamp(currentDisplayTime))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
@@ -272,9 +344,9 @@ struct LyricsView: View {
 
     private func saveCurrentBookmark() {
         _ = bookmarkService.addBookmark(
-            title: playbackState.title,
-            artist: playbackState.artist,
-            timestamp: playbackState.clock.currentTime,
+            title: displayTitle,
+            artist: displayArtist,
+            timestamp: currentDisplayTime,
             note: bookmarkNoteDraft
         )
         bookmarkNoteDraft = ""
@@ -284,15 +356,15 @@ struct LyricsView: View {
     private func exportCurrentLRC() {
         guard case let .synced(lines) = lyricsService.content else { return }
         let lrc = LyricsService.exportLRC(
-            title: playbackState.title,
-            artist: playbackState.artist,
-            album: playbackState.album,
+            title: displayTitle,
+            artist: displayArtist,
+            album: displayAlbum,
             lines: lines,
             translatedLines: settings.lyricsShowTranslation ? lyricsService.translatedLines : [:]
         )
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        let safeTitle = playbackState.title.isEmpty ? "lyrics" : playbackState.title
+        let safeTitle = displayTitle.isEmpty ? "lyrics" : displayTitle
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
         panel.nameFieldStringValue = "\(safeTitle).lrc"
@@ -310,39 +382,82 @@ struct LyricsView: View {
             YTMToggleChip(title: "Translate", icon: "globe", isOn: $settings.lyricsShowTranslation)
 
             if settings.lyricsShowTranslation {
-                Menu {
-                    ForEach([("th", "ไทย (TH)"), ("en", "English (EN)"), ("ja", "日本語 (JA)"), ("ko", "한국어 (KO)"), ("zh-CN", "中文 (ZH)")], id: \.0) { code, label in
-                        Button {
-                            settings.lyricsTranslationLang = code
-                        } label: {
-                            if settings.lyricsTranslationLang == code {
-                                Label(label, systemImage: "checkmark")
-                            } else {
-                                Text(label)
+                Button {
+                    showTranslationLangPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(settings.lyricsTranslationLang.prefix(2).uppercased())
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.primary)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(
+                        Capsule()
+                            .fill(Color.primary.opacity(isDark ? 0.12 : 0.065))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(isDark ? 0.18 : 0.12), lineWidth: 0.8)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Translation Language")
+                .help("Choose translation target language")
+                .popover(isPresented: $showTranslationLangPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach([("th", "ไทย (TH)"), ("en", "English (EN)"), ("ja", "日本語 (JA)"), ("ko", "한국어 (KO)"), ("zh-CN", "中文 (ZH)")], id: \.0) { code, label in
+                            let selected = settings.lyricsTranslationLang == code
+                            Button {
+                                settings.lyricsTranslationLang = code
+                                showTranslationLangPopover = false
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(label)
+                                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(YTMTheme.red)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .frame(width: 148, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(selected ? YTMTheme.red.opacity(0.12) : Color.clear)
+                                )
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                         }
                     }
-                } label: {
-                    Text(settings.lyricsTranslationLang.prefix(2).uppercased())
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .background(Color.primary.opacity(0.08))
-                        .clipShape(Capsule())
+                    .padding(6)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .accessibilityLabel("Translation Language")
             }
 
             if lyricsService.isTranslating {
                 ProgressView()
                     .controlSize(.mini)
                     .padding(.leading, 2)
+            } else if let err = lyricsService.translationError, settings.lyricsShowTranslation {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.orange)
+                    .help(err)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
             // Per-track Sync Offset (-0.5s / 0.0s / +0.5s)
             HStack(spacing: 2) {
@@ -352,7 +467,8 @@ struct LyricsView: View {
                     Text("-0.5s")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.primary.opacity(0.8))
-                        .padding(.horizontal, 6)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
                         .frame(height: 20)
                         .contentShape(Capsule())
                 }
@@ -365,8 +481,9 @@ struct LyricsView: View {
                     Text(String(format: "%+.1fs", lyricsService.currentOffset))
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(abs(lyricsService.currentOffset) > 0.05 ? .white : .secondary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 20)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 44, minHeight: 20, maxHeight: 20)
                         .background(abs(lyricsService.currentOffset) > 0.05 ? YTMTheme.red : Color.clear)
                         .clipShape(Capsule())
                         .contentShape(Capsule())
@@ -380,7 +497,8 @@ struct LyricsView: View {
                     Text("+0.5s")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.primary.opacity(0.8))
-                        .padding(.horizontal, 6)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
                         .frame(height: 20)
                         .contentShape(Capsule())
                 }
@@ -390,6 +508,8 @@ struct LyricsView: View {
             .padding(2)
             .background(Color.primary.opacity(0.07))
             .clipShape(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -429,6 +549,8 @@ struct LyricsView: View {
             SyncedLyricsScrollView(
                 lines: lines,
                 clock: playbackState.clock,
+                router: router,
+                isFollowingBackgroundApp: isFollowingBackgroundApp,
                 lyricsService: lyricsService,
                 fontSize: settings.lyricsFontSize,
                 showRomanization: settings.lyricsShowRomanization,
@@ -436,8 +558,8 @@ struct LyricsView: View {
                 onSeek: onSeek,
                 onBookmarkLine: { line in
                     _ = bookmarkService.addBookmark(
-                        title: playbackState.title,
-                        artist: playbackState.artist,
+                        title: displayTitle,
+                        artist: displayArtist,
                         timestamp: line.time,
                         note: String(line.text.prefix(40))
                     )
@@ -465,6 +587,8 @@ struct LyricsView: View {
 private struct SyncedLyricsScrollView: View {
     let lines: [LyricLine]
     @ObservedObject var clock: PlaybackClock
+    @ObservedObject var router: PlaybackRouter
+    let isFollowingBackgroundApp: Bool
     @ObservedObject var lyricsService: LyricsService
     let fontSize: Double
     let showRomanization: Bool
@@ -474,7 +598,18 @@ private struct SyncedLyricsScrollView: View {
     @State private var hoveredLineID: Int?
 
     var body: some View {
-        let activeIndex = lyricsService.activeLineIndex(at: clock.currentTime)
+        if isFollowingBackgroundApp && router.liveIsPlaying {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                syncedScrollBody(at: router.liveEstimatedPosition())
+            }
+        } else {
+            syncedScrollBody(at: isFollowingBackgroundApp ? router.liveEstimatedPosition() : clock.currentTime)
+        }
+    }
+
+    @ViewBuilder
+    private func syncedScrollBody(at currentTime: Double) -> some View {
+        let activeIndex = lyricsService.activeLineIndex(at: currentTime)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -568,24 +703,43 @@ private struct SyncedLyricsScrollView: View {
     }
 }
 
-/// Isolated footer playback bar observing `PlaybackClock` directly.
+/// Isolated footer playback bar observing `PlaybackClock` directly (or `PlaybackRouter` live clock when following another tab).
 private struct LyricsFooterControlBar: View {
     @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var router: PlaybackRouter
     @ObservedObject var clock: PlaybackClock
+    let isFollowingBackgroundApp: Bool
     let onSeek: (Double) -> Void
     let onPlayPause: () -> Void
     let onNext: () -> Void
     let onPrevious: () -> Void
 
+    @State private var isScrubbingLive: Bool = false
+    @State private var liveScrubRatio: Double = 0
+
+    private var displayIsPlaying: Bool {
+        router.liveTrack.isValid ? router.liveIsPlaying : playbackState.isPlaying
+    }
+
     var body: some View {
         VStack(spacing: 6) {
-            YTMScrubberBar(
-                clock: clock,
-                barHeight: 3.5,
-                trackColor: Color.primary.opacity(0.12),
-                showKnobOnScrub: true,
-                onSeek: onSeek
-            )
+            if isFollowingBackgroundApp {
+                if router.liveIsPlaying {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        liveScrubber(currentTime: router.liveEstimatedPosition(), duration: router.liveTrack.duration)
+                    }
+                } else {
+                    liveScrubber(currentTime: router.liveEstimatedPosition(), duration: router.liveTrack.duration)
+                }
+            } else {
+                YTMScrubberBar(
+                    clock: clock,
+                    barHeight: 3.5,
+                    trackColor: Color.primary.opacity(0.12),
+                    showKnobOnScrub: true,
+                    onSeek: onSeek
+                )
+            }
 
             HStack {
                 Spacer()
@@ -604,10 +758,10 @@ private struct LyricsFooterControlBar: View {
                             Circle()
                                 .fill(YTMTheme.red)
                                 .frame(width: 26, height: 26)
-                            Image(systemName: playbackState.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: displayIsPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 10.5, weight: .bold))
                                 .foregroundStyle(.white)
-                                .offset(x: playbackState.isPlaying ? 0 : 1)
+                                .offset(x: displayIsPlaying ? 0 : 1)
                         }
                         .contentShape(Circle())
                     }
@@ -628,6 +782,59 @@ private struct LyricsFooterControlBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
+    }
+
+    private func liveScrubber(currentTime: Double, duration: Double) -> some View {
+        let ratio = isScrubbingLive
+            ? liveScrubRatio
+            : (duration > 0 ? min(max(currentTime / duration, 0), 1) : 0)
+        return VStack(spacing: 3) {
+            GeometryReader { geo in
+                let fillWidth = max(0, geo.size.width * ratio)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.12))
+                        .frame(height: 3.5)
+                    Capsule()
+                        .fill(YTMTheme.red)
+                        .frame(width: fillWidth, height: 3.5)
+                    if isScrubbingLive {
+                        Circle()
+                            .fill(YTMTheme.red)
+                            .frame(width: 10, height: 10)
+                            .offset(x: max(0, min(geo.size.width - 10, fillWidth - 5)))
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            guard duration > 0, geo.size.width > 0 else { return }
+                            isScrubbingLive = true
+                            liveScrubRatio = min(max(val.location.x / geo.size.width, 0), 1)
+                        }
+                        .onEnded { val in
+                            guard duration > 0, geo.size.width > 0 else {
+                                isScrubbingLive = false
+                                return
+                            }
+                            let finalRatio = min(max(val.location.x / geo.size.width, 0), 1)
+                            isScrubbingLive = false
+                            onSeek(duration * finalRatio)
+                        }
+                )
+            }
+            .frame(height: 12)
+
+            HStack {
+                Text(PlaybackState.formatTime(isScrubbingLive ? duration * liveScrubRatio : currentTime))
+                Spacer()
+                Text(PlaybackState.formatTime(duration))
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.secondary)
+        }
     }
 }
 

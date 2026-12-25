@@ -5,6 +5,7 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
     case youtubeMusic = "youtubeMusic"
     case spotify = "spotify"
     case appleMusic = "appleMusic"
+    case tidal = "tidal"
     case localFiles = "localFiles"
 
     var id: String { rawValue }
@@ -14,6 +15,7 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         case .youtubeMusic: return "YouTube Music"
         case .spotify: return "Spotify"
         case .appleMusic: return "Apple Music"
+        case .tidal: return "TIDAL"
         case .localFiles: return "Local Lossless"
         }
     }
@@ -23,6 +25,7 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         case .youtubeMusic: return "YT Music"
         case .spotify: return "Spotify"
         case .appleMusic: return "Apple Music"
+        case .tidal: return "TIDAL"
         case .localFiles: return "Local"
         }
     }
@@ -32,6 +35,7 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         case .youtubeMusic: return "play.circle.fill"
         case .spotify: return "dot.radiowaves.left.and.right"
         case .appleMusic: return "music.note"
+        case .tidal: return "diamond.fill"
         case .localFiles: return "opticaldisc.fill"
         }
     }
@@ -41,10 +45,11 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         case .youtubeMusic, .localFiles: return nil
         case .spotify: return "com.spotify.client"
         case .appleMusic: return "com.apple.Music"
+        case .tidal: return "com.tidal.desktop"
         }
     }
 
-    /// True for third-party macOS desktop apps controlled via Automation / Distributed Notifications.
+    /// True for third-party macOS desktop apps controlled via Automation / Distributed Notifications / MediaRemote.
     var isExternalApp: Bool {
         externalBundleID != nil
     }
@@ -59,7 +64,8 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         case .youtubeMusic: return "⌥⌘1"
         case .spotify: return "⌥⌘2"
         case .appleMusic: return "⌥⌘3"
-        case .localFiles: return "⌥⌘4"
+        case .tidal: return "⌥⌘4"
+        case .localFiles: return "⌥⌘5"
         }
     }
 
@@ -67,8 +73,13 @@ enum MusicSource: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .youtubeMusic: return YTMTheme.red
         case .spotify: return Color(red: 0.11, green: 0.73, blue: 0.33)
-        case .appleMusic: return Color(red: 0.98, green: 0.14, blue: 0.24)
+        case .appleMusic: return Color(red: 0.0, green: 0.48, blue: 1.0)
+        case .tidal: return Color(red: 0.0, green: 0.78, blue: 0.88)
         case .localFiles: return Color(red: 0.96, green: 0.62, blue: 0.04)
         }
+    }
+
+    var accentForegroundColor: Color {
+        self == .localFiles ? .black.opacity(0.88) : .white
     }
 }

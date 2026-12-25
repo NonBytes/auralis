@@ -510,6 +510,40 @@ final class LocalLosslessPlayerService: ObservableObject {
         onStateChanged?()
     }
 
+    /// Pure helper for Cross-App Song Jump: finds the best matching track index (exact title+artist, exact title, then partial title).
+    nonisolated static func findBestMatchIndex(in tracks: [LocalAudioTrack], title: String, artist: String) -> Int? {
+        let normTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normTitle.isEmpty else { return nil }
+
+        if !normArtist.isEmpty,
+           let exactBoth = tracks.firstIndex(where: {
+               $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normTitle &&
+               $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains(normArtist)
+           }) {
+            return exactBoth
+        }
+        if let exactTitle = tracks.firstIndex(where: {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normTitle
+        }) {
+            return exactTitle
+        }
+        return tracks.firstIndex(where: {
+            $0.title.lowercased().contains(normTitle)
+        })
+    }
+
+    /// Finds and immediately plays a matching local track when jumping from another app.
+    @discardableResult
+    func playMatchingTrack(title: String, artist: String) -> Bool {
+        guard let idx = Self.findBestMatchIndex(in: tracks, title: title, artist: artist) else {
+            return false
+        }
+        searchQuery = ""
+        playTrack(at: idx)
+        return true
+    }
+
     func playTrack(id: UUID) {
         if let idx = tracks.firstIndex(where: { $0.id == id }) {
             playTrack(at: idx)

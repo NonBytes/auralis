@@ -125,7 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleStats: { [weak self] in self?.toggleListeningStats() },
             onShareCard: { [weak self] in self?.openShareCard() },
             onOpenPreferences: { [weak self] in self?.openPreferences() },
-            onOpenHelp: { [weak self] in self?.helpGuideWindowController.showAndFocus() }
+            onOpenHelp: { [weak self] in self?.helpGuideWindowController.showAndFocus() },
+            onOpenTidalPermissions: { [weak self] in self?.permissionsWindowController.showAndFocus(focusTidal: true) }
         )
         mainWindowController.attachLocalPlayer(localPlayerService)
 
@@ -150,7 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         permissionsWindowController = PermissionsWindowController(
             settings: settings,
-            dspService: nativeAudioDSPService
+            dspService: nativeAudioDSPService,
+            externalBridge: externalPlayerBridge
         )
 
         updateWindowController = UpdateWindowController(
@@ -648,6 +650,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if active != .appleMusic {
             externalPlayerBridge.pauseAppIfRunning(.appleMusic)
         }
+        if active != .tidal {
+            externalPlayerBridge.pauseAppIfRunning(.tidal)
+        }
     }
 
     private func applyMusicSourceState(_ source: MusicSource, notifyHUD: Bool) {
@@ -1071,13 +1076,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 keywords: "recent history replay \(ev.title) \(ev.artist) \(srcName)",
                 run: { [weak self] in
                     guard let self = self else { return }
-                    if srcRaw == MusicSource.spotify.rawValue, vid.contains("spotify:track:"),
+                    if srcRaw == MusicSource.spotify.rawValue,
+                       self.isValidSpotifyTrackURI(vid),
                        let url = URL(string: vid) {
                         self.settings.activeMusicSource = .spotify
                         NSWorkspace.shared.open(url)
                     } else if srcRaw == MusicSource.appleMusic.rawValue {
                         self.settings.activeMusicSource = .appleMusic
                         self.externalPlayerBridge.searchInTargetApp(queryStr)
+                    } else if srcRaw == MusicSource.tidal.rawValue {
+                        self.settings.activeMusicSource = .tidal
+                        self.externalPlayerBridge.searchInTargetApp(queryStr, for: .tidal)
                     } else if srcRaw == MusicSource.localFiles.rawValue {
                         self.settings.activeMusicSource = .localFiles
                         self.localPlayerService.searchQuery = ev.title
@@ -1818,6 +1827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuSourceYouTubeMusic() { settings.activeMusicSource = .youtubeMusic }
     @objc func menuSourceSpotify() { settings.activeMusicSource = .spotify }
     @objc func menuSourceAppleMusic() { settings.activeMusicSource = .appleMusic }
+    @objc func menuSourceTidal() { settings.activeMusicSource = .tidal }
     @objc func menuSourceLocalFiles() { settings.activeMusicSource = .localFiles }
     @objc func menuShowMainWindow() { expandFromMiniPlayer() }
     @objc func menuOpenPermissions() { openPermissions() }
@@ -1942,14 +1952,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var recentURLCommandTimestamps: [TimeInterval] = []
+
+    private func allowURLCommand() -> Bool {
+        let now = Date().timeIntervalSinceReferenceDate
+        recentURLCommandTimestamps.removeAll { now - $0 > 2.0 }
+        guard recentURLCommandTimestamps.count < 12 else { return false }
+        recentURLCommandTimestamps.append(now)
+        return true
+    }
+
+    private func isValidSpotifyTrackURI(_ raw: String) -> Bool {
+        guard raw.hasPrefix("spotify:track:") else { return false }
+        let trackID = raw.dropFirst("spotify:track:".count)
+        return !trackID.isEmpty && trackID.count <= 64 && trackID.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     private func handleURLCommand(_ command: AuralisURLCommand) {
+        guard allowURLCommand() else { return }
         switch command {
         case .play: playbackRouter.play()
         case .pause: playbackRouter.pause()
         case .playPause: playbackRouter.playPause()
         case .next: playbackRouter.nextTrack()
         case .previous: playbackRouter.previousTrack()
-        case .volume(let v): playbackRouter.setVolume(v)
+        case .volume(let v):
+            guard v.isFinite else { return }
+            playbackRouter.setVolume(min(max(v, 0), 100))
         case .source(let src): settings.activeMusicSource = src
         case .mood(let name): _ = moodModeService.apply(query: name)
         case .ambient(let scene):

@@ -32,5 +32,10 @@ cask "auralis" do
     Auralis is currently ad-hoc signed (without an Apple Developer ID notarization).
     On first launch, Auralis will show a Permissions screen to guide you through granting
     macOS System Audio Recording access for the 64-bit PEQ & Spatial Audio DSP engine.
+
+    Optional (for TIDAL Desktop song title, artwork & transport controls):
+      brew tap ungive/media-control && brew trust ungive/media-control && brew install media-control
+    Turn off Exclusive Mode in TIDAL settings for 64-bit DSP, and optionally grant
+    Accessibility inside the TIDAL helper popover for seamless background switching.
   EOS
 end

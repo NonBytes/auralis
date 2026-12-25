@@ -112,7 +112,9 @@ final class UpdateCheckService: ObservableObject {
 
                 let decoded = try Self.jsonDecoder.decode(GitHubReleaseDTO.self, from: data)
                 let releaseVer = Self.normalizeVersion(decoded.tag_name)
-                let fallbackURL = URL(string: decoded.html_url) ?? URL(string: "https://github.com/\(repo)/releases")!
+                let safeFallback = URL(string: "https://github.com/\(repo)/releases")!
+                let htmlCandidate = URL(string: decoded.html_url)
+                let fallbackURL = (htmlCandidate.map { Self.isSafeGitHubURL($0) } == true) ? htmlCandidate! : safeFallback
                 let downloadURL = Self.pickBestAssetURL(from: decoded.assets) ?? fallbackURL
 
                 let pubDate = decoded.published_at.flatMap { Self.isoFormatter.date(from: $0) }
@@ -202,6 +204,12 @@ final class UpdateCheckService: ObservableObject {
         return false
     }
 
+    nonisolated static func isSafeGitHubURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        return host == "github.com" || host == "objects.githubusercontent.com" || host.hasSuffix(".githubusercontent.com")
+    }
+
     private static func pickBestAssetURL(from assets: [GitHubAssetDTO]) -> URL? {
         #if arch(arm64)
         let archHints = ["arm64", "apple-silicon", "universal"]
@@ -209,19 +217,19 @@ final class UpdateCheckService: ObservableObject {
         let archHints = ["x86_64", "intel", "universal"]
         #endif
 
-        // Prefer matching-architecture .dmg or .zip
+        // Prefer matching-architecture .dmg or .zip from verified GitHub HTTPS hosts
         for hint in archHints {
             if let match = assets.first(where: {
                 let name = $0.name.lowercased()
                 return name.contains(hint) && (name.hasSuffix(".dmg") || name.hasSuffix(".zip"))
-            }), let url = URL(string: match.browser_download_url) {
+            }), let url = URL(string: match.browser_download_url), isSafeGitHubURL(url) {
                 return url
             }
         }
         if let anyArchive = assets.first(where: {
             let name = $0.name.lowercased()
             return name.hasSuffix(".dmg") || name.hasSuffix(".zip")
-        }), let url = URL(string: anyArchive.browser_download_url) {
+        }), let url = URL(string: anyArchive.browser_download_url), isSafeGitHubURL(url) {
             return url
         }
         return nil

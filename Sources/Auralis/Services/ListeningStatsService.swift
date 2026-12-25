@@ -160,9 +160,10 @@ final class ListeningStatsService: ObservableObject {
 
     // MARK: - Aggregations & Single-Pass Cached Dashboard Snapshot
 
-    func dashboardSnapshot(for period: StatsPeriod) -> StatsDashboardSnapshot {
+    func dashboardSnapshot(for period: StatsPeriod, source: MusicSource? = nil) -> StatsDashboardSnapshot {
         let today = Calendar.current.startOfDay(for: Date())
-        if let cached = snapshotCache[period],
+        if source == nil,
+           let cached = snapshotCache[period],
            cached.revision == eventsRevision,
            cached.day == today {
             return cached.snapshot
@@ -170,7 +171,7 @@ final class ListeningStatsService: ObservableObject {
 
         let cal = Calendar.current
         let now = Date()
-        let filtered = filteredEvents(for: period)
+        let filtered = filteredEvents(for: period, source: source)
 
         var totalSecs: Double = 0
         var uniqueArtistsSet = Set<String>()
@@ -241,6 +242,7 @@ final class ListeningStatsService: ObservableObject {
         let timeOfDay = timeOfDayBreakdown(from: hourly)
         let activity = buildActivitySeries(from: filtered, period: period, now: now)
 
+        let recentPool = source.map { src in events.filter { $0.source == src.rawValue } } ?? events
         let snap = StatsDashboardSnapshot(
             playCount: filtered.count,
             totalSeconds: totalSecs,
@@ -252,15 +254,21 @@ final class ListeningStatsService: ObservableObject {
             artistSlices: artistSlices,
             topTracks: topTracks,
             topArtists: topArtists,
-            recent: Array(events.prefix(25))
+            recent: Array(recentPool.prefix(25))
         )
-        snapshotCache[period] = (revision: eventsRevision, day: today, snapshot: snap)
+        if source == nil {
+            snapshotCache[period] = (revision: eventsRevision, day: today, snapshot: snap)
+        }
         return snap
     }
 
-    func filteredEvents(for period: StatsPeriod) -> [ListeningPlayEvent] {
-        guard let start = period.startDate else { return events }
-        return events.filter { $0.playedAt >= start }
+    func filteredEvents(for period: StatsPeriod, source: MusicSource? = nil) -> [ListeningPlayEvent] {
+        let start = period.startDate
+        return events.filter { ev in
+            if let start, ev.playedAt < start { return false }
+            if let source, ev.source != source.rawValue { return false }
+            return true
+        }
     }
 
     func totalListeningSeconds(for period: StatsPeriod) -> Double {

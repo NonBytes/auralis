@@ -492,8 +492,11 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertFalse(MusicSource.localFiles.isExternalApp)
         XCTAssertTrue(MusicSource.spotify.isExternalApp)
         XCTAssertTrue(MusicSource.appleMusic.isExternalApp)
+        XCTAssertTrue(MusicSource.tidal.isExternalApp)
+        XCTAssertEqual(MusicSource.tidal.externalBundleID, "com.tidal.desktop")
         XCTAssertEqual(MusicSource.spotify.shortcutHint, "⌥⌘2")
-        XCTAssertEqual(MusicSource.localFiles.shortcutHint, "⌥⌘4")
+        XCTAssertEqual(MusicSource.tidal.shortcutHint, "⌥⌘4")
+        XCTAssertEqual(MusicSource.localFiles.shortcutHint, "⌥⌘5")
 
         let hiRes = LocalAudioTrack(filePath: "/tmp/test.flac", title: "Test", artist: "Artist", album: "Alb", duration: 245, sampleRate: 96_000, bitDepth: 24, channels: 2, codecLabel: "FLAC", fileSizeBytes: 28_730_982)
         XCTAssertTrue(hiRes.isHiRes)
@@ -506,5 +509,210 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertFalse(cdTrack.isHiRes)
         XCTAssertEqual(cdTrack.formatBadge, "ALAC · 16-bit · 44.1 kHz")
         XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://source/local")!), .source(.localFiles))
+    }
+
+    func testLocalAPISecurityValidators() {
+        let token = String(repeating: "a1b2c3d4", count: 8)
+
+        // Valid request parsing
+        let rawOK = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:26538\r\nAuthorization: Bearer \(token)\r\n\r\n"
+        guard case .success(let req) = LocalAPISecurity.parseRequest(rawOK) else {
+            return XCTFail("Expected valid HTTP request")
+        }
+        XCTAssertEqual(req.method, "GET")
+        XCTAssertEqual(req.target, "/api/status")
+        XCTAssertNil(LocalAPISecurity.validateOriginAndHost(headers: req.headers, port: 26538))
+        XCTAssertTrue(LocalAPISecurity.isAuthorized(headers: req.headers, expectedToken: token))
+
+        // X-Auralis-Token header support & wrong token rejection
+        XCTAssertTrue(LocalAPISecurity.isAuthorized(headers: ["x-auralis-token": token], expectedToken: token))
+        XCTAssertFalse(LocalAPISecurity.isAuthorized(headers: ["authorization": "Bearer wrong"], expectedToken: token))
+        XCTAssertFalse(LocalAPISecurity.isAuthorized(headers: [:], expectedToken: token))
+        XCTAssertFalse(LocalAPISecurity.isAuthorized(headers: ["authorization": "Bearer "], expectedToken: ""))
+
+        // Constant-time comparison
+        XCTAssertTrue(LocalAPISecurity.constantTimeEquals(token, token))
+        XCTAssertFalse(LocalAPISecurity.constantTimeEquals(token, token + "0"))
+        XCTAssertFalse(LocalAPISecurity.constantTimeEquals("abc", "abd"))
+
+        // DNS rebinding Host header blocking
+        XCTAssertEqual(LocalAPISecurity.validateOriginAndHost(headers: ["host": "evil.example:26538"], port: 26538)?.0, 403)
+        XCTAssertEqual(LocalAPISecurity.validateOriginAndHost(headers: ["host": "127.0.0.1:9999"], port: 26538)?.0, 403)
+        XCTAssertEqual(LocalAPISecurity.validateOriginAndHost(headers: [:], port: 26538)?.0, 403)
+        XCTAssertNil(LocalAPISecurity.validateOriginAndHost(headers: ["host": "localhost:26538"], port: 26538))
+        XCTAssertNil(LocalAPISecurity.validateOriginAndHost(headers: ["host": "[::1]:26538"], port: 26538))
+
+        // Browser CSRF / cross-site fetch blocking
+        XCTAssertEqual(LocalAPISecurity.validateOriginAndHost(headers: ["host": "127.0.0.1:26538", "origin": "https://evil.example"], port: 26538)?.0, 403)
+        XCTAssertEqual(LocalAPISecurity.validateOriginAndHost(headers: ["host": "127.0.0.1:26538", "sec-fetch-site": "cross-site"], port: 26538)?.0, 403)
+        XCTAssertNil(LocalAPISecurity.validateOriginAndHost(headers: ["host": "127.0.0.1:26538", "sec-fetch-site": "none"], port: 26538))
+
+        // Duplicate security header smuggling & invalid target paths
+        let dupHost = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:26538\r\nHost: evil.com\r\n\r\n"
+        if case .failure(let err) = LocalAPISecurity.parseRequest(dupHost) {
+            XCTAssertEqual(err.statusCode, 400)
+        } else {
+            XCTFail("Duplicate Host should be rejected")
+        }
+
+        let proxyURI = "GET http://evil.com/ HTTP/1.1\r\nHost: 127.0.0.1:26538\r\n\r\n"
+        if case .failure(let err) = LocalAPISecurity.parseRequest(proxyURI) {
+            XCTAssertEqual(err.statusCode, 400)
+        } else {
+            XCTFail("Proxy-form URI should be rejected")
+        }
+
+        let longURI = "GET /" + String(repeating: "a", count: LocalAPISecurity.maxURILength + 10) + " HTTP/1.1\r\nHost: 127.0.0.1:26538\r\n\r\n"
+        if case .failure(let err) = LocalAPISecurity.parseRequest(longURI) {
+            XCTAssertEqual(err.statusCode, 414)
+        } else {
+            XCTFail("Overlong URI should return 414")
+        }
+
+        let tokenGen = AppSettings.generateLocalAPIToken()
+        XCTAssertEqual(tokenGen.count, 64)
+        XCTAssertNotEqual(tokenGen, AppSettings.generateLocalAPIToken())
+    }
+
+    func testTidalMediaBridgeParsersAndURLScheme() {
+        XCTAssertEqual(AuralisURLParser.parse(URL(string: "auralis://source/tidal")!), .source(.tidal))
+
+        // Valid TIDAL JSON payload
+        let tidalJSON = """
+        {"bundleIdentifier":"com.tidal.desktop","title":"Nights","artist":"Frank Ocean","album":"Blonde","duration":307.5,"elapsedTime":42.2,"playing":true}
+        """
+        let snap = TidalMediaBridge.parseMediaControlJSON(tidalJSON, persistArtwork: false)
+        XCTAssertEqual(snap?.title, "Nights")
+        XCTAssertEqual(snap?.artist, "Frank Ocean")
+        XCTAssertEqual(snap?.album, "Blonde")
+        XCTAssertEqual(snap?.duration, 307.5)
+        XCTAssertEqual(snap?.elapsedTime, 42.2)
+        XCTAssertEqual(snap?.isPlaying, true)
+
+        // Rejects non-TIDAL bundle ID so Spotify/YT Music never bleed into TIDAL deck
+        let spotifyJSON = """
+        {"bundleIdentifier":"com.spotify.client","title":"Other","artist":"Band","playing":true}
+        """
+        XCTAssertNil(TidalMediaBridge.parseMediaControlJSON(spotifyJSON, persistArtwork: false))
+
+        // nowplaying-cli parser
+        let cliOut = "Midnight City\nM83\nHurry Up, We're Dreaming\n243.0\n15.5\n1\n"
+        let cliSnap = TidalMediaBridge.parseNowPlayingCLI(cliOut)
+        XCTAssertEqual(cliSnap?.title, "Midnight City")
+        XCTAssertEqual(cliSnap?.artist, "M83")
+        XCTAssertEqual(cliSnap?.isPlaying, true)
+        XCTAssertEqual(cliSnap?.duration, 243.0)
+
+        // media-control stream envelope + partial diff merging
+        let streamFull = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.tidal.desktop","title":"Time","artist":"Hans Zimmer","album":"Inception","duration":275.0,"elapsedTime":10.0,"playing":true}}"#
+        let fullSnap = TidalMediaBridge.parseStreamLineJSON(streamFull, persistArtwork: false)
+        XCTAssertEqual(fullSnap?.title, "Time")
+        XCTAssertEqual(fullSnap?.isPlaying, true)
+
+        let streamDiff = #"{"type":"data","diff":true,"payload":{"elapsedTime":88.5,"playing":false}}"#
+        let merged = TidalMediaBridge.parseStreamLineJSON(streamDiff, previous: fullSnap, persistArtwork: false)
+        XCTAssertEqual(merged?.title, "Time")
+        XCTAssertEqual(merged?.artist, "Hans Zimmer")
+        XCTAssertEqual(merged?.elapsedTime, 88.5)
+        XCTAssertEqual(merged?.isPlaying, false)
+
+        // Detects when another app took over MediaRemote so TIDAL triggers a targeted paused-state poll
+        let otherStream = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.apple.Music","title":"Other","playing":true}}"#
+        XCTAssertTrue(TidalMediaBridge.isNonTidalStreamLine(otherStream))
+        XCTAssertFalse(TidalMediaBridge.isNonTidalStreamLine(streamFull))
+        XCTAssertFalse(TidalMediaBridge.isNonTidalStreamLine(streamDiff))
+
+        let nonTidalStream = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.apple.Music","title":"Wrong","playing":true}}"#
+        XCTAssertNil(TidalMediaBridge.parseStreamLineJSON(nonTidalStream, previous: fullSnap, persistArtwork: false))
+
+        // Array payload from `media-control get --bundle-id=com.tidal.desktop` + live timestamp elapsed calculation
+        let refNow = ISO8601DateFormatter().date(from: "2026-12-25T10:13:17Z")!
+        let arrayJSON = #"[{"bundleIdentifier":"com.tidal.desktop","title":"EASY","artist":"LE SSERAFIM","album":"EASY","duration":164.5,"elapsedTime":0,"playbackRate":1,"timestamp":"2026-12-25T10:12:47Z","playing":true}]"#
+        let arrSnap = TidalMediaBridge.parseMediaControlJSON(arrayJSON, persistArtwork: false, now: refNow)
+        XCTAssertEqual(arrSnap?.title, "EASY")
+        XCTAssertEqual(arrSnap?.elapsedTime ?? -1, 30.0, accuracy: 0.1)
+
+        // Active client guard prevents pausing YouTube Music / Spotify / Apple Music / Local when TIDAL isn't active
+        XCTAssertTrue(TidalMediaBridge.isActiveMediaRemoteClientTidal(#"{"bundleIdentifier":"com.tidal.desktop","playing":true}"#))
+        XCTAssertFalse(TidalMediaBridge.isActiveMediaRemoteClientTidal(#"{"bundleIdentifier":"com.nonbytes.auralis","playing":true}"#))
+        XCTAssertFalse(TidalMediaBridge.isActiveMediaRemoteClientTidal(#"{"bundleIdentifier":"com.spotify.client","playing":true}"#))
+        XCTAssertFalse(TidalMediaBridge.isActiveMediaRemoteClientTidal(#"{"bundleIdentifier":"com.apple.Music","playing":true}"#))
+
+        // Universal TIDAL search URL helper
+        XCTAssertEqual(
+            ExternalPlayerBridge.tidalSearchURL(query: "LE SSERAFIM HOT")?.absoluteString,
+            "https://listen.tidal.com/search?q=LE%20SSERAFIM%20HOT"
+        )
+        XCTAssertNil(ExternalPlayerBridge.tidalSearchURL(query: "   "))
+    }
+
+    func testUpdateCheckURLAllowList() {
+        XCTAssertTrue(UpdateCheckService.isSafeGitHubURL(URL(string: "https://github.com/NonBytes/auralis/releases/tag/v1.7.0")!))
+        XCTAssertTrue(UpdateCheckService.isSafeGitHubURL(URL(string: "https://objects.githubusercontent.com/github-production-release-asset/test.zip")!))
+        XCTAssertFalse(UpdateCheckService.isSafeGitHubURL(URL(string: "http://github.com/NonBytes/auralis/releases")!))
+        XCTAssertFalse(UpdateCheckService.isSafeGitHubURL(URL(string: "https://evil.example/github.com/app.dmg")!))
+        XCTAssertFalse(UpdateCheckService.isSafeGitHubURL(URL(string: "file:///Applications/Evil.app")!))
+
+        // Smart local autoplay matching (exact title+artist -> exact title -> partial)
+        let library = [
+            LocalAudioTrack(filePath: "/a.flac", title: "HOT (Remix)", artist: "Other", album: "", duration: 180, sampleRate: 44_100, bitDepth: 16, channels: 2, codecLabel: "FLAC"),
+            LocalAudioTrack(filePath: "/b.flac", title: "HOT", artist: "LE SSERAFIM", album: "HOT", duration: 144, sampleRate: 96_000, bitDepth: 24, channels: 2, codecLabel: "FLAC")
+        ]
+        XCTAssertEqual(LocalLosslessPlayerService.findBestMatchIndex(in: library, title: "hot", artist: "LE SSERAFIM"), 1)
+        XCTAssertEqual(LocalLosslessPlayerService.findBestMatchIndex(in: library, title: "HOT", artist: ""), 1)
+        XCTAssertNil(LocalLosslessPlayerService.findBestMatchIndex(in: library, title: "Nonexistent", artist: "Nobody"))
+    }
+
+    @MainActor
+    func testVisibleMusicSourcesInvariant() {
+        let s = AppSettings()
+        let prevHidden = s.hiddenMusicSources
+        let prevActive = s.activeMusicSource
+        defer {
+            s.hiddenMusicSources = prevHidden
+            s.activeMusicSource = prevActive
+        }
+
+        s.hiddenMusicSources = []
+        XCTAssertEqual(s.orderedVisibleSources.count, MusicSource.allCases.count)
+
+        s.setSourceVisible(.tidal, false)
+        XCTAssertFalse(s.isSourceVisible(.tidal))
+        XCTAssertEqual(s.orderedVisibleSources.count, MusicSource.allCases.count - 1)
+
+        // Hide all but one -> cannot hide the last remaining tab
+        for src in MusicSource.allCases where src != .spotify {
+            s.setSourceVisible(src, false)
+        }
+        XCTAssertEqual(s.orderedVisibleSources, [.spotify])
+        s.setSourceVisible(.spotify, false)
+        XCTAssertEqual(s.orderedVisibleSources, [.spotify])
+    }
+
+    func testLyricsTranslationHelpers() {
+        XCTAssertEqual(LyricsService.detectSourceLanguage(for: "사랑해요"), "ko")
+        XCTAssertEqual(LyricsService.detectSourceLanguage(for: "愛している"), "ja")
+        XCTAssertEqual(LyricsService.detectSourceLanguage(for: "สวัสดีครับ"), "th")
+        XCTAssertEqual(LyricsService.detectSourceLanguage(for: "I love the night sky"), "en")
+
+        let chunks = LyricsService.buildMyMemoryChunks(from: [
+            "Hello world",
+            "♪",
+            String(repeating: "가", count: 100), // 300 UTF-8 bytes
+            String(repeating: "나", count: 100)  // 300 UTF-8 bytes -> must split
+        ], maxBytes: 380, maxLines: 8)
+        XCTAssertEqual(chunks.count, 2)
+        XCTAssertEqual(chunks[0].count, 2)
+
+        let okJSON = Data(#"{"responseData":{"translatedText":"สวัสดี"},"quotaFinished":false,"responseStatus":200}"#.utf8)
+        let ok = LyricsService.parseMyMemoryResponse(okJSON)
+        XCTAssertEqual(ok.text, "สวัสดี")
+        XCTAssertFalse(ok.quotaFinished)
+        XCTAssertEqual(ok.status, 200)
+
+        let quotaJSON = Data(#"{"responseData":{"translatedText":""},"quotaFinished":true,"responseStatus":429}"#.utf8)
+        let quota = LyricsService.parseMyMemoryResponse(quotaJSON)
+        XCTAssertTrue(quota.quotaFinished)
+        XCTAssertEqual(quota.status, 429)
     }
 }

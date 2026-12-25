@@ -45,6 +45,7 @@ final class AppSettings: ObservableObject {
     private enum Keys {
         static let appTheme = "appTheme"
         static let activeMusicSource = "activeMusicSource"
+        static let hiddenMusicSources = "hiddenMusicSources"
         static let dspAudioScope = "dspAudioScope"
         static let customAudioApps = "customAudioApps"
         static let excludedSystemAudioApps = "excludedSystemAudioApps"
@@ -94,6 +95,7 @@ final class AppSettings: ObservableObject {
         static let smoothFadeEnabled = "smoothFadeEnabled"
         static let localAPIEnabled = "localAPIEnabled"
         static let localAPIPort = "localAPIPort"
+        static let localAPIToken = "localAPIToken"
         static let perDeviceVolumeEnabled = "perDeviceVolumeEnabled"
         static let savedDeviceVolumes = "savedDeviceVolumes"
         static let skipSilenceEnabled = "skipSilenceEnabled"
@@ -141,6 +143,29 @@ final class AppSettings: ObservableObject {
 
     @Published var appTheme: AppTheme { didSet { defaults.set(appTheme.rawValue, forKey: Keys.appTheme) } }
     @Published var activeMusicSource: MusicSource { didSet { defaults.set(activeMusicSource.rawValue, forKey: Keys.activeMusicSource) } }
+    @Published var hiddenMusicSources: Set<String> { didSet { defaults.set(Array(hiddenMusicSources).sorted(), forKey: Keys.hiddenMusicSources) } }
+
+    var orderedVisibleSources: [MusicSource] {
+        let visible = MusicSource.allCases.filter { !hiddenMusicSources.contains($0.rawValue) }
+        return visible.isEmpty ? [.youtubeMusic] : visible
+    }
+
+    func isSourceVisible(_ source: MusicSource) -> Bool {
+        !hiddenMusicSources.contains(source.rawValue)
+    }
+
+    /// Shows or hides a Music Hub tab in the top toolbar (always keeps at least 1 tab visible).
+    func setSourceVisible(_ source: MusicSource, _ visible: Bool) {
+        if visible {
+            hiddenMusicSources.remove(source.rawValue)
+        } else {
+            guard orderedVisibleSources.count > 1 else { return }
+            hiddenMusicSources.insert(source.rawValue)
+            if activeMusicSource == source, let fallback = orderedVisibleSources.first {
+                activeMusicSource = fallback
+            }
+        }
+    }
     @Published var dspAudioScope: DSPAudioScope { didSet { defaults.set(dspAudioScope.rawValue, forKey: Keys.dspAudioScope) } }
     @Published var customAudioApps: [CustomAudioApp] { didSet { saveCustomAudioApps() } }
     @Published var excludedSystemAudioApps: [CustomAudioApp] { didSet { saveExcludedSystemAudioApps() } }
@@ -194,8 +219,52 @@ final class AppSettings: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.cloudSyncFolderBookmark) }
     }
     @Published var smoothFadeEnabled: Bool { didSet { defaults.set(smoothFadeEnabled, forKey: Keys.smoothFadeEnabled) } }
-    @Published var localAPIEnabled: Bool { didSet { defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled) } }
+    private var isBootstrappingSecrets: Bool = true
+    private var localAPITokenLoaded: Bool = false
+    private var listenBrainzTokenLoaded: Bool = false
+    private var lastFmSecretsLoaded: Bool = false
+
+    @Published var localAPIEnabled: Bool {
+        didSet {
+            defaults.set(localAPIEnabled, forKey: Keys.localAPIEnabled)
+            if localAPIEnabled && !isBootstrappingSecrets { ensureLocalAPITokenLoaded() }
+        }
+    }
     @Published var localAPIPort: Int { didSet { defaults.set(localAPIPort, forKey: Keys.localAPIPort) } }
+    @Published var localAPIToken: String {
+        didSet {
+            guard !isBootstrappingSecrets, localAPITokenLoaded else { return }
+            KeychainStore.write(localAPIToken, account: Keys.localAPIToken)
+        }
+    }
+
+    func ensureLocalAPITokenLoaded() {
+        guard !localAPITokenLoaded else { return }
+        localAPITokenLoaded = true
+        let migrated = KeychainStore.loadOrMigrate(account: Keys.localAPIToken, defaults: defaults, key: Keys.localAPIToken)
+        if migrated.count >= 32 {
+            localAPIToken = migrated
+        } else {
+            let fresh = Self.generateLocalAPIToken()
+            localAPIToken = fresh
+        }
+    }
+
+    /// Generates a 256-bit cryptographically random hex token for Localhost API authentication.
+    /// Never exported in backups or Cloud Sync snapshots.
+    nonisolated static func generateLocalAPIToken() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status == errSecSuccess {
+            return bytes.map { String(format: "%02x", $0) }.joined()
+        }
+        return (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    func regenerateLocalAPIToken() {
+        localAPITokenLoaded = true
+        localAPIToken = Self.generateLocalAPIToken()
+    }
     @Published var perDeviceVolumeEnabled: Bool { didSet { defaults.set(perDeviceVolumeEnabled, forKey: Keys.perDeviceVolumeEnabled) } }
     @Published var savedDeviceVolumes: [String: Double] { didSet { saveDeviceVolumes() } }
     @Published var skipSilenceEnabled: Bool { didSet { defaults.set(skipSilenceEnabled, forKey: Keys.skipSilenceEnabled) } }
@@ -223,13 +292,60 @@ final class AppSettings: ObservableObject {
     @Published var focusAmbientSceneID: String { didSet { defaults.set(focusAmbientSceneID, forKey: Keys.focusAmbientSceneID) } }
     @Published var focusWarmEQEnabled: Bool { didSet { defaults.set(focusWarmEQEnabled, forKey: Keys.focusWarmEQEnabled) } }
 
-    // Scrobbling (ListenBrainz & Last.fm)
-    @Published var listenBrainzEnabled: Bool { didSet { defaults.set(listenBrainzEnabled, forKey: Keys.listenBrainzEnabled) } }
-    @Published var listenBrainzToken: String { didSet { defaults.set(listenBrainzToken, forKey: Keys.listenBrainzToken) } }
-    @Published var lastFmEnabled: Bool { didSet { defaults.set(lastFmEnabled, forKey: Keys.lastFmEnabled) } }
+    // Scrobbling (ListenBrainz & Last.fm) — tokens are lazy-loaded from Keychain only when enabled.
+    @Published var listenBrainzEnabled: Bool {
+        didSet {
+            defaults.set(listenBrainzEnabled, forKey: Keys.listenBrainzEnabled)
+            if listenBrainzEnabled && !isBootstrappingSecrets { ensureListenBrainzTokenLoaded() }
+        }
+    }
+    @Published var listenBrainzToken: String {
+        didSet {
+            guard !isBootstrappingSecrets else { return }
+            listenBrainzTokenLoaded = true
+            KeychainStore.write(listenBrainzToken, account: Keys.listenBrainzToken)
+        }
+    }
+    @Published var lastFmEnabled: Bool {
+        didSet {
+            defaults.set(lastFmEnabled, forKey: Keys.lastFmEnabled)
+            if lastFmEnabled && !isBootstrappingSecrets { ensureLastFmSecretsLoaded() }
+        }
+    }
     @Published var lastFmApiKey: String { didSet { defaults.set(lastFmApiKey, forKey: Keys.lastFmApiKey) } }
-    @Published var lastFmApiSecret: String { didSet { defaults.set(lastFmApiSecret, forKey: Keys.lastFmApiSecret) } }
-    @Published var lastFmSessionKey: String { didSet { defaults.set(lastFmSessionKey, forKey: Keys.lastFmSessionKey) } }
+    @Published var lastFmApiSecret: String {
+        didSet {
+            guard !isBootstrappingSecrets else { return }
+            lastFmSecretsLoaded = true
+            KeychainStore.write(lastFmApiSecret, account: Keys.lastFmApiSecret)
+        }
+    }
+    @Published var lastFmSessionKey: String {
+        didSet {
+            guard !isBootstrappingSecrets else { return }
+            lastFmSecretsLoaded = true
+            KeychainStore.write(lastFmSessionKey, account: Keys.lastFmSessionKey)
+        }
+    }
+
+    func ensureListenBrainzTokenLoaded() {
+        guard !listenBrainzTokenLoaded else { return }
+        listenBrainzTokenLoaded = true
+        let wasBoot = isBootstrappingSecrets
+        isBootstrappingSecrets = true
+        listenBrainzToken = KeychainStore.loadOrMigrate(account: Keys.listenBrainzToken, defaults: defaults, key: Keys.listenBrainzToken)
+        isBootstrappingSecrets = wasBoot
+    }
+
+    func ensureLastFmSecretsLoaded() {
+        guard !lastFmSecretsLoaded else { return }
+        lastFmSecretsLoaded = true
+        let wasBoot = isBootstrappingSecrets
+        isBootstrappingSecrets = true
+        lastFmApiSecret = KeychainStore.loadOrMigrate(account: Keys.lastFmApiSecret, defaults: defaults, key: Keys.lastFmApiSecret)
+        lastFmSessionKey = KeychainStore.loadOrMigrate(account: Keys.lastFmSessionKey, defaults: defaults, key: Keys.lastFmSessionKey)
+        isBootstrappingSecrets = wasBoot
+    }
 
     // Discord RPC
     @Published var discordRPCEnabled: Bool { didSet { defaults.set(discordRPCEnabled, forKey: Keys.discordRPCEnabled) } }
@@ -356,11 +472,8 @@ final class AppSettings: ObservableObject {
             Keys.desktopLyricsFontSize: 18.0,
             Keys.desktopLyricsOpacity: 0.62,
             Keys.listenBrainzEnabled: false,
-            Keys.listenBrainzToken: "",
             Keys.lastFmEnabled: false,
             Keys.lastFmApiKey: "",
-            Keys.lastFmApiSecret: "",
-            Keys.lastFmSessionKey: "",
             Keys.discordRPCEnabled: false,
             Keys.discordClientID: "463151177836658699",
             Keys.audioCapturePermissionFingerprint: "",
@@ -371,6 +484,12 @@ final class AppSettings: ObservableObject {
         self.appTheme = AppTheme(rawValue: themeRaw) ?? .system
         let srcRaw = defaults.string(forKey: Keys.activeMusicSource) ?? MusicSource.youtubeMusic.rawValue
         self.activeMusicSource = MusicSource(rawValue: srcRaw) ?? .youtubeMusic
+        let hiddenRaw = defaults.stringArray(forKey: Keys.hiddenMusicSources) ?? []
+        var hiddenSet = Set(hiddenRaw.filter { MusicSource(rawValue: $0) != nil })
+        if hiddenSet.count >= MusicSource.allCases.count {
+            hiddenSet.remove(MusicSource.youtubeMusic.rawValue)
+        }
+        self.hiddenMusicSources = hiddenSet
         let scopeRaw = defaults.string(forKey: Keys.dspAudioScope) ?? DSPAudioScope.selectedApps.rawValue
         self.dspAudioScope = DSPAudioScope(rawValue: scopeRaw) ?? .selectedApps
         if let customData = defaults.data(forKey: Keys.customAudioApps),
@@ -439,6 +558,7 @@ final class AppSettings: ObservableObject {
         self.localAPIEnabled = defaults.bool(forKey: Keys.localAPIEnabled)
         let p = defaults.integer(forKey: Keys.localAPIPort)
         self.localAPIPort = (p >= 1024 && p <= 65535) ? p : 26538
+        self.localAPIToken = ""
         self.perDeviceVolumeEnabled = defaults.bool(forKey: Keys.perDeviceVolumeEnabled)
         if let volData = defaults.data(forKey: Keys.savedDeviceVolumes),
            let decodedVols = try? jsonDecoder.decode([String: Double].self, from: volData) {
@@ -479,11 +599,11 @@ final class AppSettings: ObservableObject {
         self.focusAmbientSceneID = defaults.string(forKey: Keys.focusAmbientSceneID) ?? "focus-rain"
         self.focusWarmEQEnabled = defaults.bool(forKey: Keys.focusWarmEQEnabled)
         self.listenBrainzEnabled = defaults.bool(forKey: Keys.listenBrainzEnabled)
-        self.listenBrainzToken = defaults.string(forKey: Keys.listenBrainzToken) ?? ""
+        self.listenBrainzToken = ""
         self.lastFmEnabled = defaults.bool(forKey: Keys.lastFmEnabled)
         self.lastFmApiKey = defaults.string(forKey: Keys.lastFmApiKey) ?? ""
-        self.lastFmApiSecret = defaults.string(forKey: Keys.lastFmApiSecret) ?? ""
-        self.lastFmSessionKey = defaults.string(forKey: Keys.lastFmSessionKey) ?? ""
+        self.lastFmApiSecret = ""
+        self.lastFmSessionKey = ""
         self.discordRPCEnabled = defaults.bool(forKey: Keys.discordRPCEnabled)
         let storedClientID = defaults.string(forKey: Keys.discordClientID) ?? "463151177836658699"
         if storedClientID == "1177081016455200848" || storedClientID == "886578863147192350" || storedClientID.isEmpty {
@@ -494,6 +614,10 @@ final class AppSettings: ObservableObject {
         }
         self.audioCapturePermissionFingerprint = defaults.string(forKey: Keys.audioCapturePermissionFingerprint) ?? ""
         self.autoCheckUpdates = defaults.bool(forKey: Keys.autoCheckUpdates)
+        self.isBootstrappingSecrets = false
+        if self.localAPIEnabled { ensureLocalAPITokenLoaded() }
+        if self.listenBrainzEnabled { ensureListenBrainzTokenLoaded() }
+        if self.lastFmEnabled { ensureLastFmSecretsLoaded() }
     }
 
     func resetSpatialTuning() {

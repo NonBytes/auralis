@@ -112,6 +112,18 @@ final class MediaKeyService {
     private func updateNowPlayingInfo() {
         let infoCenter = MPNowPlayingInfoCenter.default()
 
+        // External desktop apps (Spotify, Apple Music, TIDAL) publish their own native
+        // Now Playing info to macOS Control Center / MediaRemote. Publishing from Auralis
+        // while an external app is active hijacks MediaRemote's active client to Auralis
+        // and breaks `media-control` targeting and hardware media keys.
+        if let router = router, router.activeSource.isExternalApp {
+            if infoCenter.nowPlayingInfo != nil || infoCenter.playbackState != .stopped {
+                infoCenter.playbackState = .stopped
+                infoCenter.nowPlayingInfo = nil
+            }
+            return
+        }
+
         guard playbackState.hasTrack else {
             infoCenter.playbackState = .stopped
             infoCenter.nowPlayingInfo = nil

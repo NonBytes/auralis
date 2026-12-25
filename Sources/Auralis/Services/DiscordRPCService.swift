@@ -207,6 +207,17 @@ final class DiscordRPCService: ObservableObject {
                     "url": "https://open.spotify.com/track/\(trackCode)"
                 ]
             ]
+        } else if settings.activeMusicSource == .tidal,
+                  let tidalURL = ExternalPlayerBridge.tidalSearchURL(
+                    query: PlaybackRouter.crossAppSearchQuery(title: playbackState.title, artist: playbackState.artist)
+                  )?.absoluteString,
+                  tidalURL.count <= 512 {
+            activity["buttons"] = [
+                [
+                    "label": "Listen on TIDAL",
+                    "url": tidalURL
+                ]
+            ]
         }
 
         worker.setActivity(activity) { [weak self] result in
@@ -387,8 +398,13 @@ private final class DiscordIPCWorker: @unchecked Sendable {
     }
 
     private func openDiscordSocket() -> Int32? {
+        let myUID = Darwin.getuid()
         for path in cachedCandidatePaths {
-            guard Darwin.access(path, F_OK) == 0 else { continue }
+            // Verify path is a real Unix domain socket owned by the current user (prevents symlink/hijack attacks in /tmp).
+            var st = stat()
+            guard Darwin.lstat(path, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFSOCK,
+                  st.st_uid == myUID else { continue }
             let sock = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
             guard sock >= 0 else { continue }
 

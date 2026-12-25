@@ -25,6 +25,9 @@ struct PreferencesView: View {
     @State private var selectedTab: SettingsTab = .general
     @State private var backupMessage: String? = nil
     @State private var copiedCurl: Bool = false
+    @State private var copiedToken: Bool = false
+    @State private var showAPIToken: Bool = false
+    @State private var regeneratedToken: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -239,6 +242,47 @@ struct PreferencesView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
+                YTMSectionLabel(text: "Music Hub Tabs (Show / Hide in Toolbar)")
+                YTMCard(padding: 12) {
+                    VStack(spacing: 8) {
+                        ForEach(Array(MusicSource.allCases.enumerated()), id: \.element.id) { idx, src in
+                            let visible = settings.isSourceVisible(src)
+                            let isLastVisible = visible && settings.orderedVisibleSources.count <= 1
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(src.accentColor.opacity(0.16))
+                                        .frame(width: 26, height: 26)
+                                    Image(systemName: src.iconName)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(src.accentColor)
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(src.displayName)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                    Text(isLastVisible ? "At least one tab must remain visible" : "Shortcut \(src.shortcutHint)")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { settings.isSourceVisible(src) },
+                                    set: { settings.setSourceVisible(src, $0) }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .disabled(isLastVisible)
+                            }
+                            if idx < MusicSource.allCases.count - 1 {
+                                rowDivider
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
                 YTMSectionLabel(text: "Local Remote API (Raycast / Shortcuts / Stream Deck)")
                 YTMCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -264,7 +308,7 @@ struct PreferencesView: View {
                                     icon: copiedCurl ? "checkmark" : "doc.on.doc",
                                     height: 22
                                 ) {
-                                    let cmd = "curl -s http://127.0.0.1:\(settings.localAPIPort)/api/status"
+                                    let cmd = "curl -fsS -H \"Authorization: Bearer \(settings.localAPIToken)\" http://127.0.0.1:\(settings.localAPIPort)/api/status"
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(cmd, forType: .string)
                                     copiedCurl = true
@@ -272,6 +316,57 @@ struct PreferencesView: View {
                                 }
                             }
                             .padding(.top, 2)
+
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.shield.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(YTMTheme.green)
+                                let token = settings.localAPIToken
+                                let displayToken = showAPIToken
+                                    ? token
+                                    : (token.count > 12 ? "\(token.prefix(6))••••••••••••\(token.suffix(4))" : "••••••••••••")
+                                Text(displayToken)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .textSelection(.enabled)
+                                Spacer()
+                                Button {
+                                    showAPIToken.toggle()
+                                } label: {
+                                    Image(systemName: showAPIToken ? "eye.slash" : "eye")
+                                        .font(.system(size: 11))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                                .help(showAPIToken ? "Hide Bearer token" : "Reveal Bearer token")
+
+                                YTMPillButton(
+                                    title: copiedToken ? "Copied" : "Copy Token",
+                                    icon: copiedToken ? "checkmark" : "key.fill",
+                                    height: 21
+                                ) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(settings.localAPIToken, forType: .string)
+                                    copiedToken = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copiedToken = false }
+                                }
+
+                                YTMPillButton(
+                                    title: regeneratedToken ? "Rotated" : "Rotate",
+                                    icon: regeneratedToken ? "checkmark" : "arrow.clockwise",
+                                    height: 21
+                                ) {
+                                    settings.regenerateLocalAPIToken()
+                                    regeneratedToken = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { regeneratedToken = false }
+                                }
+                            }
+
+                            Text("Bearer token required · Host & anti-CSRF checks enabled · 60 req/10s limit · Token is excluded from backups & sync")
+                                .font(.system(size: 9.8))
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }

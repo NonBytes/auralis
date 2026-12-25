@@ -49,7 +49,7 @@ Auralis requests the minimum permissions needed and avoids intrusive privileges:
 | **System Audio Recording** | `NSAudioCaptureUsageDescription` | Required for 64-bit DSP | Gated behind Auralis’s in-app **Permissions & Audio Access** screen keyed to the binary fingerprint; macOS is not prompted until you explicitly click **Grant System Audio Access**. |
 | **App Automation** | `NSAppleEventsUsageDescription` | Optional (Spotify / Apple Music only) | Reads track metadata and sends Play/Pause, Skip, Seek, and Volume commands to `Spotify.app` or `Music.app`. Never auto-launches closed apps in the background. |
 | **Notifications** | `UNUserNotificationCenter` | Optional | Displays local track-change banners when the main window is hidden. Can be disabled in Settings. |
-| **Accessibility / Input Monitoring** | *(None)* | **Not used** | Global keyboard shortcuts use Carbon `RegisterEventHotKey` and require **zero** Accessibility permissions. |
+| **Accessibility / Input Monitoring** | *(None)* | **Optional (TIDAL background resume only)** | Global shortcuts use Carbon `RegisterEventHotKey` with **zero** Accessibility permission. Accessibility is only requested if you click **Grant** inside the TIDAL helper popover to resume `TIDAL.app` silently via its `Playback` menu bar when another app owns MediaRemote. |
 | **Microphone / Camera / Contacts / Location** | *(None)* | **Not used** | Never requested or accessed. |
 
 ---
@@ -62,7 +62,7 @@ Auralis contains **zero analytics, zero telemetry, zero crash reporters, and zer
 | --- | --- | --- |
 | `https://music.youtube.com` | When using the embedded YouTube Music `WKWebView` | Standard browser session handled by WebKit |
 | `https://lrclib.net/api/*` | Only when Lyrics or Cinema Mode is open and a track plays | Track title, artist, album, duration |
-| `https://translate.googleapis.com/translate_a/single` | Only when **Romaji** or **Translate** is explicitly enabled in Lyrics / Cinema | Lyric lines of the active track |
+| `https://api.mymemory.translated.net/get` | Only when **Translate** is explicitly enabled in Lyrics (**Romaji** runs 100% offline) | Deduplicated lyric lines & detected language pair of the active track |
 | `https://api.listenbrainz.org/1/submit-listens` | Only when **ListenBrainz Scrobbling** is enabled with your token | Track title, artist, album, timestamp, source app |
 | `https://ws.audioscrobbler.com/2.0/` | Only when **Last.fm Scrobbling** is enabled with your API key, secret & session key | Track title, artist, album, timestamp, MD5 `api_sig` |
 | `https://raw.githubusercontent.com/jaakkopasanen/AutoEq/*` | Only when you open the AutoEQ Cloud Browser / download a profile | Public GitHub raw file GET request |
@@ -77,7 +77,19 @@ Auralis contains **zero analytics, zero telemetry, zero crash reporters, and zer
 
 - The optional HTTP REST API (`LocalAPIServer`) is **disabled by default**.
 - When enabled in Settings, it binds strictly to **IPv4 loopback (`127.0.0.1`)** via `NWEndpoint.hostPort(host: .ipv4(.loopback), ...)` and is never exposed to your LAN or the internet.
-- **Note for multi-user or untrusted environments**: Any local process running on the same Mac can send commands to `127.0.0.1:<port>` while the API is enabled (it does not require a bearer token). Keep it disabled if untrusted local processes or users share your machine.
+- **Bearer token authentication (256-bit)**: Every request requires `Authorization: Bearer <token>` (or `X-Auralis-Token`), verified with constant-time comparison. Tokens are generated with `SecRandomCopyBytes`, stored in **macOS Keychain**, can be rotated anytime in Settings, and are **never exported** in backups or Cloud Sync.
+- **Browser CSRF & DNS rebinding defense**: No `Access-Control-Allow-Origin` header is sent. Any request carrying an `Origin` header, a cross-site `Sec-Fetch-Site` header, or a non-loopback `Host` header is rejected with `403 Forbidden`.
+- **Method, header & DoS hardening**: Only `GET` (reads) and `POST` (mutations) are permitted (`405` otherwise); duplicate security headers, malformed/proxy URIs, `NaN`/`Inf` numbers, URIs > 2 KB, and headers > 8 KB are rejected; idle sockets time out after 3 seconds; and requests are capped at **60 / 10 seconds** (`429`).
+- All responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'`, and `Referrer-Policy: no-referrer`.
+- The `auralis://` custom URL scheme only dispatches predefined in-app commands (transport, source switching, presets, timers, and window toggles), is rate-limited (`12 / 2s`), validates finite volume bounds (`0–100`), and does not execute arbitrary shell commands or file paths.
+
+## WebView, IPC & File Validation Hardening
+
+- **WebView (`WKWebView`)**: Script messages are accepted **only** from the main frame (`frameInfo.isMainFrame`) on allow-listed YouTube Music / Google OAuth origins; navigation and popups reject non-HTTP(S) schemes before loading or handing off to `NSWorkspace.shared.open`.
+- **Update & Deep-Link URLs**: Release links from GitHub API are restricted to `https://github.com` and `https://*.githubusercontent.com`; Apple Music deep links accept only `https://` / `music://`; Spotify history replay requires strict `spotify:track:<alphanumeric>` URIs.
+- **Discord IPC Socket**: Before connecting to `discord-ipc-0..9` (including `/tmp` fallback), Auralis verifies via `lstat` that the entry is a genuine Unix domain socket (`S_IFSOCK`), not a symlink, and owned by the current user (`getuid()`).
+- **Bounded File Imports**: Backup JSON imports are capped at **25 MB** and Cloud Sync reads at **20 MB** (rejecting symlinks and non-regular files), with all numeric DSP/playback/UI values checked for `.isFinite` and clamped to safe ranges.
+- **Keychain Migration**: Legacy plaintext tokens in `UserDefaults` are automatically migrated to **macOS Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) and scrubbed from the `.plist`.
 
 ---
 
@@ -86,14 +98,15 @@ Auralis contains **zero analytics, zero telemetry, zero crash reporters, and zer
 All personal data remains on your Mac:
 
 - **Listening History**: `~/Library/Application Support/Auralis/listening-history-v1.json`
+- **Local Lossless Library Index**: `~/Library/Application Support/Auralis/local-library.json` (metadata and file paths only — audio files remain in their original folders and are never copied or uploaded)
 - **Song Moment Bookmarks**: `~/Library/Application Support/Auralis/bookmarks.json`
 - **Per-Track Auto-Memory**: `~/Library/Application Support/Auralis/trackMemory.json`
 - **Offline Lyrics Cache**: `~/Library/Caches/com.nonbytes.auralis/lyrics-cache-v1.json` (up to 500 tracks)
 - **Preferences, PEQ Profiles & Device Bindings**: macOS `UserDefaults` (`~/Library/Preferences/com.nonbytes.auralis.plist`)
-- **Cloud Sync (Optional)**: `auralis-sync-v1.json` inside your chosen iCloud Drive or sync folder (profiles, bindings, and listening stats only — **never** auth tokens or cookies)
+- **Cloud Sync (Optional)**: `auralis-sync-v1.json` inside your chosen iCloud Drive or sync folder (profiles, bindings, listening stats, track memories, bookmarks, custom ambient presets, and Night Mode state — **never** auth tokens or cookies)
 - **YouTube Music Web Session**: Standard WebKit storage (`~/Library/WebKit/com.nonbytes.auralis`)
 - **JSON Backup & Restore**: Exports PEQ profiles, bindings, shortcuts, settings, lyrics offsets, and listening history only — **never exports login cookies, passwords, or auth tokens**.
-- **Scrobbling Tokens**: If you enable ListenBrainz or Last.fm scrobbling, tokens/keys are stored locally in macOS `UserDefaults` and sent strictly to their respective official APIs over HTTPS.
+- **Secrets & Tokens**: ListenBrainz token, Last.fm API secret/session key, and the Local API Bearer token are stored in **macOS Keychain** (`com.nonbytes.auralis`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) — legacy `UserDefaults` entries are migrated and removed automatically on launch.
 
 To erase all local data cleanly, run:
 ```bash

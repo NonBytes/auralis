@@ -34,6 +34,9 @@ final class ExternalPlayerBridge: ObservableObject {
     @Published private(set) var searchResultsCatalog: [ExternalSearchResult] = []
     @Published private(set) var isSearching: Bool = false
     @Published private(set) var lastSearchQuery: String = ""
+    @Published private(set) var tidalHelperName: String? = nil
+    @Published private(set) var tidalStreamActive: Bool = false
+    @Published private(set) var tidalAccessibilityTrusted: Bool = false
 
     private let playbackState: PlaybackState
     private let scriptQueue = DispatchQueue(label: "com.nonbytes.auralis.external-player", qos: .userInitiated)
@@ -143,6 +146,10 @@ final class ExternalPlayerBridge: ObservableObject {
     private var lastReportedTrackKey: String = ""
     private var lastSpotifyIsPlaying: Bool = false
     private var lastAppleMusicIsPlaying: Bool = false
+    private var lastTidalIsPlaying: Bool = false
+    private var tidalHelper: TidalMediaBridge.HelperTool?
+    private let tidalStreamController = TidalStreamController()
+    private var lastOtherClientPollAt: Date = .distantPast
     private var suppressStartUntil: [MusicSource: Date] = [:]
     var onExternalTrackChanged: (() -> Void)?
     var onExternalPlaybackStarted: ((MusicSource, [AnyHashable: Any]?) -> Void)?
@@ -150,6 +157,7 @@ final class ExternalPlayerBridge: ObservableObject {
 
     var isSpotifyPlaying: Bool { lastSpotifyIsPlaying }
     var isAppleMusicPlaying: Bool { lastAppleMusicIsPlaying }
+    var isTidalPlaying: Bool { lastTidalIsPlaying }
 
     func isMuted(for source: MusicSource) -> Bool {
         if source == activeSource {
@@ -192,7 +200,13 @@ final class ExternalPlayerBridge: ObservableObject {
         guard let snap = cachedSnapshotBySource[source],
               let base = snap["currentTime"] as? Double else { return 0 }
         let duration = (snap["duration"] as? Double) ?? 0
-        let playing = (source == .spotify) ? isSpotifyPlaying : isAppleMusicPlaying
+        let playing: Bool
+        switch source {
+        case .spotify: playing = isSpotifyPlaying
+        case .appleMusic: playing = isAppleMusicPlaying
+        case .tidal: playing = isTidalPlaying
+        case .youtubeMusic, .localFiles: playing = false
+        }
         let elapsed: Double
         if playing, let updatedAt = lastPositionUpdatedAtBySource[source] {
             elapsed = max(0, Date().timeIntervalSince(updatedAt))
@@ -205,18 +219,84 @@ final class ExternalPlayerBridge: ObservableObject {
 
     init(playbackState: PlaybackState) {
         self.playbackState = playbackState
+        self.refreshTidalHelper()
         installDistributedObservers()
-        // Probe any already-running Spotify / Apple Music once on startup so the Toolbar
+        // Probe any already-running external apps once on startup so the Toolbar
         // Now-Playing pill and tab cache are synced immediately without visiting each tab first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             self?.probeAllRunningAppsOnce()
         }
     }
 
+    func refreshTidalHelper() {
+        let detected = TidalMediaBridge.detectHelper()
+        if tidalHelper != detected { tidalHelper = detected }
+        let nextName = detected?.displayName
+        if tidalHelperName != nextName { tidalHelperName = nextName }
+        let trusted = TidalMediaBridge.isAccessibilityTrusted(prompt: false)
+        if tidalAccessibilityTrusted != trusted { tidalAccessibilityTrusted = trusted }
+    }
+
+    func requestTidalAccessibility() {
+        let trusted = TidalMediaBridge.isAccessibilityTrusted(prompt: true)
+        tidalAccessibilityTrusted = trusted
+        if !trusted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func startTidalStreamIfPossible() {
+        guard case .mediaControl(let path) = tidalHelper else {
+            tidalStreamController.stop()
+            tidalStreamActive = false
+            return
+        }
+        guard !tidalStreamController.isRunning else {
+            if !tidalStreamActive { tidalStreamActive = true }
+            return
+        }
+        tidalStreamActive = true
+        tidalStreamController.start(
+            mediaControlPath: path,
+            onSnapshot: { [weak self] snap in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    self.applyTidalSnapshot(snap, isActiveDeck: self.activeSource == .tidal)
+                }
+            },
+            onOtherClientActive: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    // Another app took over MediaRemote; stream won't emit TIDAL's paused state, so do a targeted poll.
+                    let now = Date()
+                    guard now.timeIntervalSince(self.lastOtherClientPollAt) >= 0.4 else { return }
+                    self.lastOtherClientPollAt = now
+                    self.pollTidalStateNow()
+                }
+            },
+            onStopped: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    self.tidalStreamActive = false
+                }
+            }
+        )
+    }
+
     private func probeAllRunningAppsOnce() {
-        for src in [MusicSource.spotify, MusicSource.appleMusic] {
+        for src in [MusicSource.spotify, MusicSource.appleMusic, MusicSource.tidal] {
             guard let bid = src.externalBundleID,
                   !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty else { continue }
+            if src == .tidal {
+                guard let helper = tidalHelper else { continue }
+                scriptQueue.async { [weak self] in
+                    guard let snap = TidalMediaBridge.poll(helper: helper) else { return }
+                    Task { @MainActor [weak self] in
+                        self?.applyTidalSnapshot(snap, isActiveDeck: self?.activeSource == .tidal)
+                    }
+                }
+                continue
+            }
             guard let scriptSource = pollScriptSource(for: src) else { continue }
             let store = scriptStore
             let cacheKey = "poll.\(src.rawValue)"
@@ -270,6 +350,8 @@ final class ExternalPlayerBridge: ObservableObject {
     }
 
     func stop() {
+        tidalStreamController.stop()
+        tidalStreamActive = false
         pollTimer?.invalidate()
         pollTimer = nil
         fadeTask?.cancel()
@@ -296,12 +378,21 @@ final class ExternalPlayerBridge: ObservableObject {
             lastReportedTrackKey = ""
         }
 
-        if source == .youtubeMusic {
+        if source == .youtubeMusic || source == .localFiles {
+            tidalStreamController.stop()
+            tidalStreamActive = false
             pollTimer?.invalidate()
             pollTimer = nil
             isTargetAppRunning = false
             externalTrackURL = ""
             return
+        }
+        if source == .tidal {
+            refreshTidalHelper()
+            startTidalStreamIfPossible()
+        } else {
+            tidalStreamController.stop()
+            tidalStreamActive = false
         }
 
         if changed {
@@ -357,7 +448,18 @@ final class ExternalPlayerBridge: ObservableObject {
         searchResultsCatalog = []
     }
 
-    func searchInTargetApp(_ query: String, for target: MusicSource? = nil) {
+    nonisolated static func tidalSearchURL(query: String) -> URL? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.host = "listen.tidal.com"
+        comps.path = "/search"
+        comps.queryItems = [URLQueryItem(name: "q", value: trimmed)]
+        return comps.url
+    }
+
+    func searchInTargetApp(_ query: String, for target: MusicSource? = nil, autoPlayTitle: String? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         switch target ?? activeSource {
@@ -367,7 +469,16 @@ final class ExternalPlayerBridge: ObservableObject {
                 NSWorkspace.shared.open(url)
             }
         case .appleMusic:
-            performAppleMusicSearch(trimmed)
+            performAppleMusicSearch(trimmed, autoPlayTitle: autoPlayTitle)
+        case .tidal:
+            guard let url = Self.tidalSearchURL(query: trimmed) else { return }
+            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: TidalMediaBridge.bundleID) {
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: cfg)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
         case .youtubeMusic, .localFiles:
             break
         }
@@ -385,7 +496,10 @@ final class ExternalPlayerBridge: ObservableObject {
             scheduleQuickRefresh()
             return
         }
-        if let deepLink = result.deepLinkURL, let url = URL(string: deepLink) {
+        if let deepLink = result.deepLinkURL,
+           let url = URL(string: deepLink),
+           let scheme = url.scheme?.lowercased(),
+           (scheme == "https" || scheme == "music") {
             NSWorkspace.shared.open(url)
             scheduleQuickRefresh()
         }
@@ -398,6 +512,7 @@ final class ExternalPlayerBridge: ObservableObject {
               !NSRunningApplication.runningApplications(withBundleIdentifier: bid).isEmpty else {
             if source == .spotify { lastSpotifyIsPlaying = false }
             if source == .appleMusic { lastAppleMusicIsPlaying = false }
+            if source == .tidal { lastTidalIsPlaying = false }
             return
         }
         switch source {
@@ -419,19 +534,37 @@ final class ExternalPlayerBridge: ObservableObject {
                 end tell
             end if
             """)
+        case .tidal:
+            let wasPlaying = lastTidalIsPlaying || (cachedSnapshotBySource[.tidal]?["isPlaying"] as? Bool == true)
+            markTidalPausedOptimistically()
+            // Never fire global `media-control pause` when TIDAL isn't actively playing;
+            // prefer active MediaRemote check, then targeted System Events Playback -> Pause.
+            guard wasPlaying else { return }
+            let helper = tidalHelper
+            scriptQueue.async { [weak self] in
+                if let helper, TidalMediaBridge.isTidalActiveClient(helper: helper) {
+                    TidalMediaBridge.sendCommand("pause", helper: helper, requireTidalActiveClient: false)
+                } else {
+                    _ = TidalMediaBridge.sendMenuBarCommand("pause")
+                }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    self?.pollTidalStateNow()
+                }
+            }
         case .youtubeMusic, .localFiles:
             break
         }
     }
 
-    private func performAppleMusicSearch(_ query: String) {
+    private func performAppleMusicSearch(_ query: String, autoPlayTitle: String? = nil) {
         searchTask?.cancel()
         lastSearchQuery = query
         isSearching = true
         searchResultsLibrary = []
         searchResultsCatalog = []
 
-        let shouldSearchLibrary = isTargetAppRunning
+        let shouldSearchLibrary = isTargetAppRunning || (autoPlayTitle != nil && !NSRunningApplication.runningApplications(withBundleIdentifier: MusicSource.appleMusic.externalBundleID ?? "").isEmpty)
         let regionCode = (Locale.current.region?.identifier.lowercased()).flatMap { $0.count == 2 ? $0 : nil } ?? "th"
 
         searchTask = Task { [weak self] in
@@ -448,6 +581,13 @@ final class ExternalPlayerBridge: ObservableObject {
             self.searchResultsLibrary = libraryHits
             self.searchResultsCatalog = catalogHits
             self.isSearching = false
+
+            if let targetTitle = autoPlayTitle?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !targetTitle.isEmpty,
+               let match = libraryHits.first(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetTitle })
+                ?? libraryHits.first(where: { $0.title.lowercased().contains(targetTitle) }) {
+                self.playOrOpenSearchResult(match)
+            }
         }
     }
 
@@ -553,6 +693,36 @@ final class ExternalPlayerBridge: ObservableObject {
 
     // MARK: - Playback Commands
 
+    private func dispatchTidalTransport(_ command: String, fallbackActivateOnMiss: Bool = false) {
+        let helper = tidalHelper
+        scriptQueue.async { [weak self] in
+            // 1. Fast path: TIDAL owns MediaRemote -> direct `media-control` command (0 ms, no Accessibility needed).
+            if let helper, TidalMediaBridge.isTidalActiveClient(helper: helper) {
+                TidalMediaBridge.sendCommand(command, helper: helper, requireTidalActiveClient: false)
+                return
+            }
+            // 2. Targeted background fallback: System Events -> TIDAL Playback menu (works even while Apple Music / Spotify holds MediaRemote!).
+            if TidalMediaBridge.sendMenuBarCommand(command) {
+                return
+            }
+            // 3. Final fallback if Accessibility isn't granted: give macOS a moment to release MediaRemote, else bring TIDAL forward.
+            if fallbackActivateOnMiss {
+                if let helper {
+                    Thread.sleep(forTimeInterval: 0.18)
+                    if TidalMediaBridge.isTidalActiveClient(helper: helper) {
+                        TidalMediaBridge.sendCommand(command, helper: helper, requireTidalActiveClient: false)
+                        return
+                    }
+                }
+                Task { @MainActor [weak self] in
+                    guard let self = self, self.activeSource == .tidal else { return }
+                    self.lastTidalIsPlaying = false
+                    self.openTargetApp()
+                }
+            }
+        }
+    }
+
     func playPause(for source: MusicSource? = nil) {
         let target = source ?? activeSource
         switch target {
@@ -562,6 +732,10 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying.toggle()
             runScript("tell application \"Music\" to playpause")
+        case .tidal:
+            let willPlay = !lastTidalIsPlaying
+            lastTidalIsPlaying = willPlay
+            dispatchTidalTransport("playpause", fallbackActivateOnMiss: willPlay)
         case .youtubeMusic, .localFiles:
             break
         }
@@ -578,6 +752,9 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying = true
             runScript("tell application \"Music\" to play")
+        case .tidal:
+            lastTidalIsPlaying = true
+            dispatchTidalTransport("play", fallbackActivateOnMiss: true)
         case .youtubeMusic, .localFiles:
             break
         }
@@ -594,6 +771,9 @@ final class ExternalPlayerBridge: ObservableObject {
         case .appleMusic:
             lastAppleMusicIsPlaying = false
             runScript("tell application \"Music\" to pause")
+        case .tidal:
+            lastTidalIsPlaying = false
+            dispatchTidalTransport("pause")
         case .youtubeMusic, .localFiles:
             break
         }
@@ -606,6 +786,7 @@ final class ExternalPlayerBridge: ObservableObject {
         switch target {
         case .spotify: runScript("tell application \"Spotify\" to next track")
         case .appleMusic: runScript("tell application \"Music\" to next track")
+        case .tidal: dispatchTidalTransport("next")
         case .youtubeMusic, .localFiles: break
         }
         if target == activeSource { scheduleQuickRefresh() }
@@ -616,21 +797,41 @@ final class ExternalPlayerBridge: ObservableObject {
         switch target {
         case .spotify: runScript("tell application \"Spotify\" to previous track")
         case .appleMusic: runScript("tell application \"Music\" to previous track")
+        case .tidal: dispatchTidalTransport("previous")
         case .youtubeMusic, .localFiles: break
         }
         if target == activeSource { scheduleQuickRefresh() }
     }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, for source: MusicSource? = nil) {
         guard seconds.isFinite else { return }
-        let target = activeSource
+        let target = source ?? activeSource
+        if target == .tidal {
+            guard let helper = tidalHelper else { return }
+            let maxDur = (target == activeSource) ? playbackState.duration : ((cachedSnapshotBySource[.tidal]?["duration"] as? Double) ?? 0)
+            let clamped = maxDur > 0 ? max(0, min(seconds, maxDur)) : max(0, seconds)
+            if target == activeSource {
+                playbackState.clock.currentTime = clamped
+            }
+            if var cached = cachedSnapshotBySource[.tidal] {
+                cached["currentTime"] = clamped
+                cachedSnapshotBySource[.tidal] = cached
+                lastPositionUpdatedAtBySource[.tidal] = Date()
+            }
+            scriptQueue.async {
+                TidalMediaBridge.sendCommand("seek", value: clamped, helper: helper)
+            }
+            return
+        }
         guard target == .spotify || target == .appleMusic else { return }
-        let maxDur = playbackState.duration
+        let maxDur = (target == activeSource) ? playbackState.duration : ((cachedSnapshotBySource[target]?["duration"] as? Double) ?? 0)
         let clamped = maxDur > 0 ? max(0, min(seconds, maxDur)) : max(0, seconds)
         lastLocalSeekAt[target] = Date()
 
         // 0 ms optimistic UI update so seek bar never snaps back
-        playbackState.clock.currentTime = clamped
+        if target == activeSource {
+            playbackState.clock.currentTime = clamped
+        }
         if var cached = cachedSnapshotBySource[target] {
             cached["currentTime"] = clamped
             cachedSnapshotBySource[target] = cached
@@ -906,10 +1107,26 @@ final class ExternalPlayerBridge: ObservableObject {
     }
 
     private func updatePollingCadence(isPlaying: Bool) {
-        guard activeSource != .youtubeMusic else { return }
-        // DistributedNotificationCenter already wakes us at 0ms on play/pause/track changes;
-        // polling only needs to keep the scrubber & volume synced smoothly with minimal AppleEvents load.
-        let desired: TimeInterval = isPlaying ? 0.65 : 2.5
+        guard activeSource.isExternalApp else { return }
+        if activeSource == .tidal && tidalStreamActive {
+            // Real-time `media-control stream` handles instant updates with near-zero CPU;
+            // only keep a slow 5s safety heartbeat while active.
+            let desired: TimeInterval = 5.0
+            if pollTimer != nil && abs(pollIntervalCurrent - desired) < 0.05 { return }
+            pollTimer?.invalidate()
+            pollIntervalCurrent = desired
+            let t = Timer.scheduledTimer(withTimeInterval: desired, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshStateNow()
+                }
+            }
+            t.tolerance = 1.5
+            pollTimer = t
+            return
+        }
+        // DistributedNotificationCenter already wakes Spotify/Music at 0ms on track changes;
+        // polling keeps the scrubber & TIDAL fallback metadata synced smoothly.
+        let desired: TimeInterval = isPlaying ? (activeSource == .tidal ? 0.85 : 0.65) : 2.5
         if pollTimer != nil && abs(pollIntervalCurrent - desired) < 0.05 { return }
         pollTimer?.invalidate()
         pollIntervalCurrent = desired
@@ -967,6 +1184,35 @@ final class ExternalPlayerBridge: ObservableObject {
                 ])
             }
             externalTrackURL = ""
+            return
+        }
+
+        if source == .tidal {
+            refreshTidalHelper()
+            guard let helper = tidalHelper else {
+                tidalStreamController.stop()
+                tidalStreamActive = false
+                playbackState.update(from: [
+                    "hasTrack": false,
+                    "videoId": "",
+                    "title": "TIDAL Connected · DSP Active",
+                    "artist": "Install media-control for Now Playing metadata & controls",
+                    "album": "Audio routes directly through 64-bit PEQ & Spatial Audio",
+                    "artworkURL": "",
+                    "isPlaying": false,
+                    "currentTime": 0.0,
+                    "duration": 0.0,
+                    "likeStatus": "INDIFFERENT"
+                ])
+                return
+            }
+            // Keep `media-control stream` running for instant updates, and still allow the
+            // 5s safety heartbeat / explicit refreshes to poll `--bundle-id=com.tidal.desktop`
+            // so Play/Pause never goes stale when another app owns MediaRemote.
+            if case .mediaControl = helper {
+                startTidalStreamIfPossible()
+            }
+            pollTidalStateNow(helper: helper)
             return
         }
 
@@ -1035,9 +1281,102 @@ final class ExternalPlayerBridge: ObservableObject {
                 end try
             end tell
             """
-        case .youtubeMusic, .localFiles:
+        case .youtubeMusic, .localFiles, .tidal:
             return nil
         }
+    }
+
+    private func markTidalPausedOptimistically() {
+        lastTidalIsPlaying = false
+        if var cached = cachedSnapshotBySource[.tidal] {
+            cached["isPlaying"] = false
+            cachedSnapshotBySource[.tidal] = cached
+        }
+        if activeSource == .tidal {
+            if playbackState.isPlaying {
+                playbackState.update(from: ["isPlaying": false])
+            }
+            updatePollingCadence(isPlaying: false)
+        }
+        onAnySourceStateChanged?()
+    }
+
+    private func pollTidalStateNow(helper explicitHelper: TidalMediaBridge.HelperTool? = nil) {
+        guard let helper = explicitHelper ?? tidalHelper else { return }
+        let store = scriptStore
+        scriptQueue.async { [weak self] in
+            guard !store.isPollInFlight else { return }
+            store.isPollInFlight = true
+            defer { store.isPollInFlight = false }
+            let snap = TidalMediaBridge.poll(helper: helper)
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let isActive = (self.activeSource == .tidal)
+                if let snap {
+                    self.applyTidalSnapshot(snap, isActiveDeck: isActive)
+                } else if isActive && self.playbackState.isPlaying {
+                    self.markTidalPausedOptimistically()
+                }
+            }
+        }
+    }
+
+    private func applyTidalSnapshot(_ snap: TidalNowPlayingSnapshot, isActiveDeck: Bool) {
+        let suppressed = Date() < (suppressStartUntil[.tidal] ?? .distantPast)
+        let effectivePlaying = (suppressed && snap.isPlaying) ? false : snap.isPlaying
+        let startedPlaying = !suppressed && effectivePlaying && !lastTidalIsPlaying
+        lastTidalIsPlaying = effectivePlaying
+        lastTrackTitleBySource[.tidal] = snap.title
+        lastPositionUpdatedAtBySource[.tidal] = Date()
+
+        let artKey = "\(snap.title)|\(snap.artist)"
+        let cachedSameTrackArt: String = {
+            guard let cached = cachedSnapshotBySource[.tidal],
+                  (cached["title"] as? String) == snap.title,
+                  (cached["artist"] as? String) == snap.artist,
+                  let art = cached["artworkURL"] as? String,
+                  !art.isEmpty else { return "" }
+            return art
+        }()
+        let resolvedArtwork = !snap.artworkURL.isEmpty
+            ? snap.artworkURL
+            : (!cachedSameTrackArt.isEmpty ? cachedSameTrackArt : (appleArtworkCache[artKey] ?? ""))
+
+        let payload: [String: Any] = [
+            "hasTrack": true,
+            "videoId": "",
+            "title": snap.title,
+            "artist": snap.artist,
+            "album": snap.album,
+            "artworkURL": resolvedArtwork,
+            "isPlaying": effectivePlaying,
+            "currentTime": snap.elapsedTime,
+            "duration": snap.duration,
+            "likeStatus": "INDIFFERENT"
+        ]
+        cachedSnapshotBySource[.tidal] = payload
+
+        if resolvedArtwork.isEmpty && !snap.title.isEmpty {
+            fetchAppleMusicArtworkIfNeeded(title: snap.title, artist: snap.artist, key: artKey)
+        }
+
+        if startedPlaying && isActiveDeck {
+            onExternalPlaybackStarted?(.tidal, nil)
+        }
+        onAnySourceStateChanged?()
+
+        guard isActiveDeck else { return }
+        let searchQuery = PlaybackRouter.crossAppSearchQuery(title: snap.title, artist: snap.artist)
+        externalTrackURL = Self.tidalSearchURL(query: searchQuery)?.absoluteString ?? ""
+        let trackKey = "\(MusicSource.tidal.rawValue)|\(snap.title)|\(snap.artist)"
+        let trackChanged = !lastReportedTrackKey.isEmpty && trackKey != lastReportedTrackKey
+        lastReportedTrackKey = trackKey
+
+        playbackState.update(from: payload)
+        if trackChanged {
+            onExternalTrackChanged?()
+        }
+        updatePollingCadence(isPlaying: effectivePlaying)
     }
 
     private func applyParsedScriptOutput(_ output: String, source: MusicSource) {
@@ -1182,13 +1521,13 @@ final class ExternalPlayerBridge: ObservableObject {
                 self.appleTrackURLCache[key] = trackViewURL
             }
 
-            if self.activeSource == .appleMusic && "\(self.playbackState.title)|\(self.playbackState.artist)" == key {
+            if (self.activeSource == .appleMusic || self.activeSource == .tidal) && "\(self.playbackState.title)|\(self.playbackState.artist)" == key {
                 self.playbackState.update(from: ["artworkURL": hiRes])
-                if var cached = self.cachedSnapshotBySource[.appleMusic] {
+                if var cached = self.cachedSnapshotBySource[self.activeSource] {
                     cached["artworkURL"] = hiRes
-                    self.cachedSnapshotBySource[.appleMusic] = cached
+                    self.cachedSnapshotBySource[self.activeSource] = cached
                 }
-                if let trackViewURL = self.appleTrackURLCache[key] {
+                if self.activeSource == .appleMusic, let trackViewURL = self.appleTrackURLCache[key] {
                     self.externalTrackURL = trackViewURL
                 }
             }

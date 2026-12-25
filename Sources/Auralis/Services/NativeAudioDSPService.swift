@@ -2251,7 +2251,8 @@ final class NativeAudioDSPService: ObservableObject {
     private static let coreMusicBundleIDs: Set<String> = [
         "com.spotify.client",
         "com.apple.Music",
-        "com.apple.iTunes"
+        "com.apple.iTunes",
+        "com.tidal.desktop"
     ]
 
     private func ownProcessObjectID() -> AudioObjectID {
@@ -2370,7 +2371,7 @@ final class NativeAudioDSPService: ObservableObject {
         for entry in allCoreAudioProcessObjects() {
             if entry.pid == myPID { continue }
 
-            // 1. Built-in 3-App Music Hub (YouTube Music WebKit + Spotify + Apple Music)
+            // 1. Built-in 4-App Music Hub (YouTube Music WebKit + Spotify + Apple Music + TIDAL)
             if entry.bundleID == "com.apple.WebKit.GPU" || entry.bundleID == "com.apple.WebKit.WebContent" {
                 if let fn = responsiblePidFn, fn(entry.pid) == myPID {
                     matched.append(entry.objID)
@@ -2380,6 +2381,9 @@ final class NativeAudioDSPService: ObservableObject {
                 matched.append(entry.objID)
                 continue
             } else if entry.bundleID == "com.apple.Music" || entry.bundleID == "com.apple.iTunes" {
+                matched.append(entry.objID)
+                continue
+            } else if entry.bundleID == "com.tidal.desktop" || entry.bundleID.hasPrefix("com.tidal.desktop.") {
                 matched.append(entry.objID)
                 continue
             }
@@ -2668,6 +2672,25 @@ final class NativeAudioDSPService: ObservableObject {
         var rawRanges = [AudioValueRange](repeating: AudioValueRange(mMinimum: 0, mMaximum: 0), count: count)
         guard AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &dataSize, &rawRanges) == noErr else { return [] }
         return rawRanges.map { (min: $0.mMinimum, max: $0.mMaximum) }
+    }
+
+    private var cachedCommonRatesDeviceID: AudioDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var cachedCommonRates: [Double] = []
+
+    /// Returns standard audiophile DAC sample rates supported by the current default output device (cached per device).
+    func supportedCommonSampleRates() -> [Double] {
+        guard let info = defaultOutputDeviceInfo() else { return [] }
+        if info.id == cachedCommonRatesDeviceID && !cachedCommonRates.isEmpty {
+            return cachedCommonRates
+        }
+        let ranges = supportedSampleRateRanges(of: info.id)
+        let standards: [Double] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
+        let supported = standards.filter { target in
+            ranges.contains { target >= $0.min - 1.0 && target <= $0.max + 1.0 }
+        }
+        cachedCommonRatesDeviceID = info.id
+        cachedCommonRates = supported
+        return supported
     }
 
     /// Switches the current default output DAC sample rate to match a hi-res lossless track (when supported),

@@ -3,20 +3,26 @@ import SwiftUI
 
 @MainActor
 final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
-    private let makeRootView: () -> PermissionsView
+    static let windowSize = NSSize(width: 540, height: 575)
 
-    init(settings: AppSettings, dspService: NativeAudioDSPService) {
+    private let makeRootView: () -> PermissionsView
+    private let scrollState = PermissionsScrollState()
+
+    init(settings: AppSettings, dspService: NativeAudioDSPService, externalBridge: ExternalPlayerBridge) {
         var closeHandler: (() -> Void)?
+        let scrollState = self.scrollState
         self.makeRootView = {
             PermissionsView(
                 settings: settings,
                 dspService: dspService,
+                externalBridge: externalBridge,
+                scrollState: scrollState,
                 onClose: { closeHandler?() }
             )
         }
 
         let window = EscClosableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 530),
+            contentRect: NSRect(origin: .zero, size: Self.windowSize),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -37,9 +43,12 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func showAndFocus() {
+    func showAndFocus(focusTidal: Bool = false) {
         if let window = window, window.contentViewController == nil {
             window.setContentViewControllerPreservingFrame(NSHostingController(rootView: makeRootView()))
+        }
+        if focusTidal {
+            scrollState.focusTidalToken &+= 1
         }
         window?.center()
         window?.bringToFrontAndFocus(forceFront: true)
@@ -55,11 +64,30 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
+@MainActor
+private final class PermissionsScrollState: ObservableObject {
+    @Published var focusTidalToken: Int = 0
+}
+
 struct PermissionsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var settings: AppSettings
     @ObservedObject var dspService: NativeAudioDSPService
+    @ObservedObject var externalBridge: ExternalPlayerBridge
+    @ObservedObject fileprivate var scrollState: PermissionsScrollState
     let onClose: () -> Void
+
+    @State private var copiedTidalCmd: Bool = false
+
+    private var tidalBadge: (label: String, color: Color, icon: String) {
+        if externalBridge.tidalAccessibilityTrusted && externalBridge.tidalHelperName != nil {
+            return ("Ready", YTMTheme.green, "checkmark.circle.fill")
+        }
+        if externalBridge.tidalAccessibilityTrusted {
+            return ("Helper Missing", .orange, "terminal.fill")
+        }
+        return ("Optional", .secondary, "hand.raised.fill")
+    }
 
     private var audioBadge: (label: String, color: Color, icon: String) {
         if dspService.isRequestingAudioPermission {
@@ -125,8 +153,9 @@ struct PermissionsView: View {
 
             Divider().opacity(0.45)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
                     // Card 1: System Audio Recording (CoreAudio Process Tap)
                     VStack(alignment: .leading, spacing: 4) {
                         YTMSectionLabel(text: "Required for 64-Bit Audio Engine")
@@ -165,7 +194,7 @@ struct PermissionsView: View {
                                     .clipShape(Capsule())
                                 }
 
-                                Text("Used to route audio in real time through Auralis’s 64-bit Parametric EQ, AutoEQ headphone profiles, Binaural Spatial Audio, Crossfeed, Loudness Normalization, and Live RTA Spectrum across YouTube Music, Spotify, Apple Music, or All Mac Audio.")
+                                Text("Used to route audio in real time through Auralis’s 64-bit Parametric EQ, AutoEQ headphone profiles, Binaural Spatial Audio, Crossfeed, Loudness Normalization, and Live RTA Spectrum across YouTube Music, Spotify, Apple Music, TIDAL, or All Mac Audio.")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -268,8 +297,150 @@ struct PermissionsView: View {
                             }
                         }
                     }
+                    // Card 3: TIDAL Desktop (Helper & Accessibility)
+                    VStack(alignment: .leading, spacing: 4) {
+                        YTMSectionLabel(text: "Optional — TIDAL Desktop Integration")
+                        YTMCard(padding: 14) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(MusicSource.tidal.accentColor.opacity(0.15))
+                                            .frame(width: 34, height: 34)
+                                        Image(systemName: MusicSource.tidal.iconName)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(MusicSource.tidal.accentColor)
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("TIDAL Desktop Control & Switching")
+                                            .font(.system(size: 13, weight: .bold))
+                                        Text("Metadata helper + Accessibility for background resume")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    HStack(spacing: 4) {
+                                        Image(systemName: tidalBadge.icon)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                        Text(tidalBadge.label)
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .foregroundStyle(tidalBadge.color)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(tidalBadge.color.opacity(0.12))
+                                    .clipShape(Capsule())
+                                }
+
+                                VStack(spacing: 7) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: externalBridge.tidalHelperName != nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(externalBridge.tidalHelperName != nil ? YTMTheme.green : .orange)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(externalBridge.tidalHelperName.map { "\($0) Helper" } ?? "media-control Helper")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                            Text("Reads live title, artwork & scrubber (no Accessibility needed)")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text(externalBridge.tidalHelperName != nil ? "Installed" : "Missing")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(externalBridge.tidalHelperName != nil ? YTMTheme.green : .orange)
+                                    }
+
+                                    Divider().opacity(0.35)
+
+                                    HStack(spacing: 8) {
+                                        Image(systemName: externalBridge.tidalAccessibilityTrusted ? "checkmark.shield.fill" : "hand.raised.fill")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(externalBridge.tidalAccessibilityTrusted ? YTMTheme.green : .orange)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Accessibility (Background Switching)")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                            Text("Triggers TIDAL → Playback silently after Apple Music / Spotify")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text(externalBridge.tidalAccessibilityTrusted ? "Granted" : "Not Granted")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(externalBridge.tidalAccessibilityTrusted ? YTMTheme.green : .orange)
+                                    }
+                                }
+                                .padding(10)
+                                .background(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                Text("Because TIDAL Desktop has no AppleScript dictionary and macOS MediaRemote only controls the active player, Accessibility (plus a one-time System Events prompt) lets Auralis resume TIDAL without bringing it forward. Turn off **Exclusive Mode** in TIDAL → Settings → Audio if the DSP meter stays flat.")
+                                    .font(.system(size: 10.8))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                HStack(spacing: 8) {
+                                    YTMPillButton(
+                                        title: externalBridge.tidalAccessibilityTrusted ? "Re-verify" : "Grant Accessibility",
+                                        icon: externalBridge.tidalAccessibilityTrusted ? "arrow.clockwise" : "lock.open.fill",
+                                        isAccent: !externalBridge.tidalAccessibilityTrusted,
+                                        accentColor: MusicSource.tidal.accentColor,
+                                        height: 28
+                                    ) {
+                                        if externalBridge.tidalAccessibilityTrusted {
+                                            externalBridge.refreshTidalHelper()
+                                        } else {
+                                            externalBridge.requestTidalAccessibility()
+                                        }
+                                    }
+
+                                    YTMPillButton(
+                                        title: "Accessibility Settings",
+                                        icon: "gearshape",
+                                        height: 28
+                                    ) {
+                                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                            NSWorkspace.shared.open(url)
+                                        }
+                                    }
+
+                                    if externalBridge.tidalHelperName == nil {
+                                        YTMPillButton(
+                                            title: copiedTidalCmd ? "Copied!" : "Copy Install Cmd",
+                                            icon: copiedTidalCmd ? "checkmark" : "doc.on.doc",
+                                            height: 28
+                                        ) {
+                                            TidalMediaBridge.copyInstallCommand()
+                                            copiedTidalCmd = true
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copiedTidalCmd = false }
+                                        }
+                                    }
+
+                                    Spacer()
+                                }
+                                .padding(.top, 2)
+                            }
+                        }
+                    }
+                    .id("tidal-permissions-card")
                 }
                 .padding(18)
+                }
+                .onAppear {
+                    externalBridge.refreshTidalHelper()
+                    if scrollState.focusTidalToken > 0 {
+                        scrollToTidal(proxy: proxy, delayed: true)
+                    }
+                }
+                .onChange(of: scrollState.focusTidalToken) { _, _ in
+                    externalBridge.refreshTidalHelper()
+                    scrollToTidal(proxy: proxy, delayed: false)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    externalBridge.refreshTidalHelper()
+                }
             }
 
             Divider().opacity(0.45)
@@ -300,8 +471,21 @@ struct PermissionsView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(width: 520, height: 530)
+        .frame(width: PermissionsWindowController.windowSize.width, height: PermissionsWindowController.windowSize.height)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
+    }
+
+    private func scrollToTidal(proxy: ScrollViewProxy, delayed: Bool) {
+        let action = {
+            withAnimation(.easeOut(duration: 0.25)) {
+                proxy.scrollTo("tidal-permissions-card", anchor: .bottom)
+            }
+        }
+        if delayed {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: action)
+        } else {
+            action()
+        }
     }
 }
