@@ -56,6 +56,12 @@ if [[ -d "$ROOT_DIR/Ambient" ]]; then
   cp "$ROOT_DIR/Ambient/"*.mp3 "$RESOURCES_DIR/Ambient/" 2>/dev/null || true
 fi
 
+if [[ -d "$ROOT_DIR/Resources/Fonts" ]]; then
+  echo "→ Bundling fonts (Noto Sans Thai)..."
+  mkdir -p "$RESOURCES_DIR/Fonts"
+  cp "$ROOT_DIR/Resources/Fonts/"* "$RESOURCES_DIR/Fonts/" 2>/dev/null || true
+fi
+
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

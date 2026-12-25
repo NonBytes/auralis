@@ -94,6 +94,7 @@ struct ExternalSourceDeckView: View {
                 if source == .tidal {
                     TidalAudiophilePanel(
                         playbackState: playbackState,
+                        settings: settings,
                         peqStore: peqStore,
                         dspService: dspService,
                         externalBridge: externalBridge,
@@ -238,7 +239,26 @@ struct ExternalSourceDeckView: View {
             .frame(maxWidth: 460)
 
             // Transport & Volume Controls
-            HStack(spacing: 20) {
+            HStack(spacing: source == .tidal ? 14 : 20) {
+                if source == .tidal {
+                    Button {
+                        externalBridge.toggleTidalShuffle()
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(externalBridge.tidalShuffleOn ? source.accentColor : .secondary)
+                            .frame(width: 28, height: 28)
+                            .background(externalBridge.tidalShuffleOn ? source.accentColor.opacity(0.14) : Color.clear)
+                            .clipShape(Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(externalBridge.tidalAccessibilityTrusted
+                          ? "Toggle TIDAL Shuffle (via Playback menu)"
+                          : "Click to grant Accessibility for TIDAL Shuffle control")
+                    .accessibilityLabel("Toggle Shuffle")
+                }
+
                 Button(action: onPrevious) {
                     Image(systemName: "backward.fill")
                         .font(.system(size: 17))
@@ -273,33 +293,103 @@ struct ExternalSourceDeckView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Next Track")
 
-                Divider().frame(height: 20)
-
-                HStack(spacing: 8) {
-                    Button(action: onToggleMute) {
-                        Image(systemName: playbackState.isMuted || playbackState.volume <= 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
+                if source == .tidal {
+                    Button {
+                        externalBridge.toggleTidalRepeat()
+                    } label: {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(externalBridge.tidalRepeatOn ? source.accentColor : .secondary)
+                            .frame(width: 28, height: 28)
+                            .background(externalBridge.tidalRepeatOn ? source.accentColor.opacity(0.14) : Color.clear)
+                            .clipShape(Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(playbackState.isMuted ? "Unmute" : "Mute")
+                    .help(externalBridge.tidalAccessibilityTrusted
+                          ? "Toggle TIDAL Repeat (via Playback menu)"
+                          : "Click to grant Accessibility for TIDAL Repeat control")
+                    .accessibilityLabel("Toggle Repeat")
+                }
 
-                    YTMSlimSlider(
-                        value: Binding(
-                            get: { playbackState.isMuted ? 0 : playbackState.volume },
-                            set: { onSetVolume($0) }
-                        ),
-                        range: 0...100,
-                        accentColor: source.accentColor
-                    )
-                    .frame(width: 110)
+                Divider().frame(height: 20)
 
-                    Text("\(Int(round(playbackState.isMuted ? 0 : playbackState.volume)))%")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
+                if source == .tidal {
+                    let isAttenuated = dspService.tidalDSPMuted || dspService.tidalDSPGainDB < -0.05
+                    HStack(spacing: 7) {
+                        Button {
+                            dspService.toggleTidalDSPMute()
+                        } label: {
+                            Image(systemName: dspService.tidalDSPMuted || dspService.tidalDSPGainDB <= -47.95 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(dspService.tidalDSPMuted ? source.accentColor : .secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("64-bit DSP Mute (TIDAL audio only)")
+                        .accessibilityLabel(dspService.tidalDSPMuted ? "Unmute TIDAL DSP" : "Mute TIDAL DSP")
+
+                        YTMSlimSlider(
+                            value: Binding(
+                                get: { dspService.tidalDSPMuted ? -48.0 : dspService.tidalDSPGainDB },
+                                set: { dspService.setTidalDSPGain(db: $0) }
+                            ),
+                            range: -48.0...0.0,
+                            accentColor: source.accentColor
+                        )
+                        .frame(width: 108)
+                        .help("Auralis 64-bit software gain for TIDAL (-48 to 0.0 dB Unity)")
+
+                        Text(dspService.tidalDSPMuted ? "MUTE" : String(format: "%.1f dB", abs(dspService.tidalDSPGainDB) < 0.05 ? 0.0 : dspService.tidalDSPGainDB))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(isAttenuated ? source.accentColor : .secondary)
+                            .frame(width: 48, alignment: .trailing)
+
+                        if isAttenuated {
+                            Button {
+                                if dspService.tidalDSPMuted { dspService.toggleTidalDSPMute() }
+                                dspService.setTidalDSPGain(db: 0.0)
+                            } label: {
+                                Text("0 dB")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(source.accentColor)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Reset TIDAL DSP gain to Unity 0.0 dB")
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Button(action: onToggleMute) {
+                            Image(systemName: playbackState.isMuted || playbackState.volume <= 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(playbackState.isMuted ? "Unmute" : "Mute")
+
+                        YTMSlimSlider(
+                            value: Binding(
+                                get: { playbackState.isMuted ? 0 : playbackState.volume },
+                                set: { onSetVolume($0) }
+                            ),
+                            range: 0...100,
+                            accentColor: source.accentColor
+                        )
+                        .frame(width: 110)
+
+                        Text("\(Int(round(playbackState.isMuted ? 0 : playbackState.volume)))%")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
                 }
             }
 
@@ -669,6 +759,9 @@ private struct ExternalDeckSearchBar: View {
         if source == .appleMusic {
             showSearchPopover = true
             externalBridge.searchInTargetApp(trimmed)
+        } else if source == .tidal {
+            showSearchPopover = true
+            externalBridge.searchTidalCatalog(trimmed)
         } else {
             externalBridge.searchInTargetApp(trimmed)
             searchQuery = ""
@@ -740,7 +833,7 @@ private struct ExternalDeckSearchBar: View {
                         }
 
                         if !externalBridge.searchResultsCatalog.isEmpty {
-                            Text("APPLE MUSIC CATALOG — OPEN IN MUSIC")
+                            Text(source == .tidal ? "CATALOG — OPEN IN TIDAL" : "APPLE MUSIC CATALOG — OPEN IN MUSIC")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 6)
@@ -758,12 +851,14 @@ private struct ExternalDeckSearchBar: View {
             Divider().opacity(0.45)
 
             HStack {
-                Text("Library tracks play instantly • Catalog opens directly in Music")
+                Text(source == .tidal
+                     ? "Click any track to search & open directly in TIDAL.app"
+                     : "Library tracks play instantly • Catalog opens directly in Music")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                YTMPillButton(title: "Open Music", icon: "arrow.up.forward.app", height: 22) {
+                YTMPillButton(title: source == .tidal ? "Open TIDAL" : "Open Music", icon: "arrow.up.forward.app", height: 22) {
                     showSearchPopover = false
                     externalBridge.openTargetApp()
                 }
@@ -849,6 +944,7 @@ private struct ExternalDeckSearchBar: View {
 /// - Gentle Exclusive Mode warning when TIDAL is playing yet CoreAudio Process Tap receives silence
 private struct TidalAudiophilePanel: View {
     @ObservedObject var playbackState: PlaybackState
+    @ObservedObject var settings: AppSettings
     @ObservedObject var peqStore: PEQStore
     @ObservedObject var dspService: NativeAudioDSPService
     @ObservedObject var externalBridge: ExternalPlayerBridge
@@ -1025,18 +1121,35 @@ private struct TidalAudiophilePanel: View {
                                 HStack(spacing: 3) {
                                     ForEach(supportedRates, id: \.self) { rate in
                                         let active = abs(dspService.liveSampleRate - rate) <= 10.0
+                                        let pinned = settings.tidalPreferredSampleRate >= 44_100
+                                            && abs(settings.tidalPreferredSampleRate - rate) <= 10.0
                                         Button {
-                                            _ = dspService.matchOutputSampleRateIfNeeded(targetSampleRate: rate)
+                                            if pinned {
+                                                // Clicking the already-pinned rate unpins auto-switch while keeping DAC clock.
+                                                settings.tidalPreferredSampleRate = 0
+                                            } else {
+                                                settings.tidalPreferredSampleRate = rate
+                                                _ = dspService.matchOutputSampleRateIfNeeded(targetSampleRate: rate)
+                                            }
                                         } label: {
-                                            Text(rateLabel(rate).replacingOccurrences(of: " kHz", with: "k"))
-                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                                .foregroundStyle(active ? .white : .secondary)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(active ? tidalAccent : Color.primary.opacity(0.07))
-                                                .clipShape(Capsule())
+                                            HStack(spacing: 2.5) {
+                                                if pinned {
+                                                    Image(systemName: "pin.fill")
+                                                        .font(.system(size: 6.5, weight: .bold))
+                                                }
+                                                Text(rateLabel(rate).replacingOccurrences(of: " kHz", with: "k"))
+                                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            }
+                                            .foregroundStyle(active ? .white : (pinned ? tidalAccent : .secondary))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(active ? tidalAccent : (pinned ? tidalAccent.opacity(0.14) : Color.primary.opacity(0.07)))
+                                            .clipShape(Capsule())
                                         }
                                         .buttonStyle(.plain)
+                                        .help(pinned
+                                              ? "Pinned \(rateLabel(rate)) for TIDAL (restores default clock when leaving tab) — click to unpin"
+                                              : "Switch & pin \(rateLabel(rate)) automatically for the TIDAL tab")
                                     }
                                 }
                             }
@@ -1045,7 +1158,7 @@ private struct TidalAudiophilePanel: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // Live L/R Output Levels Card (reuses LocalStereoLevelMeter)
+                // Live L/R Output Levels + Mini Spectrum + Dynamic Range Telemetry Card
                 YTMCard(padding: 12) {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
@@ -1081,6 +1194,11 @@ private struct TidalAudiophilePanel: View {
                         .padding(.leading, 17)
                         .padding(.trailing, 38)
                         .padding(.top, -3)
+
+                        TidalMiniSpectrumTelemetry(
+                            meter: dspService.meter,
+                            accent: peqStore.isEnabled ? YTMTheme.green : tidalAccent
+                        )
                     }
                 }
                 .frame(width: 290)
@@ -1223,5 +1341,94 @@ private struct TidalAudiophilePanel: View {
         }
         .padding(14)
         .frame(width: 400)
+    }
+}
+
+/// Compact real-time FFT mini spectrum + ITU-R BS.1770-4 `LUFS`, 4× True Peak (`dBTP`),
+/// true `DR` (Crest Factor) & Phase Correlation (`-1 .. +1`) meter from `DSPMeterState`.
+struct TidalMiniSpectrumTelemetry: View {
+    @ObservedObject var meter: DSPMeterState
+    let accent: Color
+    var showSpectrum: Bool = true
+
+    private var tpText: String {
+        meter.truePeakDBTP <= -90 ? "—" : String(format: "%.1f", meter.truePeakDBTP)
+    }
+
+    private var lufsText: String {
+        meter.shortTermLUFS <= -68 ? "—" : String(format: "%.1f", meter.shortTermLUFS)
+    }
+
+    private var drText: String {
+        meter.shortTermLUFS <= -68 ? "—" : String(format: "%.0f", meter.dynamicRangeDB)
+    }
+
+    private var corrColor: Color {
+        meter.phaseCorrelation < -0.1 ? YTMTheme.red : accent
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                if showSpectrum {
+                    Canvas { context, size in
+                        let bins = meter.spectrumBins
+                        let barCount = min(20, bins.count)
+                        guard barCount > 0 else { return }
+                        let stride = max(1, bins.count / barCount)
+                        let spacing: CGFloat = 2
+                        let barW = max(2, (size.width - CGFloat(barCount - 1) * spacing) / CGFloat(barCount))
+                        for i in 0..<barCount {
+                            let v = CGFloat(min(max(bins[min(i * stride, bins.count - 1)], 0.04), 1.0))
+                            let h = max(2, size.height * v)
+                            let x = CGFloat(i) * (barW + spacing)
+                            let rect = CGRect(x: x, y: size.height - h, width: barW, height: h)
+                            context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(accent.opacity(0.35 + 0.55 * v)))
+                        }
+                    }
+                    .frame(height: 16)
+                }
+
+                HStack(spacing: 6) {
+                    Text("dBTP \(tpText)")
+                    Text("LUFS \(lufsText)")
+                    Text("DR \(drText)")
+                        .foregroundStyle(accent)
+                }
+                .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
+            // Phase Correlation Bar (-1 out-of-phase -> 0 wide -> +1 mono)
+            HStack(spacing: 5) {
+                Text("-1")
+                    .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                GeometryReader { geo in
+                    let norm = CGFloat(min(max((meter.phaseCorrelation + 1.0) * 0.5, 0.0), 1.0))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.22))
+                            .frame(width: 1)
+                            .offset(x: geo.size.width * 0.5 - 0.5)
+                        Circle()
+                            .fill(corrColor)
+                            .frame(width: 6, height: 6)
+                            .offset(x: max(0, min(geo.size.width - 6, geo.size.width * norm - 3)))
+                    }
+                }
+                .frame(height: 6)
+                Text("+1")
+                    .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                Text(String(format: "φ %+.2f", meter.phaseCorrelation))
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(corrColor)
+                    .frame(width: 44, alignment: .trailing)
+            }
+        }
+        .padding(.top, 2)
     }
 }

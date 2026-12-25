@@ -627,9 +627,10 @@ private struct SyncedLyricsScrollView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(line.text)
-                                        .font(.system(
+                                        .font(AppFonts.ui(
                                             size: isActive ? fontSize + 1.5 : fontSize,
-                                            weight: isActive ? .bold : .medium
+                                            weight: isActive ? .bold : .medium,
+                                            forText: line.text
                                         ))
                                         .foregroundStyle(
                                             isActive
@@ -649,7 +650,11 @@ private struct SyncedLyricsScrollView: View {
 
                                     if let tr = transText, !tr.isEmpty {
                                         Text(tr)
-                                            .font(.system(size: max(11, fontSize - 3.5), weight: .medium))
+                                            .font(AppFonts.ui(
+                                                size: max(11, fontSize - 3.5),
+                                                weight: .medium,
+                                                forText: tr
+                                            ))
                                             .foregroundStyle(
                                                 isActive
                                                     ? Color.primary.opacity(0.88)

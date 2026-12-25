@@ -715,4 +715,104 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertTrue(quota.quotaFinished)
         XCTAssertEqual(quota.status, 429)
     }
+
+    func testAudiophileDSPExtensionsAndReplayGain() {
+        // Polarity & TPDF Dither amplitudes
+        XCTAssertEqual(PolarityInvertMode.off.next, .both)
+        XCTAssertEqual(PolarityInvertMode.right.next, .off)
+        XCTAssertEqual(TPDFDitherMode.off.lsbAmplitude, 0.0)
+        XCTAssertGreaterThan(TPDFDitherMode.bit16.lsbAmplitude, TPDFDitherMode.bit24.lsbAmplitude)
+
+        // ReplayGain anti-clipping headroom cap
+        let hot = ReplayGainTags(trackGainDB: 6.0, albumGainDB: -3.0, trackPeak: 0.9, albumPeak: 0.8)
+        let cappedTrack = hot.linearGain(mode: .track)
+        XCTAssertLessThanOrEqual(cappedTrack * 0.9, 0.991)
+        let albumGain = hot.linearGain(mode: .album)
+        XCTAssertEqual(albumGain, Float(pow(10.0, -3.0 / 20.0)), accuracy: 0.001)
+        XCTAssertEqual(hot.linearGain(mode: .off), 1.0)
+
+        // FLAC Vorbis comment parser
+        var flac = Data([0x66, 0x4C, 0x61, 0x43]) // "fLaC"
+        var block = Data()
+        func appendU32LE(_ v: UInt32, to d: inout Data) {
+            d.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+        }
+        appendU32LE(4, to: &block); block.append(Data("test".utf8))
+        let comments = ["REPLAYGAIN_TRACK_GAIN=-7.50 dB", "REPLAYGAIN_TRACK_PEAK=0.98"]
+        appendU32LE(UInt32(comments.count), to: &block)
+        for c in comments {
+            let b = Data(c.utf8)
+            appendU32LE(UInt32(b.count), to: &block)
+            block.append(b)
+        }
+        flac.append(0x84) // isLast=1, type=4
+        flac.append(contentsOf: [UInt8((block.count >> 16) & 0xFF), UInt8((block.count >> 8) & 0xFF), UInt8(block.count & 0xFF)])
+        flac.append(block)
+        let parsed = ReplayGainTags.parseFLACVorbisComments(flac)
+        XCTAssertEqual(parsed.trackGainDB ?? 0, -7.50, accuracy: 0.001)
+        XCTAssertEqual(parsed.trackPeak ?? 0, 0.98, accuracy: 0.001)
+
+        // 4× Oversampled True Peak catches inter-sample peaks above 1.0
+        let tp = AudiophileMeterMath.truePeak4x(ym1: -0.9, y0: 0.9, y1: 0.9, y2: -0.9)
+        XCTAssertGreaterThan(tp, 1.05)
+
+        // M3U8 round-trip
+        let sampleTrack = LocalAudioTrack(
+            filePath: "/Music/Track 1.flac", title: "Track 1", artist: "Artist", album: "Album",
+            duration: 185.0, sampleRate: 96000, bitDepth: 24, channels: 2, codecLabel: "FLAC"
+        )
+        let m3u = LocalPlaylistIO.exportM3U8(tracks: [sampleTrack])
+        let urls = LocalPlaylistIO.parseM3U8(m3u, baseDirectory: nil)
+        XCTAssertEqual(urls.map(\.path), ["/Music/Track 1.flac"])
+
+        // TPDF PRNG stays strictly within [-1, +1]
+        var prng = FastTPDFPRNG()
+        for _ in 0..<256 {
+            let s = prng.nextTriangular()
+            XCTAssertGreaterThanOrEqual(s, -1.0)
+            XCTAssertLessThanOrEqual(s, 1.0)
+        }
+    }
+
+    func testMSEBAAFilterDSDAndMQA() {
+        // MSEB neutral = 0 stages & unity preamp
+        let neutral = MSEBSettings.neutral.compile(sampleRate: 48_000)
+        XCTAssertTrue(neutral.stages.isEmpty)
+        XCTAssertEqual(neutral.preampLinear, 1.0, accuracy: 1e-6)
+
+        // Active MSEB preset compiles finite biquad stages with anti-clip headroom
+        let warm = MSEBSettings.presets[1].settings.compile(sampleRate: 96_000)
+        XCTAssertFalse(warm.stages.isEmpty)
+        XCTAssertLessThan(warm.preampLinear, 1.0)
+        for st in warm.stages {
+            XCTAssertTrue(st.b0.isFinite && st.a1.isFinite && st.a2.isFinite)
+        }
+
+        // Low-pass antialiasing filter stage counts
+        XCTAssertEqual(AntialiasingFilterMode.off.biquadStages(sampleRate: 48_000).count, 0)
+        XCTAssertEqual(AntialiasingFilterMode.steep.biquadStages(sampleRate: 48_000).count, 4)
+        XCTAssertEqual(AntialiasingFilterMode.minPhase.biquadStages(sampleRate: 48_000).count, 2)
+        XCTAssertEqual(AntialiasingFilterMode.slowRollOff.biquadStages(sampleRate: 48_000).count, 1)
+
+        // Synthetic DSF header parser (DSD64 stereo, 4096-byte block)
+        var dsf = Data()
+        func u32(_ v: UInt32) {
+            dsf.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+        }
+        func u64(_ v: UInt64) { u32(UInt32(v & 0xFFFF_FFFF)); u32(UInt32(v >> 32)) }
+        dsf.append(Data("DSD ".utf8)); u64(28); u64(1000); u64(0)
+        dsf.append(Data("fmt ".utf8)); u64(52); u32(1); u32(0); u32(2); u32(2); u32(2_822_400); u32(1); u64(2_822_400); u32(4096); u32(0)
+        dsf.append(Data("data".utf8)); u64(12 + 705_600)
+        let dsdInfo = DSDDecoder.parseDSFHeader(dsf)
+        XCTAssertEqual(dsdInfo?.badgeLabel, "DSD64")
+        XCTAssertEqual(dsdInfo?.channels, 2)
+        XCTAssertEqual(dsdInfo?.outputPCMSampleRate, 88_200)
+        XCTAssertEqual(dsdInfo?.durationSeconds ?? 0, 1.0, accuracy: 0.001)
+
+        // MQA marker detection in FLAC metadata
+        let mqaFlac = Data("fLaC\0\0\0\u{10}MQAENCODER=MQA Encode".utf8)
+        let cleanFlac = Data("fLaC\0\0\0\u{10}ARTIST=Illit".utf8)
+        XCTAssertTrue(ReplayGainTags.detectMQAMarker(inFLACData: mqaFlac))
+        XCTAssertFalse(ReplayGainTags.detectMQAMarker(inFLACData: cleanFlac))
+    }
 }

@@ -77,32 +77,45 @@ struct PermissionsView: View {
     @ObservedObject fileprivate var scrollState: PermissionsScrollState
     let onClose: () -> Void
 
+    private enum PermLang: String, CaseIterable, Identifiable {
+        case en = "EN"
+        case th = "TH"
+        var id: String { rawValue }
+    }
+
+    @State private var lang: PermLang = .en
     @State private var copiedTidalCmd: Bool = false
+
+    private var isTH: Bool { lang == .th }
+
+    private func uiFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        isTH ? AppFonts.thai(size: size, weight: weight) : .system(size: size, weight: weight)
+    }
 
     private var tidalBadge: (label: String, color: Color, icon: String) {
         if externalBridge.tidalAccessibilityTrusted && externalBridge.tidalHelperName != nil {
-            return ("Ready", YTMTheme.green, "checkmark.circle.fill")
+            return (isTH ? "พร้อมใช้งาน" : "Ready", YTMTheme.green, "checkmark.circle.fill")
         }
         if externalBridge.tidalAccessibilityTrusted {
-            return ("Helper Missing", .orange, "terminal.fill")
+            return (isTH ? "ยังไม่มี Helper" : "Helper Missing", .orange, "terminal.fill")
         }
-        return ("Optional", .secondary, "hand.raised.fill")
+        return (isTH ? "ไม่บังคับ" : "Optional", .secondary, "hand.raised.fill")
     }
 
     private var audioBadge: (label: String, color: Color, icon: String) {
         if dspService.isRequestingAudioPermission {
-            return ("Waiting for macOS…", .orange, "hourglass")
+            return (isTH ? "รอ macOS…" : "Waiting for macOS…", .orange, "hourglass")
         }
         if dspService.status.isHealthyActive {
-            return ("Granted & Active", YTMTheme.green, "checkmark.circle.fill")
+            return (isTH ? "อนุญาตและทำงานอยู่" : "Granted & Active", YTMTheme.green, "checkmark.circle.fill")
         }
         if settings.audioCapturePermissionConfirmed {
             if case .permissionRequired = dspService.status {
-                return ("Allow in System Settings", YTMTheme.red, "exclamationmark.triangle.fill")
+                return (isTH ? "เปิดใน System Settings" : "Allow in System Settings", YTMTheme.red, "exclamationmark.triangle.fill")
             }
-            return ("Granted (Play a song)", YTMTheme.green, "checkmark.circle.fill")
+            return (isTH ? "อนุญาตแล้ว (กดเล่นเพลง)" : "Granted (Play a song)", YTMTheme.green, "checkmark.circle.fill")
         }
-        return ("Required for DSP", YTMTheme.red, "lock.fill")
+        return (isTH ? "จำเป็นสำหรับ DSP" : "Required for DSP", YTMTheme.red, "lock.fill")
     }
 
     private var isAudioGrantedOrReady: Bool {
@@ -134,18 +147,29 @@ struct PermissionsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Permissions & Audio Access")
-                        .font(.system(size: 16, weight: .bold))
+                    Text(isTH ? "สิทธิ์การเข้าถึง & ระบบเสียง" : "Permissions & Audio Access")
+                        .font(uiFont(16, weight: .bold))
                     Text(
                         settings.hadPreviouslyConfirmedAudioPermission
-                            ? "Auralis was updated — click Grant below to re-approve macOS System Audio access"
-                            : "Review what Auralis requests before macOS asks for your approval"
+                            ? (isTH
+                               ? "Auralis มีการอัปเดต — กดปุ่ม Grant ด้านล่างเพื่ออนุญาตสิทธิ์ System Audio ใหม่อีกครั้ง"
+                               : "Auralis was updated — click Grant below to re-approve macOS System Audio access")
+                            : (isTH
+                               ? "ตรวจสอบสิทธิ์ที่ Auralis ขอใช้ก่อนกดยืนยันกับ macOS"
+                               : "Review what Auralis requests before macOS asks for your approval")
                     )
-                        .font(.system(size: 11.5))
+                        .font(uiFont(11.3))
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer()
+
+                YTMSegmentedPill(
+                    items: PermLang.allCases.map { YTMSegmentedItem(id: $0, label: $0.rawValue, icon: nil) },
+                    selection: $lang,
+                    height: 24
+                )
+                .frame(width: 82)
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -158,7 +182,7 @@ struct PermissionsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                     // Card 1: System Audio Recording (CoreAudio Process Tap)
                     VStack(alignment: .leading, spacing: 4) {
-                        YTMSectionLabel(text: "Required for 64-Bit Audio Engine")
+                        YTMSectionLabel(text: isTH ? "จำเป็นสำหรับระบบเสียง 64-Bit DSP" : "Required for 64-Bit Audio Engine")
                         YTMCard(padding: 14) {
                             VStack(alignment: .leading, spacing: 11) {
                                 HStack(spacing: 10) {
@@ -172,8 +196,8 @@ struct PermissionsView: View {
                                     }
 
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text("System Audio Recording")
-                                            .font(.system(size: 13.5, weight: .bold))
+                                        Text(isTH ? "บันทึกเสียงระบบ (System Audio Recording)" : "System Audio Recording")
+                                            .font(uiFont(13.5, weight: .bold))
                                         Text("macOS CoreAudio Process Tap")
                                             .font(.system(size: 10.5))
                                             .foregroundStyle(.secondary)
@@ -185,7 +209,7 @@ struct PermissionsView: View {
                                         Image(systemName: audioBadge.icon)
                                             .font(.system(size: 10, weight: .semibold))
                                         Text(audioBadge.label)
-                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .font(uiFont(10.5, weight: .semibold))
                                     }
                                     .foregroundStyle(audioBadge.color)
                                     .padding(.horizontal, 8)
@@ -194,8 +218,10 @@ struct PermissionsView: View {
                                     .clipShape(Capsule())
                                 }
 
-                                Text("Used to route audio in real time through Auralis’s 64-bit Parametric EQ, AutoEQ headphone profiles, Binaural Spatial Audio, Crossfeed, Loudness Normalization, and Live RTA Spectrum across YouTube Music, Spotify, Apple Music, TIDAL, or All Mac Audio.")
-                                    .font(.system(size: 11.5))
+                                Text(isTH
+                                     ? "ใช้สำหรับส่งเสียงแบบเรียลไทม์ผ่านระบบ 64-bit Parametric EQ, โปรไฟล์หูฟัง AutoEQ, MSEB, Binaural Spatial Audio, Crossfeed, Loudness Normalization และ Live RTA Spectrum สำหรับ YouTube Music, Spotify, Apple Music, TIDAL หรือเสียงทั้งหมดของ Mac"
+                                     : "Used to route audio in real time through Auralis’s 64-bit Parametric EQ, AutoEQ headphone profiles, Binaural Spatial Audio, Crossfeed, Loudness Normalization, and Live RTA Spectrum across YouTube Music, Spotify, Apple Music, TIDAL, or All Mac Audio.")
+                                    .font(uiFont(11.3))
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
 
@@ -203,8 +229,10 @@ struct PermissionsView: View {
                                     Image(systemName: "lock.shield.fill")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(YTMTheme.green)
-                                    Text("100% local in-memory DSP — Auralis never records, saves, or uploads your audio.")
-                                        .font(.system(size: 11, weight: .medium))
+                                    Text(isTH
+                                         ? "ประมวลผล DSP ในหน่วยความจำเครื่อง 100% — Auralis ไม่เคยอัด เก็บ หรืออัปโหลดเสียงของคุณ"
+                                         : "100% local in-memory DSP — Auralis never records, saves, or uploads your audio.")
+                                        .font(uiFont(10.8, weight: .medium))
                                         .foregroundStyle(.primary.opacity(0.85))
                                 }
                                 .padding(.horizontal, 10)
@@ -216,8 +244,10 @@ struct PermissionsView: View {
                                 HStack(spacing: 8) {
                                     YTMPillButton(
                                         title: dspService.isRequestingAudioPermission
-                                            ? "Requesting…"
-                                            : (isAudioGrantedOrReady ? "Re-verify Access" : "Grant System Audio Access"),
+                                            ? (isTH ? "กำลังขอสิทธิ์…" : "Requesting…")
+                                            : (isAudioGrantedOrReady
+                                               ? (isTH ? "ตรวจสอบสิทธิ์อีกครั้ง" : "Re-verify Access")
+                                               : (isTH ? "อนุญาตสิทธิ์เสียงระบบ" : "Grant System Audio Access")),
                                         icon: dspService.isRequestingAudioPermission ? "hourglass" : "lock.open.fill",
                                         isAccent: !isAudioGrantedOrReady,
                                         height: 30
@@ -227,7 +257,7 @@ struct PermissionsView: View {
                                     .disabled(dspService.isRequestingAudioPermission)
 
                                     YTMPillButton(
-                                        title: "Open System Settings",
+                                        title: isTH ? "เปิด System Settings" : "Open System Settings",
                                         icon: "gearshape",
                                         height: 30
                                     ) {
@@ -245,7 +275,7 @@ struct PermissionsView: View {
 
                     // Card 2: App Automation (Spotify & Apple Music)
                     VStack(alignment: .leading, spacing: 4) {
-                        YTMSectionLabel(text: "Optional — Multi-App Hub")
+                        YTMSectionLabel(text: isTH ? "ไม่บังคับ — ศูนย์รวมแอปเพลง" : "Optional — Multi-App Hub")
                         YTMCard(padding: 14) {
                             VStack(alignment: .leading, spacing: 9) {
                                 HStack(spacing: 10) {
@@ -259,17 +289,17 @@ struct PermissionsView: View {
                                     }
 
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text("App Automation (Spotify & Apple Music)")
-                                            .font(.system(size: 13, weight: .semibold))
-                                        Text("Requested automatically when you switch to Spotify or Apple Music")
-                                            .font(.system(size: 10.5))
+                                        Text(isTH ? "ควบคุมแอปอัตโนมัติ (Spotify & Apple Music)" : "App Automation (Spotify & Apple Music)")
+                                            .font(uiFont(13, weight: .semibold))
+                                        Text(isTH ? "macOS จะถามอัตโนมัติเมื่อคุณสลับไปแท็บ Spotify หรือ Apple Music" : "Requested automatically when you switch to Spotify or Apple Music")
+                                            .font(uiFont(10.5))
                                             .foregroundStyle(.secondary)
                                     }
 
                                     Spacer()
 
-                                    Text("Optional")
-                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(isTH ? "ไม่บังคับ" : "Optional")
+                                        .font(uiFont(10, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
@@ -277,14 +307,16 @@ struct PermissionsView: View {
                                         .clipShape(Capsule())
                                 }
 
-                                Text("Lets Auralis read now-playing track info, display synced lyrics & listening stats, and send Play/Pause, Skip, Seek, and Volume controls to Spotify and Apple Music.")
-                                    .font(.system(size: 11.5))
+                                Text(isTH
+                                     ? "ช่วยให้ Auralis อ่านชื่อเพลงที่กำลังเล่น แสดงเนื้อเพลงซิงค์ เก็บสถิติการฟัง และสั่งเล่น/หยุด ข้ามเพลง เลื่อนเวลา และปรับเสียงให้ Spotify กับ Apple Music ได้"
+                                     : "Lets Auralis read now-playing track info, display synced lyrics & listening stats, and send Play/Pause, Skip, Seek, and Volume controls to Spotify and Apple Music.")
+                                    .font(uiFont(11.3))
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
 
                                 HStack {
                                     YTMPillButton(
-                                        title: "Automation Settings",
+                                        title: isTH ? "ตั้งค่า Automation" : "Automation Settings",
                                         icon: "arrow.up.forward.app",
                                         height: 26
                                     ) {
@@ -299,7 +331,7 @@ struct PermissionsView: View {
                     }
                     // Card 3: TIDAL Desktop (Helper & Accessibility)
                     VStack(alignment: .leading, spacing: 4) {
-                        YTMSectionLabel(text: "Optional — TIDAL Desktop Integration")
+                        YTMSectionLabel(text: isTH ? "ไม่บังคับ — การเชื่อมต่อ TIDAL Desktop" : "Optional — TIDAL Desktop Integration")
                         YTMCard(padding: 14) {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 10) {
@@ -313,10 +345,10 @@ struct PermissionsView: View {
                                     }
 
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text("TIDAL Desktop Control & Switching")
-                                            .font(.system(size: 13, weight: .bold))
-                                        Text("Metadata helper + Accessibility for background resume")
-                                            .font(.system(size: 10.5))
+                                        Text(isTH ? "ควบคุม TIDAL & สลับเล่นพื้นหลัง" : "TIDAL Desktop Control & Switching")
+                                            .font(uiFont(13, weight: .bold))
+                                        Text(isTH ? "Helper ดึงชื่อเพลง + Accessibility สำหรับสั่งเล่นจากพื้นหลัง" : "Metadata helper + Accessibility for background resume")
+                                            .font(uiFont(10.5))
                                             .foregroundStyle(.secondary)
                                     }
 
@@ -326,7 +358,7 @@ struct PermissionsView: View {
                                         Image(systemName: tidalBadge.icon)
                                             .font(.system(size: 9.5, weight: .semibold))
                                         Text(tidalBadge.label)
-                                            .font(.system(size: 10, weight: .semibold))
+                                            .font(uiFont(10, weight: .semibold))
                                     }
                                     .foregroundStyle(tidalBadge.color)
                                     .padding(.horizontal, 8)
@@ -343,13 +375,17 @@ struct PermissionsView: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(externalBridge.tidalHelperName.map { "\($0) Helper" } ?? "media-control Helper")
                                                 .font(.system(size: 11.5, weight: .semibold))
-                                            Text("Reads live title, artwork & scrubber (no Accessibility needed)")
-                                                .font(.system(size: 10))
+                                            Text(isTH
+                                                 ? "ใช้อ่านชื่อเพลง ปกอัลบั้ม และแถบเวลาสด (ไม่ต้องใช้ Accessibility)"
+                                                 : "Reads live title, artwork & scrubber (no Accessibility needed)")
+                                                .font(uiFont(10))
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        Text(externalBridge.tidalHelperName != nil ? "Installed" : "Missing")
-                                            .font(.system(size: 10, weight: .semibold))
+                                        Text(externalBridge.tidalHelperName != nil
+                                             ? (isTH ? "ติดตั้งแล้ว" : "Installed")
+                                             : (isTH ? "ยังไม่ติดตั้ง" : "Missing"))
+                                            .font(uiFont(10, weight: .semibold))
                                             .foregroundStyle(externalBridge.tidalHelperName != nil ? YTMTheme.green : .orange)
                                     }
 
@@ -360,15 +396,19 @@ struct PermissionsView: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(externalBridge.tidalAccessibilityTrusted ? YTMTheme.green : .orange)
                                         VStack(alignment: .leading, spacing: 1) {
-                                            Text("Accessibility (Background Switching)")
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                            Text("Triggers TIDAL → Playback silently after Apple Music / Spotify")
-                                                .font(.system(size: 10))
+                                            Text(isTH ? "Accessibility (สลับเล่นพื้นหลัง & Shuffle/Repeat)" : "Accessibility (Background Switching & Shuffle/Repeat)")
+                                                .font(uiFont(11.3, weight: .semibold))
+                                            Text(isTH
+                                                 ? "สั่งเมนู TIDAL → Playback แบบเงียบๆ หลังเล่น Apple Music / Spotify"
+                                                 : "Triggers TIDAL → Playback silently after Apple Music / Spotify")
+                                                .font(uiFont(10))
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        Text(externalBridge.tidalAccessibilityTrusted ? "Granted" : "Not Granted")
-                                            .font(.system(size: 10, weight: .semibold))
+                                        Text(externalBridge.tidalAccessibilityTrusted
+                                             ? (isTH ? "อนุญาตแล้ว" : "Granted")
+                                             : (isTH ? "ยังไม่อนุญาต" : "Not Granted"))
+                                            .font(uiFont(10, weight: .semibold))
                                             .foregroundStyle(externalBridge.tidalAccessibilityTrusted ? YTMTheme.green : .orange)
                                     }
                                 }
@@ -376,14 +416,18 @@ struct PermissionsView: View {
                                 .background(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-                                Text("Because TIDAL Desktop has no AppleScript dictionary and macOS MediaRemote only controls the active player, Accessibility (plus a one-time System Events prompt) lets Auralis resume TIDAL without bringing it forward. Turn off **Exclusive Mode** in TIDAL → Settings → Audio if the DSP meter stays flat.")
-                                    .font(.system(size: 10.8))
+                                Text(isTH
+                                     ? "เนื่องจาก TIDAL Desktop ไม่มี AppleScript dictionary และ macOS MediaRemote สั่งได้เฉพาะแอปที่เล่นอยู่ สิทธิ์ Accessibility (พร้อมคำขอ System Events ครั้งแรกครั้งเดียว) จึงช่วยให้ Auralis สั่งเล่น/หยุด/Shuffle/Repeat ของ TIDAL ได้โดยไม่ต้องดึงหน้าต่างแอปขึ้นมาบัง · หากมิเตอร์ DSP นิ่ง ให้ปิด **Exclusive Mode** ใน TIDAL → Settings → Audio"
+                                     : "Because TIDAL Desktop has no AppleScript dictionary and macOS MediaRemote only controls the active player, Accessibility (plus a one-time System Events prompt) lets Auralis resume TIDAL without bringing it forward. Turn off **Exclusive Mode** in TIDAL → Settings → Audio if the DSP meter stays flat.")
+                                    .font(uiFont(10.8))
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
 
                                 HStack(spacing: 8) {
                                     YTMPillButton(
-                                        title: externalBridge.tidalAccessibilityTrusted ? "Re-verify" : "Grant Accessibility",
+                                        title: externalBridge.tidalAccessibilityTrusted
+                                            ? (isTH ? "ตรวจสอบอีกครั้ง" : "Re-verify")
+                                            : (isTH ? "อนุญาต Accessibility" : "Grant Accessibility"),
                                         icon: externalBridge.tidalAccessibilityTrusted ? "arrow.clockwise" : "lock.open.fill",
                                         isAccent: !externalBridge.tidalAccessibilityTrusted,
                                         accentColor: MusicSource.tidal.accentColor,
@@ -397,7 +441,7 @@ struct PermissionsView: View {
                                     }
 
                                     YTMPillButton(
-                                        title: "Accessibility Settings",
+                                        title: isTH ? "ตั้งค่า Accessibility" : "Accessibility Settings",
                                         icon: "gearshape",
                                         height: 28
                                     ) {
@@ -408,7 +452,9 @@ struct PermissionsView: View {
 
                                     if externalBridge.tidalHelperName == nil {
                                         YTMPillButton(
-                                            title: copiedTidalCmd ? "Copied!" : "Copy Install Cmd",
+                                            title: copiedTidalCmd
+                                                ? (isTH ? "คัดลอกแล้ว!" : "Copied!")
+                                                : (isTH ? "คัดลอกคำสั่งติดตั้ง" : "Copy Install Cmd"),
                                             icon: copiedTidalCmd ? "checkmark" : "doc.on.doc",
                                             height: 28
                                         ) {
@@ -447,20 +493,22 @@ struct PermissionsView: View {
 
             // Footer
             HStack(spacing: 10) {
-                Text("You can revisit this anytime in Settings → Permissions")
-                    .font(.system(size: 10.5))
+                Text(isTH ? "เปิดดูหน้านี้ใหม่ได้ตลอดที่ Settings → Permissions" : "You can revisit this anytime in Settings → Permissions")
+                    .font(uiFont(10.5))
                     .foregroundStyle(.secondary)
 
                 Spacer()
 
                 if !isAudioGrantedOrReady {
-                    YTMPillButton(title: "Skip for Now", icon: nil, height: 28) {
+                    YTMPillButton(title: isTH ? "ข้ามไปก่อน" : "Skip for Now", icon: nil, height: 28) {
                         onClose()
                     }
                 }
 
                 YTMPillButton(
-                    title: isAudioGrantedOrReady ? "Continue to Auralis" : "Done",
+                    title: isAudioGrantedOrReady
+                        ? (isTH ? "เข้าสู่ Auralis" : "Continue to Auralis")
+                        : (isTH ? "เสร็จสิ้น" : "Done"),
                     icon: isAudioGrantedOrReady ? "checkmark" : nil,
                     isAccent: isAudioGrantedOrReady,
                     height: 28

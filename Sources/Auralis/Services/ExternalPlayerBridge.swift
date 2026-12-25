@@ -37,6 +37,8 @@ final class ExternalPlayerBridge: ObservableObject {
     @Published private(set) var tidalHelperName: String? = nil
     @Published private(set) var tidalStreamActive: Bool = false
     @Published private(set) var tidalAccessibilityTrusted: Bool = false
+    @Published private(set) var tidalShuffleOn: Bool = false
+    @Published private(set) var tidalRepeatOn: Bool = false
 
     private let playbackState: PlaybackState
     private let scriptQueue = DispatchQueue(label: "com.nonbytes.auralis.external-player", qos: .userInitiated)
@@ -235,6 +237,49 @@ final class ExternalPlayerBridge: ObservableObject {
         if tidalHelperName != nextName { tidalHelperName = nextName }
         let trusted = TidalMediaBridge.isAccessibilityTrusted(prompt: false)
         if tidalAccessibilityTrusted != trusted { tidalAccessibilityTrusted = trusted }
+        if trusted && activeSource == .tidal {
+            refreshTidalMenuStates()
+        }
+    }
+
+    func refreshTidalMenuStates() {
+        guard tidalAccessibilityTrusted else { return }
+        scriptQueue.async { [weak self] in
+            guard let states = TidalMediaBridge.readPlaybackMenuToggles() else { return }
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if self.tidalShuffleOn != states.shuffle { self.tidalShuffleOn = states.shuffle }
+                if self.tidalRepeatOn != states.repeating { self.tidalRepeatOn = states.repeating }
+            }
+        }
+    }
+
+    func toggleTidalShuffle() {
+        guard tidalAccessibilityTrusted else {
+            requestTidalAccessibility()
+            return
+        }
+        tidalShuffleOn.toggle()
+        scriptQueue.async { [weak self] in
+            _ = TidalMediaBridge.sendMenuBarCommand("shuffle")
+            Thread.sleep(forTimeInterval: 0.15)
+            guard let self else { return }
+            Task { @MainActor in self.refreshTidalMenuStates() }
+        }
+    }
+
+    func toggleTidalRepeat() {
+        guard tidalAccessibilityTrusted else {
+            requestTidalAccessibility()
+            return
+        }
+        tidalRepeatOn.toggle()
+        scriptQueue.async { [weak self] in
+            _ = TidalMediaBridge.sendMenuBarCommand("repeat")
+            Thread.sleep(forTimeInterval: 0.15)
+            guard let self else { return }
+            Task { @MainActor in self.refreshTidalMenuStates() }
+        }
     }
 
     func requestTidalAccessibility() {
@@ -500,8 +545,49 @@ final class ExternalPlayerBridge: ObservableObject {
            let url = URL(string: deepLink),
            let scheme = url.scheme?.lowercased(),
            (scheme == "https" || scheme == "music") {
-            NSWorkspace.shared.open(url)
+            if url.host == "listen.tidal.com",
+               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: TidalMediaBridge.bundleID) {
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: cfg)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
             scheduleQuickRefresh()
+        }
+    }
+
+    /// In-app catalog search dropdown for the TIDAL tab (reuses public iTunes metadata, opens directly in TIDAL.app).
+    func searchTidalCatalog(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        searchTask?.cancel()
+        lastSearchQuery = trimmed
+        isSearching = true
+        searchResultsLibrary = []
+        searchResultsCatalog = []
+
+        let regionCode = (Locale.current.region?.identifier.lowercased()).flatMap { $0.count == 2 ? $0 : nil } ?? "th"
+        searchTask = Task { [weak self] in
+            guard let self = self else { return }
+            let rawHits = await Self.fetchAppleCatalogSearch(query: trimmed, country: regionCode)
+            guard !Task.isCancelled else { return }
+            let mapped = rawHits.map { item -> ExternalSearchResult in
+                let q = PlaybackRouter.crossAppSearchQuery(title: item.title, artist: item.artist)
+                let link = Self.tidalSearchURL(query: q)?.absoluteString
+                return ExternalSearchResult(
+                    id: "tidal.\(item.id)",
+                    title: item.title,
+                    artist: item.artist,
+                    album: item.album,
+                    durationSeconds: item.durationSeconds,
+                    artworkURL: item.artworkURL,
+                    appleLibraryDatabaseID: nil,
+                    deepLinkURL: link
+                )
+            }
+            self.searchResultsCatalog = mapped
+            self.isSearching = false
         }
     }
 

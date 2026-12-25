@@ -189,6 +189,34 @@ enum TidalMediaBridge {
                 return "ok"
             end if
             """
+        case "shuffle":
+            body = """
+            if exists menu item "Shuffle" of menu "Playback" of menu bar 1 then
+                click menu item "Shuffle" of menu "Playback" of menu bar 1
+                return "ok"
+            end if
+            """
+        case "repeat":
+            body = """
+            if exists menu item "Repeat" of menu "Playback" of menu bar 1 then
+                click menu item "Repeat" of menu "Playback" of menu bar 1
+                return "ok"
+            end if
+            """
+        case "volup":
+            body = """
+            if exists menu item "Volume up" of menu "Playback" of menu bar 1 then
+                click menu item "Volume up" of menu "Playback" of menu bar 1
+                return "ok"
+            end if
+            """
+        case "voldown":
+            body = """
+            if exists menu item "Volume down" of menu "Playback" of menu bar 1 then
+                click menu item "Volume down" of menu "Playback" of menu bar 1
+                return "ok"
+            end if
+            """
         default:
             return false
         }
@@ -207,6 +235,38 @@ enum TidalMediaBridge {
         var err: NSDictionary?
         let out = script.executeAndReturnError(&err).stringValue
         return err == nil && out == "ok"
+    }
+
+    /// Reads TIDAL's native `Playback` menu checkmarks (`AXMenuItemMarkChar`) for Shuffle & Repeat.
+    /// Returns `nil` when Accessibility isn't granted or TIDAL isn't running.
+    nonisolated static func readPlaybackMenuToggles() -> (shuffle: Bool, repeating: Bool)? {
+        guard isAccessibilityTrusted(prompt: false) else { return nil }
+        let source = """
+        tell application "System Events"
+            if not (exists process "TIDAL") then return ""
+            tell process "TIDAL"
+                set shuf to "0"
+                set rep to "0"
+                try
+                    set m1 to value of attribute "AXMenuItemMarkChar" of menu item "Shuffle" of menu "Playback" of menu bar 1
+                    if m1 is not missing value and m1 is not "" then set shuf to "1"
+                end try
+                try
+                    set m2 to value of attribute "AXMenuItemMarkChar" of menu item "Repeat" of menu "Playback" of menu bar 1
+                    if m2 is not missing value and m2 is not "" then set rep to "1"
+                end try
+                return shuf & "," & rep
+            end tell
+        end tell
+        """
+        guard let script = NSAppleScript(source: source) else { return nil }
+        var err: NSDictionary?
+        guard err == nil,
+              let out = script.executeAndReturnError(&err).stringValue,
+              out.contains(",") else { return nil }
+        let parts = out.split(separator: ",")
+        guard parts.count == 2 else { return nil }
+        return (parts[0] == "1", parts[1] == "1")
     }
 
     /// Sends a transport command via the detected MediaRemote helper.

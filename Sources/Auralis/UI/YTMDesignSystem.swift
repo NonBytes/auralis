@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreText
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
@@ -195,6 +196,43 @@ final class EscClosablePanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         _ = handleEscapeKeyPress(closeOnEscapeWhileEditing: closeOnEscapeWhileEditing, onEscapeClose: onEscapeClose)
+    }
+}
+
+enum AppFonts {
+    private static var didRegister = false
+    private(set) static var hasNotoSansThai = false
+
+    /// Registers bundled variable fonts (Noto Sans Thai, SIL OFL-1.1) for this app process.
+    @MainActor
+    static func registerBundledFonts() {
+        guard !didRegister else { return }
+        didRegister = true
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("Fonts/NotoSansThai.ttf"),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        var err: Unmanaged<CFError>?
+        let ok = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &err)
+        hasNotoSansThai = ok || (NSFont(name: "NotoSansThai-Regular", size: 12) != nil)
+    }
+
+    static func thai(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        guard hasNotoSansThai else { return .system(size: size, weight: weight) }
+        return Font.custom("Noto Sans Thai", size: size).weight(weight)
+    }
+
+    static func ui(size: CGFloat, weight: Font.Weight = .regular, forText text: String) -> Font {
+        if hasNotoSansThai && text.containsThai {
+            return Font.custom("Noto Sans Thai", size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight)
+    }
+}
+
+extension String {
+    var containsThai: Bool {
+        unicodeScalars.contains { (0x0E00...0x0E7F).contains($0.value) }
     }
 }
 

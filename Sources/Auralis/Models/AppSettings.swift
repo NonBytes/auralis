@@ -46,6 +46,7 @@ final class AppSettings: ObservableObject {
         static let appTheme = "appTheme"
         static let activeMusicSource = "activeMusicSource"
         static let hiddenMusicSources = "hiddenMusicSources"
+        static let tidalPreferredSampleRate = "tidalPreferredSampleRate"
         static let dspAudioScope = "dspAudioScope"
         static let customAudioApps = "customAudioApps"
         static let excludedSystemAudioApps = "excludedSystemAudioApps"
@@ -67,6 +68,14 @@ final class AppSettings: ObservableObject {
         static let stereoBalance = "stereoBalance"
         static let monoAudioEnabled = "monoAudioEnabled"
         static let channelSwapEnabled = "channelSwapEnabled"
+        static let monoMakerEnabled = "monoMakerEnabled"
+        static let monoMakerCutoffHz = "monoMakerCutoffHz"
+        static let polarityInvertMode = "polarityInvertMode"
+        static let tpdfDitherMode = "tpdfDitherMode"
+        static let msebEnabled = "msebEnabled"
+        static let msebSettings = "msebSettings"
+        static let aaFilterMode = "aaFilterMode"
+        static let dsdGainMode = "dsdGainMode"
         static let stereoWidth = "stereoWidth"
         static let tubeWarmth = "tubeWarmth"
         static let spatialAudioMode = "spatialAudioMode"
@@ -144,6 +153,7 @@ final class AppSettings: ObservableObject {
     @Published var appTheme: AppTheme { didSet { defaults.set(appTheme.rawValue, forKey: Keys.appTheme) } }
     @Published var activeMusicSource: MusicSource { didSet { defaults.set(activeMusicSource.rawValue, forKey: Keys.activeMusicSource) } }
     @Published var hiddenMusicSources: Set<String> { didSet { defaults.set(Array(hiddenMusicSources).sorted(), forKey: Keys.hiddenMusicSources) } }
+    @Published var tidalPreferredSampleRate: Double { didSet { defaults.set(tidalPreferredSampleRate, forKey: Keys.tidalPreferredSampleRate) } }
 
     var orderedVisibleSources: [MusicSource] {
         let visible = MusicSource.allCases.filter { !hiddenMusicSources.contains($0.rawValue) }
@@ -190,6 +200,20 @@ final class AppSettings: ObservableObject {
     @Published var stereoBalance: Double { didSet { defaults.set(stereoBalance, forKey: Keys.stereoBalance) } }
     @Published var monoAudioEnabled: Bool { didSet { defaults.set(monoAudioEnabled, forKey: Keys.monoAudioEnabled) } }
     @Published var channelSwapEnabled: Bool { didSet { defaults.set(channelSwapEnabled, forKey: Keys.channelSwapEnabled) } }
+    @Published var monoMakerEnabled: Bool { didSet { defaults.set(monoMakerEnabled, forKey: Keys.monoMakerEnabled) } }
+    @Published var monoMakerCutoffHz: Double { didSet { defaults.set(monoMakerCutoffHz, forKey: Keys.monoMakerCutoffHz) } }
+    @Published var polarityInvertMode: PolarityInvertMode { didSet { defaults.set(polarityInvertMode.rawValue, forKey: Keys.polarityInvertMode) } }
+    @Published var tpdfDitherMode: TPDFDitherMode { didSet { defaults.set(tpdfDitherMode.rawValue, forKey: Keys.tpdfDitherMode) } }
+    @Published var msebEnabled: Bool { didSet { defaults.set(msebEnabled, forKey: Keys.msebEnabled) } }
+    @Published var msebSettings: MSEBSettings {
+        didSet {
+            if let data = try? jsonEncoder.encode(msebSettings) {
+                defaults.set(data, forKey: Keys.msebSettings)
+            }
+        }
+    }
+    @Published var aaFilterMode: AntialiasingFilterMode { didSet { defaults.set(aaFilterMode.rawValue, forKey: Keys.aaFilterMode) } }
+    @Published var dsdGainMode: DSDGainMode { didSet { defaults.set(dsdGainMode.rawValue, forKey: Keys.dsdGainMode) } }
     @Published var stereoWidth: Double { didSet { defaults.set(stereoWidth, forKey: Keys.stereoWidth) } }
     @Published var tubeWarmth: Double { didSet { defaults.set(tubeWarmth, forKey: Keys.tubeWarmth) } }
     @Published var spatialAudioMode: SpatialAudioMode { didSet { defaults.set(spatialAudioMode.rawValue, forKey: Keys.spatialAudioMode) } }
@@ -431,6 +455,13 @@ final class AppSettings: ObservableObject {
             Keys.stereoBalance: 0.0,
             Keys.monoAudioEnabled: false,
             Keys.channelSwapEnabled: false,
+            Keys.monoMakerEnabled: false,
+            Keys.monoMakerCutoffHz: 100.0,
+            Keys.polarityInvertMode: PolarityInvertMode.off.rawValue,
+            Keys.tpdfDitherMode: TPDFDitherMode.off.rawValue,
+            Keys.msebEnabled: false,
+            Keys.aaFilterMode: AntialiasingFilterMode.off.rawValue,
+            Keys.dsdGainMode: DSDGainMode.db6.rawValue,
             Keys.stereoWidth: 1.0,
             Keys.tubeWarmth: 0.0,
             Keys.spatialAudioMode: SpatialAudioMode.off.rawValue,
@@ -490,6 +521,8 @@ final class AppSettings: ObservableObject {
             hiddenSet.remove(MusicSource.youtubeMusic.rawValue)
         }
         self.hiddenMusicSources = hiddenSet
+        let savedTidalRate = defaults.double(forKey: Keys.tidalPreferredSampleRate)
+        self.tidalPreferredSampleRate = (savedTidalRate.isFinite && savedTidalRate >= 44_100) ? savedTidalRate : 0
         let scopeRaw = defaults.string(forKey: Keys.dspAudioScope) ?? DSPAudioScope.selectedApps.rawValue
         self.dspAudioScope = DSPAudioScope(rawValue: scopeRaw) ?? .selectedApps
         if let customData = defaults.data(forKey: Keys.customAudioApps),
@@ -522,6 +555,20 @@ final class AppSettings: ObservableObject {
         self.stereoBalance = min(max(defaults.double(forKey: Keys.stereoBalance), -1.0), 1.0)
         self.monoAudioEnabled = defaults.bool(forKey: Keys.monoAudioEnabled)
         self.channelSwapEnabled = defaults.bool(forKey: Keys.channelSwapEnabled)
+        self.monoMakerEnabled = defaults.bool(forKey: Keys.monoMakerEnabled)
+        let savedCutoff = defaults.double(forKey: Keys.monoMakerCutoffHz)
+        self.monoMakerCutoffHz = savedCutoff.isFinite ? min(max(savedCutoff, 60.0), 150.0) : 100.0
+        self.polarityInvertMode = PolarityInvertMode(rawValue: defaults.string(forKey: Keys.polarityInvertMode) ?? "") ?? .off
+        self.tpdfDitherMode = TPDFDitherMode(rawValue: defaults.string(forKey: Keys.tpdfDitherMode) ?? "") ?? .off
+        self.msebEnabled = defaults.bool(forKey: Keys.msebEnabled)
+        if let msebData = defaults.data(forKey: Keys.msebSettings),
+           let decoded = try? jsonDecoder.decode(MSEBSettings.self, from: msebData) {
+            self.msebSettings = decoded
+        } else {
+            self.msebSettings = .neutral
+        }
+        self.aaFilterMode = AntialiasingFilterMode(rawValue: defaults.string(forKey: Keys.aaFilterMode) ?? "") ?? .off
+        self.dsdGainMode = DSDGainMode(rawValue: defaults.string(forKey: Keys.dsdGainMode) ?? "") ?? .db6
         let w = defaults.double(forKey: Keys.stereoWidth)
         self.stereoWidth = (w >= 0.5 && w <= 1.5) ? w : 1.0
         self.tubeWarmth = min(max(defaults.double(forKey: Keys.tubeWarmth), 0.0), 1.0)

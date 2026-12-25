@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppFonts.registerBundledFonts()
         let shouldStartHidden = settings.startHiddenInMenuBar && Self.wasLaunchedAsLoginItem()
         NSApp.setActivationPolicy(.regular)
         applyAppTheme(settings.appTheme)
@@ -618,6 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var lastAppliedMusicSource: MusicSource?
+    private var previousNonTidalSampleRate: Double = 0
     private var sourceSwitchHUDTask: Task<Void, Never>?
 
     private func handleMusicSourceSwitch(to source: MusicSource) {
@@ -656,10 +658,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyMusicSourceState(_ source: MusicSource, notifyHUD: Bool) {
+        let prevSource = lastAppliedMusicSource
         lastAppliedMusicSource = source
         webViewController.isActiveSource = (source == .youtubeMusic)
         localPlayerService?.isActiveSource = (source == .localFiles)
         externalPlayerBridge.setActiveSource(source)
+
+        // Auto-switch DAC sample rate to user's pinned TIDAL clock, restoring default clock when leaving TIDAL.
+        if source == .tidal && settings.tidalPreferredSampleRate >= 44_100 {
+            let currentRate = nativeAudioDSPService.liveSampleRate
+            if abs(currentRate - settings.tidalPreferredSampleRate) > 10.0 {
+                if previousNonTidalSampleRate < 44_100 {
+                    previousNonTidalSampleRate = currentRate
+                }
+                _ = nativeAudioDSPService.matchOutputSampleRateIfNeeded(targetSampleRate: settings.tidalPreferredSampleRate)
+            }
+        } else if prevSource == .tidal && source != .tidal && previousNonTidalSampleRate >= 44_100 {
+            let restoreRate = previousNonTidalSampleRate
+            previousNonTidalSampleRate = 0
+            _ = nativeAudioDSPService.matchOutputSampleRateIfNeeded(targetSampleRate: restoreRate)
+        }
 
         if source == .youtubeMusic {
             webViewController.forceSync()

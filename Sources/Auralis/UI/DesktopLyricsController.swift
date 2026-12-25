@@ -209,14 +209,14 @@ private struct DesktopLyricsOverlayView: View {
             if let info = activeLineInfo(at: time) {
                 VStack(spacing: 3) {
                     Text(info.text)
-                        .font(.system(size: settings.desktopLyricsFontSize, weight: .bold, design: .rounded))
+                        .font(AppFonts.ui(size: settings.desktopLyricsFontSize, weight: .bold, forText: info.text))
                         .foregroundStyle(.white.opacity(displayIsPlaying ? 1.0 : 0.72))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
 
                     if let sec = info.secondary, !sec.isEmpty {
                         Text(sec)
-                            .font(.system(size: max(11, settings.desktopLyricsFontSize - 4.5), weight: .medium, design: .rounded))
+                            .font(AppFonts.ui(size: max(11, settings.desktopLyricsFontSize - 4.5), weight: .medium, forText: sec))
                             .foregroundStyle(.white.opacity(displayIsPlaying ? 0.84 : 0.6))
                             .multilineTextAlignment(.center)
                             .lineLimit(1)

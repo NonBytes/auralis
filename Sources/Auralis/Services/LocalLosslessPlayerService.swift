@@ -38,6 +38,9 @@ struct LocalAudioTrack: Identifiable, Codable, Equatable {
     var channels: Int
     var codecLabel: String
     var fileSizeBytes: Int64? = nil
+    var replayGain: ReplayGainTags? = nil
+    var isMQA: Bool? = nil
+    var isDSD: Bool? = nil
 
     var url: URL { URL(fileURLWithPath: filePath) }
 
@@ -181,6 +184,37 @@ private final class LocalStereoRing: @unchecked Sendable {
     }
 }
 
+/// Tracks exact sample-frame boundary when Gapless Playback streams track N+1 directly into the ring buffer.
+private struct GaplessBoundary: Sendable {
+    let startPlayedFrames: Int64
+    let nextTrackIndex: Int
+}
+
+private final class GaplessQueueBox: @unchecked Sendable {
+    private var lock = os_unfair_lock()
+    private var pending: [GaplessBoundary] = []
+
+    func reset() {
+        os_unfair_lock_lock(&lock)
+        pending.removeAll()
+        os_unfair_lock_unlock(&lock)
+    }
+
+    func enqueue(startPlayedFrames: Int64, nextTrackIndex: Int) {
+        os_unfair_lock_lock(&lock)
+        pending.append(GaplessBoundary(startPlayedFrames: startPlayedFrames, nextTrackIndex: nextTrackIndex))
+        os_unfair_lock_unlock(&lock)
+    }
+
+    func popReached(playedFrames: Int64) -> GaplessBoundary? {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        guard let first = pending.first, playedFrames >= first.startPlayedFrames else { return nil }
+        pending.removeFirst()
+        return first
+    }
+}
+
 private final class DecodeGenerationBox: @unchecked Sendable {
     private var lock = os_unfair_lock()
     private var value: Int = 0
@@ -239,7 +273,7 @@ private final class LocalRenderStateBox: @unchecked Sendable {
 @MainActor
 final class LocalLosslessPlayerService: ObservableObject {
     nonisolated static let supportedExtensions: Set<String> = [
-        "flac", "alac", "wav", "wave", "aif", "aiff", "m4a", "mp3", "aac", "caf"
+        "flac", "alac", "wav", "wave", "aif", "aiff", "m4a", "mp3", "aac", "caf", "dsf", "dff"
     ]
 
     @Published private(set) var tracks: [LocalAudioTrack] = [] {
@@ -265,13 +299,38 @@ final class LocalLosslessPlayerService: ObservableObject {
     @Published var autoSampleRateEnabled: Bool = true {
         didSet { UserDefaults.standard.set(autoSampleRateEnabled, forKey: "localPlayer.autoSampleRate") }
     }
+    @Published var gaplessEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(gaplessEnabled, forKey: "localPlayer.gapless") }
+    }
+    @Published var replayGainMode: ReplayGainMode = .off {
+        didSet {
+            UserDefaults.standard.set(replayGainMode.rawValue, forKey: "localPlayer.replayGainMode")
+            updateRenderFlags()
+        }
+    }
+    @Published var dsdGainMode: DSDGainMode = .db6 {
+        didSet {
+            UserDefaults.standard.set(dsdGainMode.rawValue, forKey: "localPlayer.dsdGainMode")
+        }
+    }
+    @Published var exclusiveHogModeEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(exclusiveHogModeEnabled, forKey: "localPlayer.hogMode")
+            reconcileHogMode()
+        }
+    }
+    @Published private(set) var isHogModeActive: Bool = false
     @Published var shuffleEnabled: Bool = false
     @Published var repeatMode: LocalRepeatMode = .off
     @Published var searchQuery: String = ""
     @Published var selectedFormatFilter: String = "All"
     @Published private(set) var lastStatusMessage: String? = nil
 
-    var isActiveSource: Bool = false
+    var isActiveSource: Bool = false {
+        didSet {
+            if !isActiveSource { releaseHogModeIfActive() }
+        }
+    }
     var onPlaybackStarted: (() -> Void)?
     var onStateChanged: (() -> Void)?
 
@@ -280,6 +339,10 @@ final class LocalLosslessPlayerService: ObservableObject {
     private let ring = LocalStereoRing()
     private let decodeQueue = DispatchQueue(label: "com.nonbytes.auralis.local-decode", qos: .userInitiated)
     private let storageURL: URL?
+    private let hogController = AudioDeviceHogController()
+    private let gaplessBox = GaplessQueueBox()
+    private var currentTrackStartFrame: Int64 = 0
+    private var terminateObserver: NSObjectProtocol?
 
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
@@ -371,8 +434,101 @@ final class LocalLosslessPlayerService: ObservableObject {
         if UserDefaults.standard.object(forKey: "localPlayer.autoSampleRate") != nil {
             self.autoSampleRateEnabled = UserDefaults.standard.bool(forKey: "localPlayer.autoSampleRate")
         }
+        if UserDefaults.standard.object(forKey: "localPlayer.gapless") != nil {
+            self.gaplessEnabled = UserDefaults.standard.bool(forKey: "localPlayer.gapless")
+        }
+        if let rgRaw = UserDefaults.standard.string(forKey: "localPlayer.replayGainMode"),
+           let rg = ReplayGainMode(rawValue: rgRaw) {
+            self.replayGainMode = rg
+        }
+        if let dsdRaw = UserDefaults.standard.string(forKey: "localPlayer.dsdGainMode"),
+           let dg = DSDGainMode(rawValue: dsdRaw) {
+            self.dsdGainMode = dg
+        }
+        self.exclusiveHogModeEnabled = UserDefaults.standard.bool(forKey: "localPlayer.hogMode")
+        let hogRef = self.hogController
+        self.terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            hogRef.releaseHogMode()
+        }
         loadLibrary()
         updateRenderFlags()
+    }
+
+    deinit {
+        if let obs = terminateObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        hogController.releaseHogMode()
+    }
+
+    // MARK: - Exclusive DAC Hog Mode & M3U8 Playlists
+
+    private func reconcileHogMode() {
+        if exclusiveHogModeEnabled && isPlaying && isActiveSource {
+            let devID = dspService.currentDefaultOutputDeviceID()
+            let acquired = hogController.acquireHogMode(deviceID: devID)
+            if isHogModeActive != acquired { isHogModeActive = acquired }
+            if !acquired {
+                lastStatusMessage = "Exclusive DAC mode unavailable for this output device"
+            }
+        } else {
+            releaseHogModeIfActive()
+        }
+    }
+
+    private func releaseHogModeIfActive() {
+        if hogController.isActive {
+            hogController.releaseHogMode()
+        }
+        if isHogModeActive { isHogModeActive = false }
+    }
+
+    func importM3U8(from playlistURL: URL) {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: playlistURL.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let size = (attrs[.size] as? NSNumber)?.int64Value,
+              size >= 0 && size <= 5 * 1024 * 1024,
+              let content = try? String(contentsOf: playlistURL, encoding: .utf8) else {
+            lastStatusMessage = "Could not read playlist file (max 5 MB)"
+            return
+        }
+        let baseDir = playlistURL.deletingLastPathComponent()
+        let urls = LocalPlaylistIO.parseM3U8(content, baseDirectory: baseDir)
+            .filter { Self.supportedExtensions.contains($0.pathExtension.lowercased()) }
+        guard !urls.isEmpty else {
+            lastStatusMessage = "No supported audio tracks found in playlist"
+            return
+        }
+        addURLs(urls)
+    }
+
+    func exportM3U8(to destinationURL: URL) -> Bool {
+        let text = LocalPlaylistIO.exportM3U8(tracks: tracks)
+        do {
+            try text.write(to: destinationURL, atomically: true, encoding: .utf8)
+            lastStatusMessage = "Exported \(tracks.count) tracks to \(destinationURL.lastPathComponent)"
+            return true
+        } catch {
+            lastStatusMessage = "Failed to export playlist"
+            return false
+        }
+    }
+
+    func moveTrack(from sourceIndex: Int, to destinationIndex: Int) {
+        guard tracks.indices.contains(sourceIndex),
+              destinationIndex >= 0, destinationIndex <= tracks.count else { return }
+        let moving = tracks.remove(at: sourceIndex)
+        let target = min(destinationIndex, tracks.count)
+        tracks.insert(moving, at: target)
+        if let cur = currentTrack {
+            activeTrackIndex = tracks.firstIndex(where: { $0.id == cur.id })
+        }
+        saveLibrary()
     }
 
     // MARK: - Library Management
@@ -487,6 +643,7 @@ final class LocalLosslessPlayerService: ObservableObject {
 
         activeTrackIndex = index
         currentTrack = track
+        currentTrackStartFrame = 0
         lastReportedPosition = 0
         currentArtworkURLString = ""
 
@@ -504,6 +661,7 @@ final class LocalLosslessPlayerService: ObservableObject {
         startDecoding(track: track, startFrame: 0)
         isPlaying = true
         updateRenderFlags()
+        reconcileHogMode()
         try? engine?.start()
         startPositionTimer()
         syncToPlaybackStateIfActive()
@@ -566,6 +724,7 @@ final class LocalLosslessPlayerService: ObservableObject {
         onPlaybackStarted?()
         isPlaying = true
         updateRenderFlags()
+        reconcileHogMode()
         if engine?.isRunning != true {
             try? engine?.start()
         }
@@ -578,6 +737,7 @@ final class LocalLosslessPlayerService: ObservableObject {
         guard isPlaying else { return }
         isPlaying = false
         updateRenderFlags()
+        releaseHogModeIfActive()
         stopPositionTimer()
         syncToPlaybackStateIfActive()
         onStateChanged?()
@@ -585,11 +745,14 @@ final class LocalLosslessPlayerService: ObservableObject {
 
     func stopPlayback() {
         _ = generationBox.bump()
+        gaplessBox.reset()
         isPlaying = false
         updateRenderFlags()
+        releaseHogModeIfActive()
         stopPositionTimer()
         engine?.pause()
         ring.reset(startFrame: 0)
+        currentTrackStartFrame = 0
         lastReportedPosition = 0
         onStateChanged?()
     }
@@ -746,63 +909,142 @@ final class LocalLosslessPlayerService: ObservableObject {
     }
 
     private func updateRenderFlags() {
-        let g: Float = isMuted ? 0.0 : Float(max(0, min(100, volume)) / 100.0)
+        var g: Float = isMuted ? 0.0 : Float(max(0, min(100, volume)) / 100.0)
+        if !bitPerfectEnabled, replayGainMode != .off, let rg = currentTrack?.replayGain {
+            g *= rg.linearGain(mode: replayGainMode)
+        }
         renderBox.update(isPlaying: isPlaying, gain: g, bitPerfect: bitPerfectEnabled)
     }
 
     private func startDecoding(track: LocalAudioTrack, startFrame: Int64) {
         let gen = generationBox.bump()
         let genBox = self.generationBox
-        let url = track.url
         let ringRef = self.ring
+        let gapBox = self.gaplessBox
+        gapBox.reset()
+        currentTrackStartFrame = 0
         ringRef.reset(startFrame: startFrame)
 
-        decodeQueue.async {
-            guard let file = try? AVAudioFile(forReading: url) else {
-                ringRef.markEOF()
-                return
-            }
-            let fmt = file.processingFormat
-            let chunkFrames: AVAudioFrameCount = 4096
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
-                ringRef.markEOF()
-                return
-            }
-            file.framePosition = max(0, min(startFrame, file.length))
+        // Snapshot tracks for safe lock-free Gapless chaining on decodeQueue
+        let snapshotTracks = tracks
+        let initialIndex = activeTrackIndex
+        let allowGapless = gaplessEnabled
+        let repMode = repeatMode
+        let shuf = shuffleEnabled
+        let expectedSR = track.sampleRate
+        let dsdLinearGain = dsdGainMode.linearGain
 
-            while true {
+        decodeQueue.async {
+            if track.isDSD == true || DSDDecoder.supportedExtensions.contains(track.url.pathExtension.lowercased()),
+               let dsdInfo = DSDDecoder.parseInfo(from: track.url) {
+                DSDDecoder.decodeStream(
+                    url: track.url,
+                    info: dsdInfo,
+                    startPCMFrame: startFrame,
+                    gainLinear: dsdLinearGain,
+                    lpfCutoffHz: 30_000,
+                    shouldContinue: { genBox.current() == gen },
+                    emit: { ptrL, ptrR, frameCount in
+                        var written = 0
+                        while written < frameCount && genBox.current() == gen {
+                            let w = ringRef.write(srcL: ptrL.advanced(by: written), srcR: ptrR.advanced(by: written), frameCount: frameCount - written)
+                            written += w
+                            if w == 0 { Thread.sleep(forTimeInterval: 0.010) }
+                        }
+                    }
+                )
+                ringRef.markEOF()
+                return
+            }
+
+            var currentIndex = initialIndex
+            var currentURL = track.url
+            var currentStartFrame = startFrame
+            var cumulativeEnqueuedFrames = startFrame
+            var chainedCount = 0
+
+            while chainedCount < 500 {
                 guard genBox.current() == gen else { return }
-                if ringRef.availableToWrite() < Int(chunkFrames) {
-                    Thread.sleep(forTimeInterval: 0.010)
-                    continue
-                }
-                do {
-                    try file.read(into: buffer, frameCount: chunkFrames)
-                } catch {
+                guard let file = try? AVAudioFile(forReading: currentURL) else {
                     ringRef.markEOF()
                     return
                 }
-                let n = Int(buffer.frameLength)
-                if n == 0 {
+                let fmt = file.processingFormat
+                guard abs(fmt.sampleRate - expectedSR) <= 1.0 else {
                     ringRef.markEOF()
                     return
                 }
-                guard let chData = buffer.floatChannelData else {
+                let chunkFrames: AVAudioFrameCount = 4096
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
                     ringRef.markEOF()
                     return
                 }
-                let ptrL = chData[0]
-                let ptrR = fmt.channelCount > 1 ? chData[1] : ptrL
-                var written = 0
-                while written < n {
+                file.framePosition = max(0, min(currentStartFrame, file.length))
+
+                var readCleanlyToEOF = false
+                while true {
                     guard genBox.current() == gen else { return }
-                    let w = ringRef.write(srcL: ptrL.advanced(by: written), srcR: ptrR.advanced(by: written), frameCount: n - written)
-                    written += w
-                    if w == 0 {
+                    if ringRef.availableToWrite() < Int(chunkFrames) {
                         Thread.sleep(forTimeInterval: 0.010)
+                        continue
+                    }
+                    do {
+                        try file.read(into: buffer, frameCount: chunkFrames)
+                    } catch {
+                        readCleanlyToEOF = true
+                        break
+                    }
+                    let n = Int(buffer.frameLength)
+                    if n == 0 {
+                        readCleanlyToEOF = true
+                        break
+                    }
+                    guard let chData = buffer.floatChannelData else {
+                        ringRef.markEOF()
+                        return
+                    }
+                    let ptrL = chData[0]
+                    let ptrR = fmt.channelCount > 1 ? chData[1] : ptrL
+                    var written = 0
+                    while written < n {
+                        guard genBox.current() == gen else { return }
+                        let w = ringRef.write(srcL: ptrL.advanced(by: written), srcR: ptrR.advanced(by: written), frameCount: n - written)
+                        written += w
+                        cumulativeEnqueuedFrames += Int64(w)
+                        if w == 0 {
+                            Thread.sleep(forTimeInterval: 0.010)
+                        }
                     }
                 }
+
+                // Chain seamlessly into the next same-sample-rate track for true 0 ms Gapless Playback
+                if readCleanlyToEOF, allowGapless, !shuf, let idx = currentIndex {
+                    let nextIdx: Int?
+                    if repMode == .one {
+                        nextIdx = idx
+                    } else if idx + 1 < snapshotTracks.count {
+                        nextIdx = idx + 1
+                    } else if repMode == .all, !snapshotTracks.isEmpty {
+                        nextIdx = 0
+                    } else {
+                        nextIdx = nil
+                    }
+                    if let ni = nextIdx,
+                       snapshotTracks.indices.contains(ni),
+                       abs(snapshotTracks[ni].sampleRate - expectedSR) <= 1.0,
+                       FileManager.default.fileExists(atPath: snapshotTracks[ni].filePath) {
+                        gapBox.enqueue(startPlayedFrames: cumulativeEnqueuedFrames, nextTrackIndex: ni)
+                        currentIndex = ni
+                        currentURL = snapshotTracks[ni].url
+                        currentStartFrame = 0
+                        chainedCount += 1
+                        continue
+                    }
+                }
+                ringRef.markEOF()
+                return
             }
+            ringRef.markEOF()
         }
     }
 
@@ -825,7 +1067,27 @@ final class LocalLosslessPlayerService: ObservableObject {
     private func tickPosition() {
         guard isPlaying, let track = currentTrack else { return }
         let (frames, finished) = ring.currentPlayedFrames()
-        let pos = min(track.duration > 0 ? track.duration : Double.greatestFiniteMagnitude, Double(frames) / max(1, track.sampleRate))
+
+        // Seamlessly flip track metadata/artwork on the exact Gapless sample boundary
+        if let handoff = gaplessBox.popReached(playedFrames: frames),
+           tracks.indices.contains(handoff.nextTrackIndex) {
+            currentTrackStartFrame = handoff.startPlayedFrames
+            let nextTrack = tracks[handoff.nextTrackIndex]
+            activeTrackIndex = handoff.nextTrackIndex
+            currentTrack = nextTrack
+            lastReportedPosition = 0
+            loadArtworkAsync(for: nextTrack.url)
+            updateRenderFlags()
+            syncToPlaybackStateIfActive()
+            onStateChanged?()
+        }
+
+        let activeTrack = currentTrack ?? track
+        let trackFrames = max(0, frames - currentTrackStartFrame)
+        let pos = min(
+            activeTrack.duration > 0 ? activeTrack.duration : Double.greatestFiniteMagnitude,
+            Double(trackFrames) / max(1, activeTrack.sampleRate)
+        )
         if abs(pos - lastReportedPosition) >= 0.05 || finished {
             lastReportedPosition = pos
             if isActiveSource {
@@ -851,6 +1113,25 @@ final class LocalLosslessPlayerService: ObservableObject {
     }
 
     nonisolated static func extractMetadata(from url: URL) async -> LocalAudioTrack? {
+        if DSDDecoder.supportedExtensions.contains(url.pathExtension.lowercased()),
+           let dsdInfo = DSDDecoder.parseInfo(from: url) {
+            let fileSizeBytes = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value
+            return LocalAudioTrack(
+                filePath: url.path,
+                title: url.deletingPathExtension().lastPathComponent,
+                artist: "DSD Audio",
+                album: "\(dsdInfo.badgeLabel) · \(dsdInfo.format.rawValue) → PCM",
+                duration: dsdInfo.durationSeconds,
+                sampleRate: dsdInfo.outputPCMSampleRate,
+                bitDepth: 1,
+                channels: dsdInfo.channels,
+                codecLabel: dsdInfo.badgeLabel,
+                fileSizeBytes: fileSizeBytes,
+                replayGain: nil,
+                isMQA: false,
+                isDSD: true
+            )
+        }
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let fmt = file.fileFormat
         let procFmt = file.processingFormat
@@ -895,6 +1176,8 @@ final class LocalLosslessPlayerService: ObservableObject {
         }
 
         let fileSizeBytes = ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value
+        let replayGain = ReplayGainTags.read(from: url)
+        let isMQA = ReplayGainTags.detectMQAMarker(from: url)
 
         return LocalAudioTrack(
             filePath: url.path,
@@ -906,7 +1189,10 @@ final class LocalLosslessPlayerService: ObservableObject {
             bitDepth: bitDepth,
             channels: channels,
             codecLabel: codec,
-            fileSizeBytes: fileSizeBytes
+            fileSizeBytes: fileSizeBytes,
+            replayGain: replayGain,
+            isMQA: isMQA ? true : nil,
+            isDSD: nil
         )
     }
 

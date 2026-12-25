@@ -9,13 +9,13 @@ final class HelpGuideWindowController: NSWindowController {
     init(version: String) {
         self.version = version
         let window = EscClosableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 680),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Auralis Guide & Features"
-        window.minSize = NSSize(width: 580, height: 480)
+        window.minSize = NSSize(width: 620, height: 500)
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -43,18 +43,51 @@ final class HelpGuideWindowController: NSWindowController {
     }
 }
 
-private struct GuideItem: Identifiable {
-    let name: String
-    let detail: String
-    var keys: String? = nil
+private enum HelpGuideLang: String, CaseIterable, Identifiable {
+    case en = "EN"
+    case th = "TH"
+    var id: String { rawValue }
+}
 
-    var id: String { name }
+private struct GuideItem: Identifiable {
+    let id: String
+    let nameEN: String
+    let nameTH: String
+    let detailEN: String
+    let detailTH: String
+    let tipEN: String?
+    let tipTH: String?
+    let keys: String?
+
+    init(
+        _ id: String,
+        nameEN: String,
+        nameTH: String,
+        detailEN: String,
+        detailTH: String,
+        tipEN: String? = nil,
+        tipTH: String? = nil,
+        keys: String? = nil
+    ) {
+        self.id = id
+        self.nameEN = nameEN
+        self.nameTH = nameTH
+        self.detailEN = detailEN
+        self.detailTH = detailTH
+        self.tipEN = tipEN
+        self.tipTH = tipTH
+        self.keys = keys
+    }
 }
 
 private struct GuideSection: Identifiable {
     let id: String
     let icon: String
-    let title: String
+    let color: Color
+    let titleEN: String
+    let titleTH: String
+    let chipEN: String
+    let chipTH: String
     var keys: String? = nil
     let items: [GuideItem]
 }
@@ -64,8 +97,11 @@ struct HelpGuideView: View {
     let version: String
     let onClose: () -> Void
 
+    @State private var lang: HelpGuideLang = .en
+    @State private var selectedCategory: String = "all"
     @State private var searchQuery: String = ""
 
+    private var isTH: Bool { lang == .th }
     private var cardBg: Color { YTMTheme.card(colorScheme) }
     private var cardBorder: Color { YTMTheme.cardBorder(colorScheme) }
 
@@ -73,178 +109,247 @@ struct HelpGuideView: View {
         GuideSection(
             id: "hub",
             icon: "music.note.house.fill",
-            title: "5-Source Unified Music Hub",
+            color: YTMTheme.red,
+            titleEN: "5-Source Unified Music Hub",
+            titleTH: "ศูนย์รวมเพลง 5 แหล่ง (Music Hub)",
+            chipEN: "Hub & TIDAL",
+            chipTH: "Hub & TIDAL",
             items: [
-                GuideItem(
-                    name: "YouTube Music / Spotify / Apple Music / TIDAL / Local Lossless",
-                    detail: "Switch tabs instantly using the top toolbar pill or shortcuts. Drag & drop FLAC, ALAC, WAV, AIFF, M4A, or MP3 files/folders into Local for Direct-to-DSP or Bit-Perfect playback with auto DAC sample-rate matching.",
-                    keys: "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 / ⌥⌘5"
-                ),
-                GuideItem(
-                    name: "Unified Toolbar Transport",
-                    detail: "Live pill always controls whichever app is actively playing, even while browsing another tab."
-                ),
-                GuideItem(
-                    name: "Cross-App Song Jumper",
-                    detail: "Open Command Palette or right-click the Dock icon → Open Current Song In… to jump the playing song to another service.",
-                    keys: "⌘K"
-                ),
-                GuideItem(
-                    name: "Smart Exclusive Playback",
-                    detail: "Starting playback in one app pauses the others automatically without launching closed apps."
-                )
+                GuideItem("sources",
+                          nameEN: "YouTube Music · Spotify · Apple Music · TIDAL · Local Lossless",
+                          nameTH: "YouTube Music · Spotify · Apple Music · TIDAL · Local Lossless",
+                          detailEN: "Switch between all 5 music sources instantly with per-app brand theming, zero-flicker transitions, and automatic exclusive playback (starting one app pauses the others without launching closed apps).",
+                          detailTH: "สลับฟังทั้ง 5 แอปได้ทันทีพร้อมธีมสีเฉพาะของแต่ละแอป และระบบ Smart Exclusive Playback (กดเล่นแอปหนึ่ง แอปอื่นที่เปิดอยู่จะหยุดให้อัตโนมัติ โดยไม่เปิดแอปที่ปิดอยู่)",
+                          keys: "⌥⌘1 – ⌥⌘5"),
+                GuideItem("show_hide_tabs",
+                          nameEN: "Customizable Show / Hide Tabs",
+                          nameTH: "เลือกเปิด/ปิดแท็บแอปด้านบนได้",
+                          detailEN: "Hide apps you don't use in Settings → General → Music Hub Tabs. The top toolbar pill resizes automatically and always keeps at least 1 tab visible.",
+                          detailTH: "ปิดแอปที่ไม่ได้ใช้ได้ใน Settings → General → Music Hub Tabs แถบ switcher ด้านบนจะหด/ขยายขนาดให้อัตโนมัติ และบังคับเหลืออย่างน้อย 1 แท็บเสมอ"),
+                GuideItem("unified_transport",
+                          nameEN: "Unified Toolbar Transport & Cross-App Song Jumper",
+                          nameTH: "แถบควบคุมกลาง & ข้ามแอปฟังเพลงเดียวกัน",
+                          detailEN: "The live toolbar pill always controls whichever app is actively playing, even while browsing another tab. Use ⌘K or right-click Dock → Open Current Song In… to jump and auto-play on YouTube Music, Apple Music Library, or Local Lossless.",
+                          detailTH: "แถบเล่นด้านบนจะคุมแอปที่กำลังเล่นเพลงจริงเสมอแม้ดูแท็บอื่นอยู่ กด ⌘K หรือคลิกขวาที่ Dock → Open Current Song In… เพื่อกระโดดไปเปิดเพลงเดียวกันข้ามแอปได้ทันที (auto-play บน YT Music, Apple Music Library และ Local)",
+                          keys: "⌘K"),
+                GuideItem("tidal",
+                          nameEN: "TIDAL Desktop Integration (Zero-OAuth)",
+                          nameTH: "การเชื่อมต่อ TIDAL Desktop (ไม่ต้องล็อกอิน API)",
+                          detailEN: "Routes TIDAL.app HiRes FLAC audio directly through Auralis's 64-bit PEQ, MSEB, Spatial Audio & meters. Includes optional media-control stream for metadata/artwork, Shuffle & Repeat via Playback menu, 64-bit DSP Volume (-48..0 dB + Unity 0 dB), pinned per-tab DAC Sample Rate chips, and in-app Quick Search dropdown.",
+                          detailTH: "ดึงเสียง HiRes FLAC จาก TIDAL.app เข้าสู่ 64-bit PEQ, MSEB, Spatial และมิเตอร์ของ Auralis โดยตรง รองรับ media-control สำหรับชื่อเพลง/ปกแบบเรียลไทม์, ปุ่ม Shuffle/Repeat, 64-bit DSP Volume (-48..0 dB + ปุ่ม 0 dB), ปักหมุด DAC Sample Rate ประจำแท็บ และช่องค้นหาเปิดตรงเข้า TIDAL.app",
+                          tipEN: "Install optional helper: brew tap ungive/media-control && brew trust ungive/media-control && brew install media-control. Disable Exclusive Mode in TIDAL settings for DSP capture, and grant Accessibility in Settings → Permissions for silent background switching.",
+                          tipTH: "ติดตั้ง helper (ไม่บังคับ): brew tap ungive/media-control && brew trust ungive/media-control && brew install media-control · ปิด Exclusive Mode ใน TIDAL เพื่อให้ DSP จับเสียงได้ · กด Allow Accessibility ใน Settings → Permissions เพื่อให้สั่งเล่นพื้นหลังได้เนียนๆ")
+            ]
+        ),
+        GuideSection(
+            id: "local",
+            icon: "opticaldisc.fill",
+            color: Color(red: 0.90, green: 0.62, blue: 0.14),
+            titleEN: "Local Lossless & DSD Player",
+            titleTH: "เครื่องเล่นไฟล์ Local Lossless & DSD",
+            chipEN: "Local Lossless",
+            chipTH: "Local Lossless",
+            keys: "⌥⌘5",
+            items: [
+                GuideItem("local_formats",
+                          nameEN: "FLAC · ALAC · WAV · AIFF · M4A · MP3 · AAC · CAF · DSD (.dsf / .dff)",
+                          nameTH: "รองรับ FLAC · ALAC · WAV · AIFF · M4A · MP3 · AAC · CAF · DSD (.dsf / .dff)",
+                          detailEN: "Native AVAudioSourceNode pull engine with drag-and-drop file/folder import, format filter chips, persistent library, embedded artwork, track spec tiles (Codec, Bit Depth, Sample Rate, Est. Bitrate, File Size, Channels), and .m3u8 playlist Import/Export.",
+                          detailTH: "Engine แบบ native AVAudioSourceNode ลากไฟล์หรือทั้งโฟลเดอร์มาวางได้เลย มีตัวกรองตามฟอร์แมต, แสดงสเปกไฟล์ครบ, ปกอัลบั้ม, และ Import/Export เพลย์ลิสต์ .m3u8"),
+                GuideItem("bit_perfect_hog",
+                          nameEN: "Bit-Perfect Bypass · Exclusive DAC (Hog Mode) · Auto-Match Sample Rate",
+                          nameTH: "Bit-Perfect Bypass · Exclusive DAC (Hog Mode) · ปรับ DAC ตามไฟล์",
+                          detailEN: "Direct Unity 0.0 dB bypass keeps passive spectrum/dBTP/LUFS monitoring active without altering a single audio bit. Exclusive DAC (Hog Mode) blocks macOS alerts and automatically releases the DAC on pause, stop, tab switch, or quit. Auto-Match switches your DAC clock to match the track.",
+                          detailTH: "โหมด Bit-Perfect ส่งเสียง Unity 0.0 dB ตรงไม่ผ่าน EQ/limiter (แต่มิเตอร์และสเปกตรัมยังอ่านค่าแบบ read-only ได้) · Hog Mode ล็อก DAC ป้องกันเสียงแจ้งเตือนแทรกและคืนเครื่องอัตโนมัติเมื่อหยุด/สลับแท็บ/ปิดแอป · Auto-Match ปรับ sample rate ของ DAC ให้ตรงกับไฟล์"),
+                GuideItem("gapless_rg",
+                          nameEN: "Gapless Playback & ReplayGain 2.0",
+                          nameTH: "Gapless Playback & ReplayGain 2.0",
+                          detailEN: "Gapless preloads the next same-sample-rate track into the active ring buffer for 0 ms seamless album/concert transitions. ReplayGain reads REPLAYGAIN_* tags directly from FLAC, MP3 (ID3v2), and M4A/ALAC with peak-limiting anti-clip headroom (Off / Track / Album).",
+                          detailTH: "Gapless โหลดเพลงถัดไปที่ sample rate เดียวกันเข้า buffer ล่วงหน้าเพื่อเล่นอัลบั้มคอนเสิร์ตต่อเนื่องไร้รอยต่อ 0 ms · ReplayGain อ่าน tag จากไฟล์ FLAC/MP3/M4A จริง ปรับระดับความดังแบบไม่เสีย dynamic และกัน clipping อัตโนมัติ (Off / Track / Album)"),
+                GuideItem("dsd_mqa",
+                          nameEN: "DSD→PCM Decoder (+ DSD Gain) & MQA Passthrough Badge",
+                          nameTH: "DSD→PCM Decoder (+ DSD Gain) & ป้าย MQA Passthrough",
+                          detailEN: "Built-in zero-dependency DSF/DFF (DSD64 / DSD128) decoder with 4th-order ultrasonic LPF and selectable SACD DSD Gain (0 / +3 / +6 dB). FLAC files with MQA metadata show an MQA badge so you can enable Bit-Perfect + Hog Mode for external MQA DAC passthrough.",
+                          detailTH: "ถอดรหัสไฟล์ DSD (.dsf/.dff) เป็น 64-bit PCM พร้อมฟิลเตอร์ LPF ตัด ultrasonic noise และปุ่ม DSD Gain (0 / +3 / +6 dB ตามมาตรฐาน SACD) · ไฟล์ FLAC ที่มี MQA tag จะขึ้นป้าย MQA เพื่อเปิด Bit-Perfect + Hog Mode ส่งต่อไปยัง MQA DAC ภายนอกได้")
             ]
         ),
         GuideSection(
             id: "eq",
             icon: "slider.horizontal.3",
-            title: "Audio & EQ Studio",
+            color: YTMTheme.red,
+            titleEN: "64-bit Audio & Parametric EQ Studio",
+            titleTH: "สตูดิโอเสียง 64-bit & Parametric EQ",
+            chipEN: "Audio & EQ",
+            chipTH: "Audio & EQ",
             keys: "⇧⌘E",
             items: [
-                GuideItem(
-                    name: "Simple EQ (Default)",
-                    detail: "12 one-click sound presets (Flat, Bass Boost, Vocal, Warm, Pop, Rock, etc.), 10-band graphic sliders (31 Hz–16 kHz), Quick Bass/Treble tone, and Spatial Sound."
-                ),
-                GuideItem(
-                    name: "Anti-Clip Headroom",
-                    detail: "Automatically adjusts preamp headroom whenever you boost EQ bands so audio stays clean without distortion."
-                ),
-                GuideItem(
-                    name: "Pro Parametric EQ",
-                    detail: "Switch to Pro mode for 20 bands (24 stages), 8 filter types, 12/24/48 dB/oct slopes, Mid/Side EQ, Dynamic EQ, FIR convolution (.wav/.aif/.flac), and Auto-EQ Curve Matcher."
-                ),
-                GuideItem(
-                    name: "AutoEQ Cloud & Bindings",
-                    detail: "Browse 8,850+ headphone/IEM profiles with curve preview. Bind specific EQ profiles automatically to output devices, music sources, or external apps."
-                ),
-                GuideItem(
-                    name: "Audiophile Toolkit & Listening Comfort",
-                    detail: "Binaural Spatial Audio (Studio/Cinema/Concert), BS2B Crossfeed, Tube Warmth, Stereo Width, Balance, Loudness Normalization, Night Mode (Late-Night Compressor), Headphone Volume Cap & Ear Fatigue Guard, Test Tone, and Double-Blind ABX test."
-                ),
-                GuideItem(
-                    name: "Per-Track Auto-Memory & Manager",
-                    detail: "Save per-song volume, playback speed, and intro/outro skip points via Command Palette (⌘K) or open the Track Memory Manager (Menu Bar bookmark button) to search, edit, or delete saved entries."
-                ),
-                GuideItem(
-                    name: "Quick Mood Modes & Audio Ducking",
-                    detail: "1-click macros (Coding, Late Night, Podcast, Cinema, or custom) combine EQ, Night Mode, Spatial, Crossfeed & Ambient. Use Duck in Menu Bar (or ⌃⌥D / ⌘K / auralis-cli duck) to temporarily drop volume to 15%."
-                )
+                GuideItem("simple_pro_eq",
+                          nameEN: "Simple EQ & Pro 20-Band Parametric EQ",
+                          nameTH: "Simple EQ & Pro Parametric EQ 20 แบนด์",
+                          detailEN: "Simple mode offers 10-band classic sliders + 12 presets. Pro mode unlocks 20 bands (24 cascaded stages), 8 filter types, 12/24/48 dB/oct slopes, Mid/Side & L/R EQ, Dynamic EQ (D), Solo (S), Slot A/B (⌘B), Equal-Loudness A/B (EQ-L), Undo/Redo, and dedicated PEQ Guide (? button inside PEQ Studio).",
+                          detailTH: "โหมด Simple มี 10 แบนด์ใช้ง่าย + 12 presets · โหมด Pro เปิดเต็ม 20 แบนด์ (24 stages), 8 ชนิดฟิลเตอร์, 12/24/48 dB/oct, Mid/Side & L/R EQ, Dynamic EQ (D), Solo (S), เทียบ A/B (⌘B), EQ-L, Undo/Redo และกดปุ่ม ? มุมขวาบนของ PEQ Studio เพื่อดูคู่มือปรับละเอียดทีละปุ่มได้"),
+                GuideItem("mseb_aa",
+                          nameEN: "HiBy-Style MSEB · Low-Pass AA Filter · Mastering Toolkit",
+                          nameTH: "MSEB (แบบ HiBy) · AA Filter · เครื่องมือมาสเตอริง",
+                          detailEN: "MSEB tunes 10 perceptual character sliders (Temperature, Bass Extension, Thickness, Vocals, Sibilance, Air, etc.) with auto-headroom. Also includes selectable Low-Pass Antialiasing Filter (Off/Steep/Soft/NOS), Sub-Bass Mono Maker (60–150 Hz), Polarity Invert (Ø L+R/L/R), and TPDF Dither (24/16-bit).",
+                          detailTH: "MSEB ปรับคาแร็กเตอร์เสียง 10 แถบเชิงความรู้สึก (อุ่น/เย็น, เบสลึก, ความหนา, เสียงร้อง, ซิบิแลนซ์, ความโปร่ง) พร้อม auto-headroom · เสริมด้วย AA Filter (Off/Steep/Soft/NOS), Mono Maker รวบเบส (60–150 Hz), กลับเฟส Polarity (Ø) และ TPDF Dither (24/16-bit)"),
+                GuideItem("meters_pro",
+                          nameEN: "dBTP True Peak · LUFS · DR & Phase Correlation Meters",
+                          nameTH: "มิเตอร์ dBTP · LUFS · DR & Phase Correlation",
+                          detailEN: "Real-time 4× Hermite oversampled True Peak (catches inter-sample clipping), ITU-R BS.1770-4 Short-Term LUFS, true Crest Factor DR, and Phase Correlation (-1 to +1) work across all tabs including Bit-Perfect bypass.",
+                          detailTH: "วัด 4× True Peak (จับ inter-sample clipping), Short-Term LUFS ตามมาตรฐาน BS.1770-4, Dynamic Range (DR) และ Phase Correlation (-1..+1) สดๆ ทุกแท็บรวมถึง Bit-Perfect"),
+                GuideItem("fir_match_autoeq",
+                          nameEN: "FIR Convolution · Auto-EQ Matcher · 8,850+ Cloud EQ",
+                          nameTH: "FIR Convolution · Auto-EQ Matcher · Cloud EQ 8,850+ รุ่น",
+                          detailEN: "Load linear-phase .wav/.aif/.flac IRs (up to 8,192 taps — downloadable free from autoeq.app 'Convolution Eq'), fit EQ curves from REW/squig.link CSV/TXT files, browse 8,850+ AutoEQ headphone profiles, and bind profiles automatically per output device, source tab, or app.",
+                          detailTH: "โหลดไฟล์ IR (.wav/.aif/.flac สูงสุด 8,192 taps — โหลดฟรีได้จาก autoeq.app เลือก Convolution Eq), จับกราฟวัดจาก REW/squig.link ด้วย Match, ค้นหาโปรไฟล์หูฟังกว่า 8,850 รุ่น และผูกโปรไฟล์อัตโนมัติตามหูฟัง/แท็บ/แอป"),
+                GuideItem("spatial_comfort",
+                          nameEN: "Binaural Spatial Audio · Crossfeed · ABX · Test Tone · Mood Modes",
+                          nameTH: "Spatial Audio · Crossfeed · ABX · Test Tone · Mood Modes",
+                          detailEN: "64-bit Haas + 4-line Hadamard FDN Spatial Audio (Studio/Cinema/Concert + 5 tuning sliders), BS2B Crossfeed, Tube Warmth, Stereo Width, Night Mode, Safe Listening Guard, Audio Ducking (⌃⌥D), 64-bit Test Tone Generator, Double-Blind ABX Test, Per-Track Auto-Memory, and 1-click Mood Modes.",
+                          detailTH: "ระบบ Spatial 64-bit (Studio/Cinema/Concert + จูน 5 ค่า), Crossfeed ลดความล้า, Tube Warmth, Stereo Width, Night Mode, Safe Listening Guard, Audio Ducking (⌃⌥D), Test Tone, ABX Test แบบปิดตา, Per-Track Auto-Memory และ Mood Modes คลิกเดียว")
             ]
         ),
         GuideSection(
             id: "lyrics",
             icon: "quote.bubble.fill",
-            title: "Lyrics, Overlays & Cinema Mode",
+            color: .purple,
+            titleEN: "Lyrics, Overlays & Cinema Mode",
+            titleTH: "เนื้อเพลง ซับลอย & Cinema Mode",
+            chipEN: "Lyrics & UI",
+            chipTH: "Lyrics & UI",
             items: [
-                GuideItem(
-                    name: "Synced Lyrics",
-                    detail: "Automatic LRCLIB synced lyrics with 500-track offline disk cache, per-track offset sync, Romaji, and bilingual translation (TH/EN/JA/KO/ZH).",
-                    keys: "⇧⌘K"
-                ),
-                GuideItem(
-                    name: "Click-Through Desktop Lyrics (Dual-Line)",
-                    detail: "Transparent floating karaoke line above all apps with optional second line for translation or Romaji. Unlock the padlock icon to drag position; adjust size & opacity in Menu Bar → Options."
-                ),
-                GuideItem(
-                    name: "Song Moment Bookmarks Browser & Export LRC",
-                    detail: "Hover any synced lyric line to bookmark that moment directly, search all saved bookmarks across songs in the Bookmarks Browser, and export synced lyrics as .lrc files.",
-                    keys: "⌘K"
-                ),
-                GuideItem(
-                    name: "Cinema Mode & Mini Player",
-                    detail: "Ambient full artwork display with 30fps live RTA visualizer, floating PiP Mini Player, Notch Dynamic HUD, and live album-art Dock icon.",
-                    keys: "⇧⌘N / ⇧⌘M"
-                )
+                GuideItem("synced_lyrics",
+                          nameEN: "Cross-Tab Synced Lyrics & Translation (TH/EN/JA/KO/ZH)",
+                          nameTH: "เนื้อเพลงซิงค์ข้ามแท็บ & แปลภาษา (TH/EN/JA/KO/ZH)",
+                          detailEN: "Lyrics window always follows whichever song is actively playing across all 5 tabs (title, artwork, blurred backdrop, scrubber, bookmarks & .lrc export). Powered by LRCLIB (500-track offline cache), instant offline Romaji (Korean/Japanese/Chinese), and MyMemory bilingual translation with per-line language detection.",
+                          detailTH: "หน้าต่าง Lyrics จะติดตามเพลงที่กำลังเล่นจริงเสมอแม้เปิดแท็บอื่นอยู่ (ทั้งชื่อเพลง ปก พื้นหลังเบลอ แถบเวลา bookmark และ export .lrc) ดึงเนื้อจาก LRCLIB (cache ออฟไลน์ 500 เพลง), Romaji ออฟไลน์ทันที และแปลสองภาษาผ่าน MyMemory แยกภาษาอัตโนมัติรายบรรทัด",
+                          keys: "⇧⌘K"),
+                GuideItem("desktop_lyrics",
+                          nameEN: "Click-Through Desktop Lyrics & Moment Bookmarks",
+                          nameTH: "Desktop Lyrics ลอยบนจอ & บุ๊กมาร์กท่อนเพลง",
+                          detailEN: "Transparent dual-line floating karaoke overlay above all apps (unlock padlock to drag; adjust size & opacity in Menu Bar → Options). Hover any lyric line to bookmark that moment and browse all bookmarks across songs.",
+                          detailTH: "ซับคาราโอเกะ 2 บรรทัดโปร่งใสลอยเหนือทุกแอป (ปลดล็อกรูปกุญแจเพื่อลากย้ายตำแหน่ง ปรับขนาด/ความโปร่งใสได้ที่ Menu Bar → Options) ชี้บรรทัดเนื้อเพลงเพื่อบุ๊กมาร์กท่อนโปรดและเปิดดูรวมทุกเพลงได้"),
+                GuideItem("cinema_mini",
+                          nameEN: "Cinema Mode · Mini Player · Dynamic HUD · Dock Art",
+                          nameTH: "Cinema Mode · Mini Player · Dynamic HUD · ไอคอน Dock",
+                          detailEN: "Full ambient artwork visualizer (30fps RTA), borderless PiP Mini Player, Notch/Top-Bar Dynamic HUD, animated Menu Bar equalizer bars, live album-art Dock icon, and actionable macOS track notifications.",
+                          detailTH: "หน้าจอ Now Playing เต็มตาพร้อมกราฟ 30fps, Mini Player แบบ PiP, แถบ HUD ตรง Notch, กราฟแท่งจิ๋วบน Menu Bar, ไอคอน Dock เปลี่ยนตามปกอัลบั้ม และแจ้งเตือนเปลี่ยนเพลงพร้อมปุ่มกด",
+                          keys: "⇧⌘N / ⇧⌘M")
             ]
         ),
         GuideSection(
             id: "ambient",
             icon: "cloud.rain.fill",
-            title: "Ambient Soundscapes, Timers & Focus",
+            color: .teal,
+            titleEN: "Ambient Soundscapes, Timers & Focus",
+            titleTH: "เสียงบรรยากาศ นาฬิกาจับเวลา & โฟกัส",
+            chipEN: "Ambient & Timers",
+            chipTH: "Ambient & Timers",
             items: [
-                GuideItem(
-                    name: "Ambient Soundscapes Mixer",
-                    detail: "Seamless loudness-normalized loops (Rain, Brown Noise, Pink Noise, Wind, Ocean, Fireplace) with 4 quick scenes and custom saved mixes. Open via Command Palette, Menu Bar → Options, or Dock menu.",
-                    keys: "⌘K"
-                ),
-                GuideItem(
-                    name: "Sleep Timer",
-                    detail: "Countdown (15–60 min), End of Track, or After 2/3/5 tracks with smooth 4.5s fade-out and optional Sleep Mac when done."
-                ),
-                GuideItem(
-                    name: "Focus Pomodoro + Auto-Ambient & A-B Loop",
-                    detail: "Built-in focus timer cycles in Menu Bar Popover can auto-play your chosen Ambient scene and Warm EQ during Focus, fading out on break. Plus A-B looping for practice or replay.",
-                    keys: "⌥⌘L"
-                )
+                GuideItem("ambient",
+                          nameEN: "Offline Ambient Soundscapes Mixer",
+                          nameTH: "มิกเซอร์เสียงบรรยากาศออฟไลน์",
+                          detailEN: "Seamless loops of Rain, Brown Noise, Pink Noise, Wind, Ocean & Fireplace with 4 quick scenes and custom saved mixes.",
+                          detailTH: "เสียงฝน, Brown Noise, Pink Noise, ลม, คลื่นทะเล และกองไฟแบบวนลูปไร้รอยต่อ พร้อม 4 scene สำเร็จรูปและบันทึกมิกซ์ส่วนตัวได้",
+                          keys: "⌃⌥A"),
+                GuideItem("timers_loop",
+                          nameEN: "Sleep Timer · Pomodoro Focus · A-B Loop",
+                          nameTH: "Sleep Timer · Pomodoro Focus · วนลูป A-B",
+                          detailEN: "Countdown or End of Track / After N tracks sleep timer with 4.5s fade-out and optional Sleep Mac. Focus timer can auto-start your Ambient scene & Warm EQ. Loop any A–B section for practice or replay.",
+                          detailTH: "ตั้งเวลาปิดแบบนับถอยหลัง จบเพลง หรือครบ N เพลง (ค่อยๆ เบาเสียง 4.5 วินาที + สั่ง Sleep Mac ได้) · Pomodoro เปิด Ambient & Warm EQ ให้อัตโนมัติ · วนลูปท่อน A-B สำหรับฝึกหรือฟังซ้ำ",
+                          keys: "⌥⌘L")
             ]
         ),
         GuideSection(
             id: "power",
-            icon: "command",
-            title: "Stats, Sync & Power Tools",
+            icon: "lock.shield.fill",
+            color: YTMTheme.green,
+            titleEN: "Stats, Sync, Security & Local API",
+            titleTH: "สถิติ ซิงค์ ความปลอดภัย & Local API",
+            chipEN: "Stats & API",
+            chipTH: "Stats & API",
             items: [
-                GuideItem(
-                    name: "Listening Stats & Habits",
-                    detail: "100% local listening history across all 3 apps with Swift Charts, Peak Listening window, 30-day Top Artists, daily streak, shareable Wrapped Card PNG, and CSV/JSON export.",
-                    keys: "⇧⌘S"
-                ),
-                GuideItem(
-                    name: "Command Palette",
-                    detail: "Quickly run actions, switch sources, jump songs, replay recently played tracks, apply EQ presets, or control timers.",
-                    keys: "⌘K"
-                ),
-                GuideItem(
-                    name: "Scrobbling, Full Sync & CLI Companion",
-                    detail: "Optional ListenBrainz / Last.fm scrobbling, Discord Rich Presence, actionable song notifications (Play/Pause, Next, Bookmark), iCloud Drive Sync & JSON Backup (profiles, stats, track memories, bookmarks & ambient presets), Local API, scripts/auralis-cli, auralis:// URL scheme, and extras/raycast Script Commands."
-                ),
-                GuideItem(
-                    name: "Smart Dock & Menu Bar Audio Bars",
-                    detail: "Live animated mini equalizer bars in the Menu Bar while playing. Right-click the Dock icon for transport, source switcher, Simple EQ presets, Cross-App Song Jumper, Desktop Lyrics, and Ambient Mixer."
-                )
+                GuideItem("stats",
+                          nameEN: "Listening Stats (Per-Source Filter & Wrapped PNG)",
+                          nameTH: "สถิติการฟัง (กรองตามแอป & Wrapped PNG)",
+                          detailEN: "100% private local history across all 5 sources with source filter strip, Swift Charts (Activity, 24h Rhythm, Artist Share), Daily Streak, Wrapped Card PNG export, and CSV/JSON export.",
+                          detailTH: "ประวัติการฟังเก็บในเครื่อง 100% ครบทั้ง 5 แอป กรองดูเฉพาะแอปได้ พร้อมกราฟ Swift Charts, streak รายวัน, ส่งออกรูป Wrapped PNG และ CSV/JSON",
+                          keys: "⇧⌘S"),
+                GuideItem("security_sync",
+                          nameEN: "macOS Keychain · iCloud Sync · JSON Backup",
+                          nameTH: "macOS Keychain · ซิงค์ iCloud · สำรองไฟล์ JSON",
+                          detailEN: "API secrets (Local API token, ListenBrainz, Last.fm) are stored strictly in macOS Keychain with lazy loading (zero launch prompts when unused). Backup & sync profiles, stats, memories, bookmarks, hidden tabs & ambient mixes via JSON or iCloud Drive folder.",
+                          detailTH: "เก็บ API keys/tokens ใน macOS Keychain แบบ lazy-load (ไม่เด้งถามตอนเปิดแอปถ้าไม่ได้เปิดใช้งาน) และซิงค์/สำรองข้อมูลโปรไฟล์ สถิติ บุ๊กมาร์ก แท็บที่ซ่อน และมิกซ์เสียงผ่าน iCloud Drive หรือไฟล์ JSON ได้ครบ"),
+                GuideItem("api_cli",
+                          nameEN: "Hardened Localhost API · auralis-cli · auralis:// · Raycast",
+                          nameTH: "Localhost API (Bearer Token) · CLI · URL Scheme · Raycast",
+                          detailEN: "Loopback-only HTTP API (127.0.0.1:26538) protected by 256-bit Bearer token, Host/Origin anti-CSRF checks, and 60 req/10s rate limit. Pair with scripts/auralis-cli, auralis:// deep links, and extras/raycast Script Commands.",
+                          detailTH: "Local HTTP API (127.0.0.1:26538) ป้องกันด้วย Bearer token 256-bit, ตรวจ Host/Origin กัน CSRF และ rate limit 60 req/10s ใช้คู่กับ scripts/auralis-cli, URL scheme auralis:// และสคริปต์ Raycast ได้เลย")
             ]
         )
     ]
 
-    private static let shortcuts: [(action: String, keys: String)] = [
-        ("Command Palette", "⌘K"),
-        ("Switch Music Source", "⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 / ⌥⌘5"),
-        ("Audio & EQ Studio", "⇧⌘E"),
-        ("Swap PEQ Compare Slot (A ↔ B)", "⌘B"),
-        ("Synced Lyrics", "⇧⌘K"),
-        ("Cinema Mode", "⇧⌘N"),
-        ("Listening Stats", "⇧⌘S"),
-        ("Mini Player", "⇧⌘M"),
-        ("Audio-Only Mode", "⇧⌘A"),
-        ("Always on Top", "⇧⌘T"),
-        ("A-B Loop", "⌥⌘L"),
-        ("Copy Clean Song Link", "⇧⌘C"),
-        ("User Guide & Features", "⇧⌘/"),
-        ("Settings", "⌘,"),
-        ("Global: Play / Pause", "⌃⌥Space"),
-        ("Global: Next / Previous", "⌃⌥→ / ⌃⌥←"),
-        ("Global: PEQ On / Off & Slot A↔B", "⌃⌥E / ⌃⌥S"),
-        ("Global: Ambient Mixer & Desktop Lyrics", "⌃⌥A / ⌃⌥L"),
-        ("Global: Duck Audio (15%)", "⌃⌥D")
+    private static let shortcuts: [(actionEN: String, actionTH: String, keys: String)] = [
+        ("Command Palette", "เปิด Command Palette", "⌘K"),
+        ("Switch Music Source", "สลับแหล่งเพลง (1–5)", "⌥⌘1–5"),
+        ("Audio & EQ Studio", "เปิด Audio & EQ Studio", "⇧⌘E"),
+        ("Swap PEQ Slot (A ↔ B)", "สลับช่องเทียบ EQ (A ↔ B)", "⌘B"),
+        ("Synced Lyrics", "เปิดหน้าต่าง Lyrics", "⇧⌘K"),
+        ("Cinema Mode", "เปิด Cinema Mode", "⇧⌘N"),
+        ("Listening Stats", "เปิดสถิติการฟัง", "⇧⌘S"),
+        ("Mini Player", "เปิด/ปิด Mini Player", "⇧⌘M"),
+        ("Audio-Only Mode", "โหมดฟังเฉพาะเสียง", "⇧⌘A"),
+        ("Always on Top", "ปักหมุดหน้าต่างบนสุด", "⇧⌘T"),
+        ("A-B Loop", "ตั้งลูปท่อน A-B", "⌥⌘L"),
+        ("Copy Clean Song Link", "คัดลอกลิงก์เพลง", "⇧⌘C"),
+        ("User Guide & Features", "เปิดหน้าคู่มือนี้", "⇧⌘/"),
+        ("Settings", "เปิดการตั้งค่า", "⌘,"),
+        ("Global: Play / Pause", "Global: เล่น / หยุด", "⌃⌥Space"),
+        ("Global: Next / Previous", "Global: เพลงถัดไป / ก่อนหน้า", "⌃⌥→ / ⌃⌥←"),
+        ("Global: PEQ On/Off & A↔B", "Global: เปิดปิด PEQ & สลับ A↔B", "⌃⌥E / ⌃⌥S"),
+        ("Global: Ambient & Desktop Lyrics", "Global: Ambient & ซับลอย", "⌃⌥A / ⌃⌥L"),
+        ("Global: Duck Audio (15%)", "Global: ลดเสียงชั่วคราว (15%)", "⌃⌥D")
     ]
 
     private var filteredSections: [GuideSection] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return Self.sections }
         return Self.sections.compactMap { section in
-            if section.title.lowercased().contains(q) { return section }
-            let hits = section.items.filter {
-                $0.name.lowercased().contains(q)
-                    || $0.detail.lowercased().contains(q)
-                    || ($0.keys?.lowercased().contains(q) ?? false)
+            if selectedCategory != "all" && section.id != selectedCategory { return nil }
+            if q.isEmpty { return section }
+            if section.titleEN.lowercased().contains(q) || section.titleTH.lowercased().contains(q) {
+                return section
             }
-            return hits.isEmpty ? nil : GuideSection(id: section.id, icon: section.icon, title: section.title, keys: section.keys, items: hits)
+            let hits = section.items.filter { item in
+                [item.nameEN, item.nameTH, item.detailEN, item.detailTH, item.tipEN ?? "", item.tipTH ?? "", item.keys ?? ""]
+                    .contains { $0.lowercased().contains(q) }
+            }
+            guard !hits.isEmpty else { return nil }
+            return GuideSection(
+                id: section.id,
+                icon: section.icon,
+                color: section.color,
+                titleEN: section.titleEN,
+                titleTH: section.titleTH,
+                chipEN: section.chipEN,
+                chipTH: section.chipTH,
+                keys: section.keys,
+                items: hits
+            )
         }
     }
 
-    private var filteredShortcuts: [(action: String, keys: String)] {
+    private var filteredShortcuts: [(actionEN: String, actionTH: String, keys: String)] {
+        if selectedCategory != "all" && selectedCategory != "shortcuts" { return [] }
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return Self.shortcuts }
-        return Self.shortcuts.filter { $0.action.lowercased().contains(q) || $0.keys.lowercased().contains(q) }
+        return Self.shortcuts.filter {
+            $0.actionEN.lowercased().contains(q) || $0.actionTH.lowercased().contains(q) || $0.keys.lowercased().contains(q)
+        }
+    }
+
+    private func uiFont(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        isTH ? AppFonts.thai(size: size, weight: weight) : .system(size: size, weight: weight)
     }
 
     var body: some View {
@@ -252,24 +357,40 @@ struct HelpGuideView: View {
             // Header
             HStack(spacing: 10) {
                 Image(systemName: "questionmark.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(YTMTheme.red)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Auralis Guide & Features")
-                        .font(.system(size: 16, weight: .bold))
-                    Text("Version \(version) — Manual, features & keyboard shortcuts")
-                        .font(.system(size: 11.5))
+                    Text(isTH ? "คู่มือการใช้งาน & ฟีเจอร์ทั้งหมดของ Auralis" : "Auralis Guide & Features")
+                        .font(uiFont(16, weight: .bold))
+                    Text(isTH ? "เวอร์ชัน \(version) — คู่มือละเอียด, การตั้งค่า, คีย์ลัด & ทิปสำคัญ" : "Version \(version) — Manual, features, setup tips & keyboard shortcuts")
+                        .font(uiFont(11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+
+                YTMSegmentedPill(
+                    items: HelpGuideLang.allCases.map { YTMSegmentedItem(id: $0, label: $0.rawValue, icon: nil) },
+                    selection: $lang,
+                    height: 24
+                )
+                .frame(width: 82)
+
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    TextField("Search guide…", text: $searchQuery)
+                    TextField(isTH ? "ค้นหาคู่มือ…" : "Search guide…", text: $searchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .frame(width: 150)
+                        .font(uiFont(12))
+                        .frame(width: 155)
+                    if !searchQuery.isEmpty {
+                        Button { searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -281,35 +402,67 @@ struct HelpGuideView: View {
 
             Divider().opacity(0.45)
 
+            // Category Filter Chips
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    categoryChip(id: "all", label: isTH ? "ทั้งหมด" : "All")
+                    ForEach(Self.sections) { sec in
+                        categoryChip(id: sec.id, label: isTH ? sec.chipTH : sec.chipEN)
+                    }
+                    categoryChip(id: "shortcuts", label: isTH ? "คีย์ลัด" : "Shortcuts")
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+            }
+
+            Divider().opacity(0.35)
+
             ScrollView {
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     ForEach(filteredSections) { section in
-                        VStack(alignment: .leading, spacing: 9) {
+                        VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 7) {
                                 Image(systemName: section.icon)
                                     .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(YTMTheme.red)
-                                Text(section.title)
-                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(section.color)
+                                Text(isTH ? section.titleTH : section.titleEN)
+                                    .font(uiFont(13.5, weight: .bold))
                                 Spacer()
                                 if let sectionKeys = section.keys {
                                     ShortcutKeycapsView(combo: sectionKeys)
                                 }
                             }
 
-                            ForEach(section.items) { item in
-                                VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(section.items.enumerated()), id: \.element.id) { idx, item in
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 8) {
-                                        Text(item.name)
-                                            .font(.system(size: 12, weight: .semibold))
+                                        Text(isTH ? item.nameTH : item.nameEN)
+                                            .font(uiFont(12.2, weight: .semibold))
                                         if let itemKeys = item.keys {
                                             ShortcutKeycapsView(combo: itemKeys)
                                         }
                                     }
-                                    Text(item.detail)
-                                        .font(.system(size: 11.5))
+                                    Text(isTH ? item.detailTH : item.detailEN)
+                                        .font(uiFont(11.3))
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
+
+                                    if let tip = (isTH ? item.tipTH : item.tipEN) {
+                                        HStack(alignment: .top, spacing: 5) {
+                                            Image(systemName: "lightbulb.fill")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(.orange)
+                                                .padding(.top, 2)
+                                            Text(tip)
+                                                .font(uiFont(10.5, weight: .medium))
+                                                .foregroundStyle(.orange)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .padding(.top, 2)
+                                    }
+                                }
+                                if idx < section.items.count - 1 {
+                                    Divider().opacity(0.32)
                                 }
                             }
                         }
@@ -321,26 +474,26 @@ struct HelpGuideView: View {
                     }
 
                     if !filteredShortcuts.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 9) {
                             HStack(spacing: 7) {
                                 Image(systemName: "keyboard.fill")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(YTMTheme.red)
-                                Text("Keyboard Shortcuts")
-                                    .font(.system(size: 13.5, weight: .bold))
+                                Text(isTH ? "คีย์ลัดทั้งหมด (Keyboard Shortcuts)" : "Keyboard Shortcuts")
+                                    .font(uiFont(13.5, weight: .bold))
                             }
 
                             LazyVGrid(
                                 columns: [
-                                    GridItem(.flexible(), spacing: 32),
-                                    GridItem(.flexible(), spacing: 32)
+                                    GridItem(.flexible(), spacing: 28),
+                                    GridItem(.flexible(), spacing: 28)
                                 ],
                                 spacing: 10
                             ) {
-                                ForEach(filteredShortcuts, id: \.action) { sc in
+                                ForEach(filteredShortcuts, id: \.actionEN) { sc in
                                     HStack(spacing: 10) {
-                                        Text(sc.action)
-                                            .font(.system(size: 11.5))
+                                        Text(isTH ? sc.actionTH : sc.actionEN)
+                                            .font(uiFont(11.3))
                                             .foregroundStyle(.primary.opacity(0.88))
                                             .lineLimit(1)
                                         Spacer(minLength: 8)
@@ -355,6 +508,19 @@ struct HelpGuideView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(cardBorder, lineWidth: 1))
                     }
+
+                    if filteredSections.isEmpty && filteredShortcuts.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.secondary.opacity(0.5))
+                            Text(isTH ? "ไม่พบหัวข้อที่ค้นหา" : "No matching guide items")
+                                .font(uiFont(12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                    }
                 }
                 .padding(16)
             }
@@ -364,17 +530,34 @@ struct HelpGuideView: View {
             // Footer links
             HStack(spacing: 10) {
                 linkButton("GitHub", icon: "link", url: "https://github.com/NonBytes/auralis")
-                linkButton("Report Issue", icon: "exclamationmark.bubble", url: "https://github.com/NonBytes/auralis/issues")
-                linkButton("Privacy & Security", icon: "lock.shield", url: "https://github.com/NonBytes/auralis/blob/main/SECURITY.md")
+                linkButton(isTH ? "แจ้งปัญหา" : "Report Issue", icon: "exclamationmark.bubble", url: "https://github.com/NonBytes/auralis/issues")
+                linkButton(isTH ? "ความเป็นส่วนตัว & ความปลอดภัย" : "Privacy & Security", icon: "lock.shield", url: "https://github.com/NonBytes/auralis/blob/main/SECURITY.md")
                 Spacer()
-                YTMPillButton(title: "Close", icon: nil, isAccent: true, height: 26, action: onClose)
+                YTMPillButton(title: isTH ? "ปิด" : "Close", icon: nil, isAccent: true, height: 26, action: onClose)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
         }
-        .frame(minWidth: 580, minHeight: 480)
+        .frame(minWidth: 620, minHeight: 500)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
+    }
+
+    private func categoryChip(id: String, label: String) -> some View {
+        let active = selectedCategory == id
+        return Button {
+            selectedCategory = id
+        } label: {
+            Text(label)
+                .font(uiFont(10.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(active ? YTMTheme.red : Color.primary.opacity(0.065))
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func linkButton(_ title: String, icon: String, url: String) -> some View {
@@ -387,7 +570,7 @@ struct HelpGuideView: View {
                 Image(systemName: icon)
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(uiFont(11.5, weight: .medium))
             }
             .foregroundStyle(YTMTheme.red)
         }

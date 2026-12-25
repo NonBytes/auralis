@@ -249,6 +249,35 @@ final class RealTimeDSPKernel: @unchecked Sendable {
     private var activeMono: Bool = false
     private var pendingChannelSwap: Bool = false
     private var activeChannelSwap: Bool = false
+    private var pendingMonoMakerEnabled: Bool = false
+    private var activeMonoMakerEnabled: Bool = false
+    private var pendingMonoMakerAlpha: Double = 0.013
+    private var activeMonoMakerAlpha: Double = 0.013
+    private var monoMakerLpState: Double = 0.0
+    private var pendingPolarityMode: UInt8 = 0
+    private var activePolarityMode: UInt8 = 0
+    private var pendingDitherAmplitude: Double = 0.0
+    private var activeDitherAmplitude: Double = 0.0
+    private var ditherPRNG = FastTPDFPRNG()
+
+    private static let maxExtraStages = 16 // up to 11 MSEB + 4 Antialiasing LPF + spare
+    private let pendingExtraCoeffs: UnsafeMutablePointer<BiquadCoefficients>
+    private let activeExtraCoeffs: UnsafeMutablePointer<BiquadCoefficients>
+    private let extraStates: UnsafeMutablePointer<StereoBiquadState>
+    private var pendingExtraCount: Int = 0
+    private var activeExtraCount: Int = 0
+    private var pendingExtraPreamp: Double = 1.0
+    private var activeExtraPreamp: Double = 1.0
+
+    // ITU-R BS.1770-4 K-weighting + 4× True Peak + Phase Correlation state (audio thread only)
+    private var pendingKS1 = AudiophileMeterMath.KFilterCoeffs()
+    private var pendingKS2 = AudiophileMeterMath.KFilterCoeffs()
+    private var activeKS1 = AudiophileMeterMath.KFilterCoeffs()
+    private var activeKS2 = AudiophileMeterMath.KFilterCoeffs()
+    private var k1StateL = StereoBiquadState()
+    private var k2StateL = StereoBiquadState()
+    private var tpPrevL0: Double = 0, tpPrevL1: Double = 0, tpPrevL2: Double = 0
+    private var tpPrevR0: Double = 0, tpPrevR1: Double = 0, tpPrevR2: Double = 0
     private var pendingStereoWidth: Double = 1.0
     private var activeStereoWidth: Double = 1.0
     private var pendingTubeWarmth: Double = 0.0
@@ -340,6 +369,12 @@ final class RealTimeDSPKernel: @unchecked Sendable {
     private var _outputPeakR: Float = 0
     private var _minLimiterGain: Float = 1.0
     private var _didClip: Bool = false
+    private var _truePeak: Float = 0
+    private var _kEnergySum: Double = 0
+    private var _kSampleCount: Int = 0
+    private var _corrLR: Double = 0
+    private var _corrL2: Double = 0
+    private var _corrR2: Double = 0
 
     init() {
         pendingCoeffs = .allocate(capacity: Self.maxBands)
@@ -350,6 +385,9 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         activeDynConfigs = .allocate(capacity: Self.maxBands)
         dynStates = .allocate(capacity: Self.maxBands)
         states = .allocate(capacity: Self.maxBands)
+        pendingExtraCoeffs = .allocate(capacity: Self.maxExtraStages)
+        activeExtraCoeffs = .allocate(capacity: Self.maxExtraStages)
+        extraStates = .allocate(capacity: Self.maxExtraStages)
         cfDelayL = .allocate(capacity: Self.crossfeedDelayCap)
         cfDelayR = .allocate(capacity: Self.crossfeedDelayCap)
         spErL = .allocate(capacity: Self.spatialRingCap)
@@ -371,6 +409,9 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         activeDynConfigs.initialize(repeating: DynamicStageConfig())
         dynStates.initialize(repeating: DynamicStageState())
         states.initialize(repeating: StereoBiquadState())
+        pendingExtraCoeffs.initialize(repeating: .identity, count: Self.maxExtraStages)
+        activeExtraCoeffs.initialize(repeating: .identity, count: Self.maxExtraStages)
+        extraStates.initialize(repeating: StereoBiquadState(), count: Self.maxExtraStages)
         cfDelayL.initialize(repeating: 0)
         cfDelayR.initialize(repeating: 0)
         spErL.initialize(repeating: 0)
@@ -394,6 +435,9 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         activeDynConfigs.deallocate()
         dynStates.deallocate()
         states.deallocate()
+        pendingExtraCoeffs.deallocate()
+        activeExtraCoeffs.deallocate()
+        extraStates.deallocate()
         cfDelayL.deallocate()
         cfDelayR.deallocate()
         spErL.deallocate()
@@ -473,6 +517,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         balance: Double,
         mono: Bool,
         channelSwap: Bool,
+        monoMakerEnabled: Bool = false,
+        monoMakerCutoffHz: Double = 100.0,
+        polarityMode: PolarityInvertMode = .off,
+        ditherMode: TPDFDitherMode = .off,
+        msebEnabled: Bool = false,
+        msebSettings: MSEBSettings = .neutral,
+        aaFilterMode: AntialiasingFilterMode = .off,
         stereoWidth: Double,
         tubeWarmth: Double,
         spatialMode: SpatialAudioMode,
@@ -635,6 +686,37 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         pendingAttackCoeff = attack
         pendingReleaseCoeff = release
         pendingLimReleaseCoeff = limRelease
+        pendingMonoMakerEnabled = monoMakerEnabled
+        let mmCutoff = min(max(monoMakerCutoffHz, 60.0), 150.0)
+        pendingMonoMakerAlpha = 1.0 - exp(-2.0 * Double.pi * mmCutoff / sr)
+        switch polarityMode {
+        case .off: pendingPolarityMode = 0
+        case .both: pendingPolarityMode = 3
+        case .left: pendingPolarityMode = 1
+        case .right: pendingPolarityMode = 2
+        }
+        pendingDitherAmplitude = ditherMode.lsbAmplitude
+        let kCoeffs = AudiophileMeterMath.kWeightingCoeffs(sampleRate: sr)
+        pendingKS1 = kCoeffs.stage1
+        pendingKS2 = kCoeffs.stage2
+
+        // Compile HiBy-style MSEB (10 perceptual sliders) + Low-Pass Antialiasing / Reconstruction Filter
+        var extraCount = 0
+        var extraPreamp = 1.0
+        if msebEnabled && !msebSettings.isNeutral {
+            let compiled = msebSettings.compile(sampleRate: sr)
+            extraPreamp = compiled.preampLinear
+            for c in compiled.stages where extraCount < Self.maxExtraStages {
+                pendingExtraCoeffs[extraCount] = c
+                extraCount += 1
+            }
+        }
+        for c in aaFilterMode.biquadStages(sampleRate: sr) where extraCount < Self.maxExtraStages {
+            pendingExtraCoeffs[extraCount] = c
+            extraCount += 1
+        }
+        pendingExtraCount = extraCount
+        pendingExtraPreamp = extraPreamp
         hasPendingUpdate = true
         os_unfair_lock_unlock(&lock)
     }
@@ -644,6 +726,9 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         for i in 0..<Self.maxBands {
             states[i] = StereoBiquadState()
             dynStates[i] = DynamicStageState()
+        }
+        for i in 0..<Self.maxExtraStages {
+            extraStates[i] = StereoBiquadState()
         }
         soloState = StereoBiquadState()
         firEngine.resetStates()
@@ -665,21 +750,42 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         dcPrevOutL = 0
         dcPrevInR = 0
         dcPrevOutR = 0
+        monoMakerLpState = 0
+        k1StateL = StereoBiquadState()
+        k2StateL = StereoBiquadState()
+        tpPrevL0 = 0; tpPrevL1 = 0; tpPrevL2 = 0
+        tpPrevR0 = 0; tpPrevR1 = 0; tpPrevR2 = 0
         compEnvelope = 0
         compGainCurrent = 1.0
         limiterGain = 1.0
         os_unfair_lock_unlock(&lock)
     }
 
-    func consumePeaks() -> (inL: Float, inR: Float, outL: Float, outR: Float, minLimGain: Float, didClip: Bool) {
+    func consumePeaks() -> (
+        inL: Float, inR: Float, outL: Float, outR: Float,
+        minLimGain: Float, didClip: Bool,
+        truePeak: Float, kEnergySum: Double, kSampleCount: Int,
+        corrLR: Double, corrL2: Double, corrR2: Double
+    ) {
         os_unfair_lock_lock(&peakLock)
-        let res = (_inputPeakL, _inputPeakR, _outputPeakL, _outputPeakR, _minLimiterGain, _didClip)
+        let res = (
+            _inputPeakL, _inputPeakR, _outputPeakL, _outputPeakR,
+            _minLimiterGain, _didClip,
+            _truePeak, _kEnergySum, _kSampleCount,
+            _corrLR, _corrL2, _corrR2
+        )
         _inputPeakL = 0
         _inputPeakR = 0
         _outputPeakL = 0
         _outputPeakR = 0
         _minLimiterGain = 1.0
         _didClip = false
+        _truePeak = 0
+        _kEnergySum = 0
+        _kSampleCount = 0
+        _corrLR = 0
+        _corrL2 = 0
+        _corrR2 = 0
         os_unfair_lock_unlock(&peakLock)
         return res
     }
@@ -736,6 +842,20 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 activeAttackCoeff = pendingAttackCoeff
                 activeReleaseCoeff = pendingReleaseCoeff
                 activeLimReleaseCoeff = pendingLimReleaseCoeff
+                activeMonoMakerEnabled = pendingMonoMakerEnabled
+                activeMonoMakerAlpha = pendingMonoMakerAlpha
+                activePolarityMode = pendingPolarityMode
+                activeDitherAmplitude = pendingDitherAmplitude
+                activeKS1 = pendingKS1
+                activeKS2 = pendingKS2
+                if pendingExtraCount != activeExtraCount {
+                    for i in 0..<Self.maxExtraStages { extraStates[i] = StereoBiquadState() }
+                }
+                for i in 0..<pendingExtraCount {
+                    activeExtraCoeffs[i] = pendingExtraCoeffs[i]
+                }
+                activeExtraCount = pendingExtraCount
+                activeExtraPreamp = pendingExtraPreamp
                 activeCaptureFFT = pendingCaptureFFT
                 activeCapturePreFFT = pendingCapturePreFFT
                 hasPendingUpdate = false
@@ -804,6 +924,19 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         let targetBalance = activeBalance
         let monoEnabled = activeMono
         let channelSwapEnabled = activeChannelSwap
+        let monoMakerOn = activeMonoMakerEnabled
+        let monoMakerAlpha = activeMonoMakerAlpha
+        let polarityMode = activePolarityMode
+        let ditherAmp = activeDitherAmplitude
+        let ks1 = activeKS1
+        let ks2 = activeKS2
+        let extraCount = activeExtraCount
+        let extraPreamp = activeExtraPreamp
+        var blockTruePeak: Double = 0
+        var blockKEnergy: Double = 0
+        var blockCorrLR: Double = 0
+        var blockCorrL2: Double = 0
+        var blockCorrR2: Double = 0
         let targetWidth = activeStereoWidth
         let targetTube = activeTubeWarmth
         let targetSpatialMix = activeSpatialMix
@@ -1067,6 +1200,28 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 xR = yR
             }
 
+            // 1c. HiBy-style MSEB Perceptual Tuner + Low-Pass Antialiasing / Reconstruction Filter (zero heap allocs)
+            if extraCount > 0 {
+                if extraPreamp < 0.9999 {
+                    xL *= extraPreamp
+                    xR *= extraPreamp
+                }
+                for e in 0..<extraCount {
+                    let c = activeExtraCoeffs[e]
+                    var st = extraStates[e]
+                    let yL = c.b0 * xL + st.z1L
+                    st.z1L = c.b1 * xL - c.a1 * yL + st.z2L
+                    st.z2L = c.b2 * xL - c.a2 * yL
+                    xL = yL
+
+                    let yR = c.b0 * xR + st.z1R
+                    st.z1R = c.b1 * xR - c.a1 * yR + st.z2R
+                    st.z2R = c.b2 * xR - c.a2 * yR
+                    xR = yR
+                    extraStates[e] = st
+                }
+            }
+
             // 2. Binaural Headphone Crossfeed (low-passed opposite channel + ~250µs ITD delay)
             if cfFeed > 0.001 && !monoEnabled {
                 cfLpL += cfAlpha * (xL - cfLpL)
@@ -1162,11 +1317,22 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 let m = 0.5 * (xL + xR)
                 xL = m
                 xR = m
-            } else if abs(smoothedWidth - 1.0) > 0.001 {
-                let mid = 0.5 * (xL + xR)
-                let side = 0.5 * (xL - xR) * smoothedWidth
-                xL = mid + side
-                xR = mid - side
+            } else {
+                if abs(smoothedWidth - 1.0) > 0.001 {
+                    let mid = 0.5 * (xL + xR)
+                    let side = 0.5 * (xL - xR) * smoothedWidth
+                    xL = mid + side
+                    xR = mid - side
+                }
+                // 3a. Sub-Bass Mono Maker (complementary HPF on Side channel — keeps highs wide, tightens bass < 60–150 Hz)
+                if monoMakerOn {
+                    let mid = 0.5 * (xL + xR)
+                    let side = 0.5 * (xL - xR)
+                    monoMakerLpState += monoMakerAlpha * (side - monoMakerLpState)
+                    let hpSide = side - monoMakerLpState
+                    xL = mid + hpSide
+                    xR = mid - hpSide
+                }
             }
 
             // 3b. Subtle Triode Tube Warmth (cached drive/bias constants halve per-sample tanh calls)
@@ -1204,6 +1370,10 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 xL = xR
                 xR = tmp
             }
+
+            // 3c. Polarity Invert (0-latency 180° phase flip: L, R, or L+R)
+            if (polarityMode & 1) != 0 { xL = -xL }
+            if (polarityMode & 2) != 0 { xR = -xR }
 
             smoothedBalance += (targetBalance - smoothedBalance) * 0.002
             if abs(smoothedBalance) > 0.0005 {
@@ -1250,6 +1420,12 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             xL *= limiterGain
             xR *= limiterGain
 
+            // Optional Triangular PDF dither (16-bit / 24-bit) right before Float32 output
+            if ditherAmp > 0 {
+                xL += ditherPRNG.nextTriangular() * ditherAmp
+                xR += ditherPRNG.nextTriangular() * ditherAmp
+            }
+
             // Guard against NaN/Inf from stream discontinuities so filter states never poison into static
             if !xL.isFinite || !xR.isFinite {
                 xL = 0
@@ -1257,9 +1433,40 @@ final class RealTimeDSPKernel: @unchecked Sendable {
                 for b in 0..<Self.maxBands { statesBase[b] = StereoBiquadState() }
                 bassState = StereoBiquadState()
                 trebleState = StereoBiquadState()
+                monoMakerLpState = 0
+                k1StateL = StereoBiquadState()
+                k2StateL = StereoBiquadState()
                 spErLpL = 0; spErLpR = 0
                 fdnLp0 = 0; fdnLp1 = 0; fdnLp2 = 0; fdnLp3 = 0
             }
+
+            // 4× Hermite oversampled True Peak (dBTP), K-weighted LUFS & Phase Correlation telemetry
+            let tpL = AudiophileMeterMath.truePeak4x(ym1: tpPrevL0, y0: tpPrevL1, y1: tpPrevL2, y2: xL)
+            let tpR = AudiophileMeterMath.truePeak4x(ym1: tpPrevR0, y0: tpPrevR1, y1: tpPrevR2, y2: xR)
+            tpPrevL0 = tpPrevL1; tpPrevL1 = tpPrevL2; tpPrevL2 = xL
+            tpPrevR0 = tpPrevR1; tpPrevR1 = tpPrevR2; tpPrevR2 = xR
+            let tpMax = max(tpL, tpR)
+            if tpMax > blockTruePeak { blockTruePeak = tpMax }
+
+            // K-weighted stage 1 -> stage 2 (direct form II transposed)
+            let k1L = ks1.b0 * xL + k1StateL.z1L
+            k1StateL.z1L = ks1.b1 * xL - ks1.a1 * k1L + k1StateL.z2L
+            k1StateL.z2L = ks1.b2 * xL - ks1.a2 * k1L
+            let k2L = ks2.b0 * k1L + k2StateL.z1L
+            k2StateL.z1L = ks2.b1 * k1L - ks2.a1 * k2L + k2StateL.z2L
+            k2StateL.z2L = ks2.b2 * k1L - ks2.a2 * k2L
+
+            let k1R = ks1.b0 * xR + k1StateL.z1R
+            k1StateL.z1R = ks1.b1 * xR - ks1.a1 * k1R + k1StateL.z2R
+            k1StateL.z2R = ks1.b2 * xR - ks1.a2 * k1R
+            let k2R = ks2.b0 * k1R + k2StateL.z1R
+            k2StateL.z1R = ks2.b1 * k1R - ks2.a1 * k2R + k2StateL.z2R
+            k2StateL.z2R = ks2.b2 * k1R - ks2.a2 * k2R
+            blockKEnergy += (k2L * k2L + k2R * k2R)
+
+            blockCorrLR += xL * xR
+            blockCorrL2 += xL * xL
+            blockCorrR2 += xR * xR
 
             let outL = Float(xL)
             let outR = Float(xR)
@@ -1339,6 +1546,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             if maxOutR > _outputPeakR { _outputPeakR = maxOutR }
             if blockMinLimGain < _minLimiterGain { _minLimiterGain = blockMinLimGain }
             if blockDidClip { _didClip = true }
+            let tpF = Float(blockTruePeak)
+            if tpF > _truePeak { _truePeak = tpF }
+            _kEnergySum += blockKEnergy
+            _kSampleCount += frames
+            _corrLR += blockCorrLR
+            _corrL2 += blockCorrL2
+            _corrR2 += blockCorrR2
             os_unfair_lock_unlock(&peakLock)
         }
     }
@@ -1355,6 +1569,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
 
         var maxL: Float = 0
         var maxR: Float = 0
+        var blockTruePeak: Double = 0
+        var blockKEnergy: Double = 0
+        var blockCorrLR: Double = 0
+        var blockCorrL2: Double = 0
+        var blockCorrR2: Double = 0
+        let ks1 = activeKS1
+        let ks2 = activeKS2
         var shouldWriteFFT = false
         if os_unfair_lock_trylock(&fftLock) {
             shouldWriteFFT = captureFFTEnabled
@@ -1369,6 +1590,30 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             let ar = abs(r)
             if al > maxL { maxL = al }
             if ar > maxR { maxR = ar }
+            let xL = Double(l)
+            let xR = Double(r)
+            let tpL = AudiophileMeterMath.truePeak4x(ym1: tpPrevL0, y0: tpPrevL1, y1: tpPrevL2, y2: xL)
+            let tpR = AudiophileMeterMath.truePeak4x(ym1: tpPrevR0, y0: tpPrevR1, y1: tpPrevR2, y2: xR)
+            tpPrevL0 = tpPrevL1; tpPrevL1 = tpPrevL2; tpPrevL2 = xL
+            tpPrevR0 = tpPrevR1; tpPrevR1 = tpPrevR2; tpPrevR2 = xR
+            let tpMax = max(tpL, tpR)
+            if tpMax > blockTruePeak { blockTruePeak = tpMax }
+            let k1L = ks1.b0 * xL + k1StateL.z1L
+            k1StateL.z1L = ks1.b1 * xL - ks1.a1 * k1L + k1StateL.z2L
+            k1StateL.z2L = ks1.b2 * xL - ks1.a2 * k1L
+            let k2L = ks2.b0 * k1L + k2StateL.z1L
+            k2StateL.z1L = ks2.b1 * k1L - ks2.a1 * k2L + k2StateL.z2L
+            k2StateL.z2L = ks2.b2 * k1L - ks2.a2 * k2L
+            let k1R = ks1.b0 * xR + k1StateL.z1R
+            k1StateL.z1R = ks1.b1 * xR - ks1.a1 * k1R + k1StateL.z2R
+            k1StateL.z2R = ks1.b2 * xR - ks1.a2 * k1R
+            let k2R = ks2.b0 * k1R + k2StateL.z1R
+            k2StateL.z1R = ks2.b1 * k1R - ks2.a1 * k2R + k2StateL.z2R
+            k2StateL.z2R = ks2.b2 * k1R - ks2.a2 * k2R
+            blockKEnergy += (k2L * k2L + k2R * k2R)
+            blockCorrLR += xL * xR
+            blockCorrL2 += xL * xL
+            blockCorrR2 += xR * xR
             if i < fftCopyCount {
                 fftBlockScratch[i] = 0.5 * (l + r)
             }
@@ -1396,6 +1641,13 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             if maxR > _inputPeakR { _inputPeakR = maxR }
             if maxL > _outputPeakL { _outputPeakL = maxL }
             if maxR > _outputPeakR { _outputPeakR = maxR }
+            let tpF = Float(blockTruePeak)
+            if tpF > _truePeak { _truePeak = tpF }
+            _kEnergySum += blockKEnergy
+            _kSampleCount += frames
+            _corrLR += blockCorrLR
+            _corrL2 += blockCorrL2
+            _corrR2 += blockCorrR2
             os_unfair_lock_unlock(&peakLock)
         }
     }
@@ -1451,6 +1703,10 @@ final class DSPMeterState: ObservableObject {
     @Published var levelR: Float = 0
     @Published var gainReductionDB: Float = 0
     @Published var isClipping: Bool = false
+    @Published var truePeakDBTP: Float = -96
+    @Published var shortTermLUFS: Float = -70
+    @Published var dynamicRangeDB: Float = 0
+    @Published var phaseCorrelation: Float = 1.0
     @Published var spectrumBins: [Float] = emptySpectrum
     @Published var preSpectrumBins: [Float] = emptySpectrum
     @Published var peakHoldBins: [Float] = emptySpectrum
@@ -1460,6 +1716,10 @@ final class DSPMeterState: ObservableObject {
         if levelR != 0 { levelR = 0 }
         if gainReductionDB != 0 { gainReductionDB = 0 }
         if isClipping { isClipping = false }
+        if truePeakDBTP != -96 { truePeakDBTP = -96 }
+        if shortTermLUFS != -70 { shortTermLUFS = -70 }
+        if dynamicRangeDB != 0 { dynamicRangeDB = 0 }
+        if phaseCorrelation != 1.0 { phaseCorrelation = 1.0 }
     }
 
     func resetSpectrumIfNeeded() {
@@ -1491,6 +1751,25 @@ final class NativeAudioDSPService: ObservableObject {
     /// Optional temporary loudness trim override (dB) used by ABXTestView for blind equal-loudness matching.
     var abxLoudnessTrimOverrideDB: Double? = nil {
         didSet { pushDSPParameters() }
+    }
+
+    /// 64-bit software gain / mute applied strictly while viewing the TIDAL tab (0.0 dB = Unity bypass).
+    @Published private(set) var tidalDSPGainDB: Double = 0.0
+    @Published private(set) var tidalDSPMuted: Bool = false
+
+    func setTidalDSPGain(db: Double) {
+        guard db.isFinite else { return }
+        let clamped = min(max(db, -48.0), 0.0)
+        if clamped > -47.95 && tidalDSPMuted { tidalDSPMuted = false }
+        if abs(tidalDSPGainDB - clamped) >= 0.05 {
+            tidalDSPGainDB = clamped
+        }
+        pushDSPParameters()
+    }
+
+    func toggleTidalDSPMute() {
+        tidalDSPMuted.toggle()
+        pushDSPParameters()
     }
 
     var onOutputDeviceChanged: ((_ oldUID: String, _ newUID: String, _ newName: String) -> Void)?
@@ -1590,6 +1869,11 @@ final class NativeAudioDSPService: ObservableObject {
             || abs(settings.stereoBalance) > 0.005
             || settings.monoAudioEnabled
             || settings.channelSwapEnabled
+            || settings.monoMakerEnabled
+            || settings.polarityInvertMode != .off
+            || settings.tpdfDitherMode != .off
+            || (settings.msebEnabled && !settings.msebSettings.isNeutral)
+            || settings.aaFilterMode != .off
             || abs(settings.stereoWidth - 1.0) > 0.005
             || settings.tubeWarmth > 0.005
             || settings.spatialAudioMode != .off
@@ -1994,9 +2278,39 @@ final class NativeAudioDSPService: ObservableObject {
                         self.reconcilePipeline()
                     }
                     self.updateMeterTimerSchedule()
+                    self.pushDSPParameters()
                 }
             }
             .store(in: &cancellables)
+
+        Publishers.CombineLatest4(
+            settings.$monoMakerEnabled,
+            settings.$monoMakerCutoffHz,
+            settings.$polarityInvertMode,
+            settings.$tpdfDitherMode
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
+
+        Publishers.CombineLatest3(
+            settings.$msebEnabled,
+            settings.$msebSettings,
+            settings.$aaFilterMode
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
 
         playbackState.$isPlaying
             .removeDuplicates()
@@ -2026,18 +2340,33 @@ final class NativeAudioDSPService: ObservableObject {
             trimDB = 0.0
         }
 
+        // Apply TIDAL's 64-bit software gain/mute strictly on the Process Tap kernel (never Local Lossless).
+        let processTapTrimDB: Double
+        if settings.activeMusicSource == .tidal {
+            processTapTrimDB = tidalDSPMuted ? -96.0 : (trimDB + tidalDSPGainDB)
+        } else {
+            processTapTrimDB = trimDB
+        }
+
         kernel.updateParameters(
             peqEnabled: peqStore.isEnabled,
             preampDB: peqStore.activeProfile.preamp,
             bands: peqStore.activeProfile.bands,
             soloBandID: peqStore.soloBandID,
-            loudnessTrimDB: trimDB,
+            loudnessTrimDB: processTapTrimDB,
             loudnessEnabled: settings.loudnessNormalizationEnabled,
             nightModeEnabled: settings.nightModeEnabled,
             crossfeedMode: settings.crossfeedMode,
             balance: settings.stereoBalance,
             mono: settings.monoAudioEnabled,
             channelSwap: settings.channelSwapEnabled,
+            monoMakerEnabled: settings.monoMakerEnabled,
+            monoMakerCutoffHz: settings.monoMakerCutoffHz,
+            polarityMode: settings.polarityInvertMode,
+            ditherMode: settings.tpdfDitherMode,
+            msebEnabled: settings.msebEnabled,
+            msebSettings: settings.msebSettings,
+            aaFilterMode: settings.aaFilterMode,
             stereoWidth: settings.stereoWidth,
             tubeWarmth: settings.tubeWarmth,
             spatialMode: settings.spatialAudioMode,
@@ -2064,6 +2393,13 @@ final class NativeAudioDSPService: ObservableObject {
                 balance: settings.stereoBalance,
                 mono: settings.monoAudioEnabled,
                 channelSwap: settings.channelSwapEnabled,
+                monoMakerEnabled: settings.monoMakerEnabled,
+                monoMakerCutoffHz: settings.monoMakerCutoffHz,
+                polarityMode: settings.polarityInvertMode,
+                ditherMode: settings.tpdfDitherMode,
+                msebEnabled: settings.msebEnabled,
+                msebSettings: settings.msebSettings,
+                aaFilterMode: settings.aaFilterMode,
                 stereoWidth: settings.stereoWidth,
                 tubeWarmth: settings.tubeWarmth,
                 spatialMode: settings.spatialAudioMode,
@@ -2693,6 +3029,11 @@ final class NativeAudioDSPService: ObservableObject {
         return supported
     }
 
+    /// Returns the AudioDeviceID of the current macOS default output device (for Exclusive Hog Mode).
+    func currentDefaultOutputDeviceID() -> AudioDeviceID {
+        defaultOutputDeviceInfo()?.id ?? AudioObjectID(kAudioObjectUnknown)
+    }
+
     /// Switches the current default output DAC sample rate to match a hi-res lossless track (when supported),
     /// and updates DSP filter coefficients to the new clock. Returns true when a match or switch succeeds.
     @discardableResult
@@ -2928,6 +3269,34 @@ final class NativeAudioDSPService: ObservableObject {
                 if !meter.isClipping { meter.isClipping = true }
             } else if meter.isClipping && Date() > clipHoldUntil {
                 meter.isClipping = false
+            }
+
+            // 4× Oversampled True Peak (dBTP), Short-Term LUFS (BS.1770-4), True DR (Crest) & Phase Correlation
+            let tpDB: Float = peaks.truePeak > 0.00002 ? max(-96, 20.0 * log10f(peaks.truePeak)) : -96
+            let smoothedTP: Float = tpDB > meter.truePeakDBTP ? tpDB : (meter.truePeakDBTP * 0.88 + tpDB * 0.12)
+            if abs(meter.truePeakDBTP - smoothedTP) > 0.15 {
+                meter.truePeakDBTP = smoothedTP
+            }
+            if peaks.kSampleCount > 0 {
+                let meanSq = peaks.kEnergySum / Double(peaks.kSampleCount)
+                let blockLUFS: Float = meanSq > 1e-10 ? Float(max(-70.0, -0.691 + 10.0 * log10(meanSq))) : -70.0
+                let alpha: Float = blockLUFS > meter.shortTermLUFS ? 0.18 : 0.05
+                let nextLUFS = meter.shortTermLUFS * (1 - alpha) + blockLUFS * alpha
+                if abs(meter.shortTermLUFS - nextLUFS) > 0.15 {
+                    meter.shortTermLUFS = nextLUFS
+                }
+                let nextDR = max(0, min(40, smoothedTP - nextLUFS))
+                if abs(meter.dynamicRangeDB - nextDR) > 0.2 {
+                    meter.dynamicRangeDB = nextDR
+                }
+            }
+            let denom = sqrt(peaks.corrL2 * peaks.corrR2)
+            if denom > 1e-9 {
+                let corr = Float(max(-1.0, min(1.0, peaks.corrLR / denom)))
+                let nextCorr = meter.phaseCorrelation * 0.72 + corr * 0.28
+                if abs(meter.phaseCorrelation - nextCorr) > 0.015 {
+                    meter.phaseCorrelation = nextCorr
+                }
             }
 
             if (isCinemaSpectrumVisible || isExternalDeckSpectrumVisible || settings.showSpectrumAnalyzer),

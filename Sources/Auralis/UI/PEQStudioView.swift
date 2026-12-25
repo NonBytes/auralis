@@ -21,6 +21,8 @@ struct PEQStudioView: View {
     @State private var showTestToneSheet: Bool = false
     @State private var showFIRSheet: Bool = false
     @State private var showMatcherSheet: Bool = false
+    @State private var showMSEBSheet: Bool = false
+    @State private var showGuideSheet: Bool = false
     @State private var showProfilePicker: Bool = false
     @State private var showDeviceBindingsPopover: Bool = false
     @State private var showSpatialTuningPopover: Bool = false
@@ -221,6 +223,15 @@ struct PEQStudioView: View {
                     flashStatus(msg)
                 }
             )
+        }
+        .sheet(isPresented: $showMSEBSheet) {
+            MSEBSheetView(
+                settings: settings,
+                onClose: { showMSEBSheet = false }
+            )
+        }
+        .sheet(isPresented: $showGuideSheet) {
+            PEQGuideSheetView(onClose: { showGuideSheet = false })
         }
     }
 
@@ -505,6 +516,10 @@ struct PEQStudioView: View {
                 flashStatus("Reset to 0 dB")
             }
             } // end Pro header controls
+
+            YTMPillIconButton(icon: "questionmark.circle", size: 26, help: "PEQ Studio & Audio Guide (EN / TH)") {
+                showGuideSheet = true
+            }
         }
         .padding(.horizontal, 14)
     }
@@ -1106,6 +1121,16 @@ struct PEQStudioView: View {
                 }
                 .help("Auto-EQ Curve Matcher (fit peaking filters from FR measurement CSV/TXT)")
 
+                YTMPillButton(
+                    title: "MSEB",
+                    icon: "slider.vertical.3",
+                    isAccent: settings.msebEnabled && !settings.msebSettings.isNeutral,
+                    height: 24
+                ) {
+                    showMSEBSheet = true
+                }
+                .help("HiBy-style MSEB (MageSound Eight-Ball) perceptual sound character tuner")
+
                 YTMPillButton(title: "Auto-Preamp", icon: "wand.and.stars", height: 24) {
                     peqStore.applyAutoPreamp(sampleRate: dspService.liveSampleRate)
                     flashStatus(String(format: "Auto-Preamp: %.1f dB", peqStore.activeProfile.preamp))
@@ -1338,6 +1363,84 @@ struct PEQStudioView: View {
                     icon: "circle.lefthalf.filled",
                     isOn: $settings.monoAudioEnabled
                 )
+            }
+
+            Divider().opacity(0.4)
+
+            // Row 2a: Audiophile Mastering Toolkit (Sub-Bass Mono Maker + Polarity Invert + TPDF Dither)
+            HStack(spacing: 12) {
+                YTMToggleChip(
+                    title: "Mono Maker",
+                    icon: "waveform.and.magnifyingglass",
+                    isOn: $settings.monoMakerEnabled
+                )
+
+                if settings.monoMakerEnabled {
+                    HStack(spacing: 6) {
+                        YTMSlimSlider(
+                            value: $settings.monoMakerCutoffHz,
+                            range: 60...150,
+                            accentColor: YTMTheme.red
+                        )
+                        .frame(width: 82)
+                        Text("\(Int(round(settings.monoMakerCutoffHz))) Hz")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 46, alignment: .trailing)
+                    }
+                    .help("Sums stereo bass below cutoff into mono while keeping highs wide")
+                }
+
+                Divider().frame(height: 16)
+
+                Button {
+                    settings.polarityInvertMode = settings.polarityInvertMode.next
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(settings.polarityInvertMode == .off ? "Ø Off" : settings.polarityInvertMode.shortLabel)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(settings.polarityInvertMode == .off ? Color.primary : Color.white)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(settings.polarityInvertMode == .off ? Color.primary.opacity(0.065) : YTMTheme.red)
+                    .clipShape(Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Cycle 180° polarity invert (Off → L+R → L → R)")
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("AA")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSegmentedPill(
+                        items: AntialiasingFilterMode.allCases.map {
+                            YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                        },
+                        selection: $settings.aaFilterMode,
+                        height: 24
+                    )
+                    .frame(width: 176)
+                    .help(settings.aaFilterMode.description)
+                }
+
+                HStack(spacing: 6) {
+                    Text("Dither")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    YTMSegmentedPill(
+                        items: TPDFDitherMode.allCases.map {
+                            YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                        },
+                        selection: $settings.tpdfDitherMode,
+                        height: 24
+                    )
+                    .frame(width: 156)
+                    .help("Triangular PDF dither before output (reduces low-level quantization distortion)")
+                }
             }
 
             Divider().opacity(0.4)

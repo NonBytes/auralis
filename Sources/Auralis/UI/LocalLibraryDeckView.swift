@@ -260,6 +260,16 @@ struct LocalLibraryDeckView: View {
                                         .background(hiResAmber)
                                         .clipShape(Capsule())
                                 }
+                                if track.isMQA == true {
+                                    Text("MQA")
+                                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color.blue)
+                                        .clipShape(Capsule())
+                                        .help("MQA metadata detected — enable Bit-Perfect Bypass + Exclusive DAC Hog Mode for external MQA DAC passthrough")
+                                }
                                 Text(track.formatBadge)
                                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.secondary)
@@ -362,6 +372,56 @@ struct LocalLibraryDeckView: View {
                             subtitle: "Follow native track clock",
                             isOn: $player.autoSampleRateEnabled
                         )
+                        alignedToggleRow(
+                            title: "Gapless Playback",
+                            subtitle: "Seamless 0 ms same-rate albums",
+                            isOn: $player.gaplessEnabled
+                        )
+                        alignedToggleRow(
+                            title: player.isHogModeActive ? "Exclusive DAC (Locked)" : "Exclusive DAC (Hog Mode)",
+                            subtitle: "Block macOS alerts on DAC output",
+                            isOn: $player.exclusiveHogModeEnabled
+                        )
+
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("ReplayGain 2.0")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(player.bitPerfectEnabled ? "Bypassed in Bit-Perfect" : "Lossless tag leveling")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            YTMSegmentedPill(
+                                items: ReplayGainMode.allCases.map {
+                                    YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                                },
+                                selection: $player.replayGainMode,
+                                height: 22
+                            )
+                            .frame(width: 142)
+                            .disabled(player.bitPerfectEnabled)
+                            .opacity(player.bitPerfectEnabled ? 0.45 : 1.0)
+                        }
+
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("DSD Gain")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("SACD level for .dsf/.dff → PCM")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            YTMSegmentedPill(
+                                items: DSDGainMode.allCases.map {
+                                    YTMSegmentedItem(id: $0, label: $0.label, icon: nil)
+                                },
+                                selection: $player.dsdGainMode,
+                                height: 22
+                            )
+                            .frame(width: 142)
+                        }
                     }
 
                     HStack(spacing: 6) {
@@ -489,6 +549,11 @@ struct LocalLibraryDeckView: View {
                 .padding(.leading, 17)
                 .padding(.trailing, 38)
                 .padding(.top, -3)
+
+                TidalMiniSpectrumTelemetry(
+                    meter: dspService.meter,
+                    accent: player.bitPerfectEnabled ? hiResAmber : YTMTheme.green
+                )
             }
         }
     }
@@ -550,6 +615,44 @@ struct LocalLibraryDeckView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [UTType(filenameExtension: "m3u8") ?? .plainText, UTType(filenameExtension: "m3u") ?? .plainText]
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            player.importM3U8(from: url)
+                        }
+                    } label: {
+                        Label("Import .m3u8", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                            .background(Color.primary.opacity(0.055))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        let panel = NSSavePanel()
+                        panel.allowedContentTypes = [UTType(filenameExtension: "m3u8") ?? .plainText]
+                        panel.nameFieldStringValue = "Auralis-Playlist.m3u8"
+                        if panel.runModal() == .OK, let url = panel.url {
+                            _ = player.exportM3U8(to: url)
+                        }
+                    } label: {
+                        Label("Export .m3u8", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                            .background(Color.primary.opacity(0.055))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(player.tracks.isEmpty)
+                    .opacity(player.tracks.isEmpty ? 0.45 : 1.0)
                 }
 
                 Spacer(minLength: 0)
