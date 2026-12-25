@@ -144,15 +144,30 @@ private struct DesktopLyricsOverlayView: View {
         router.liveTrack.isValid ? router.liveIsPlaying : playbackState.isPlaying
     }
 
-    private func activeLineInfo(at time: Double) -> (index: Int, text: String, translation: String?)? {
+    private func activeLineInfo(at time: Double) -> (index: Int, text: String, secondary: String?)? {
         guard case let .synced(lines) = lyricsService.content,
               let idx = lyricsService.activeLineIndex(at: time),
               lines.indices.contains(idx) else { return nil }
         let line = lines[idx]
         let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let tr = settings.lyricsShowTranslation ? lyricsService.translatedLines[line.id] : nil
-        return (line.id, trimmed, tr)
+        let secondary: String?
+        if settings.desktopLyricsShowSecondLine {
+            if settings.lyricsShowTranslation,
+               let tr = lyricsService.translatedLines[line.id],
+               !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                secondary = tr
+            } else if settings.lyricsShowRomanization,
+                      let rom = lyricsService.romanizedLines[line.id],
+                      !rom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                secondary = rom
+            } else {
+                secondary = nil
+            }
+        } else {
+            secondary = nil
+        }
+        return (line.id, trimmed, secondary)
     }
 
     private var fallbackMessage: String? {
@@ -199,8 +214,8 @@ private struct DesktopLyricsOverlayView: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
 
-                    if let tr = info.translation, !tr.isEmpty {
-                        Text(tr)
+                    if let sec = info.secondary, !sec.isEmpty {
+                        Text(sec)
                             .font(.system(size: max(11, settings.desktopLyricsFontSize - 4.5), weight: .medium, design: .rounded))
                             .foregroundStyle(.white.opacity(displayIsPlaying ? 0.84 : 0.6))
                             .multilineTextAlignment(.center)

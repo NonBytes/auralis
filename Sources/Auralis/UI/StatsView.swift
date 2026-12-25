@@ -149,6 +149,48 @@ struct StatsView: View {
                         .frame(maxWidth: .infinity)
                     }
 
+                    // 30-Day Listening Habits Insight Strip (cached per eventsRevision)
+                    let habits = statsService.cachedListeningHabits()
+                    let monthlyLeaders = habits.leaders
+                    let peakWindow = habits.peak
+                    if !monthlyLeaders.isEmpty || peakWindow != nil {
+                        YTMCard(padding: 12) {
+                            HStack(spacing: 16) {
+                                if let peak = peakWindow {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "clock.fill")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(YTMTheme.red)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Peak Listening")
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                            Text(peak)
+                                                .font(.system(size: 11.5, weight: .bold))
+                                        }
+                                    }
+                                }
+                                if !monthlyLeaders.isEmpty {
+                                    Divider().frame(height: 24).opacity(0.4)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "crown.fill")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(YTMTheme.red)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text("Top Artists (Last 30 Days)")
+                                                .font(.system(size: 9.5, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                            Text(monthlyLeaders.map { "\($0.artist) (\($0.playCount))" }.joined(separator: "  ·  "))
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+
                     // Top Tracks & Top Artists side by side (matched equal card heights)
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {

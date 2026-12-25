@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Zero-dependency CLI companion for Auralis Localhost API (127.0.0.1:26538)
+# Enable "Local HTTP API" in Auralis Settings -> Power Tools first.
+set -euo pipefail
+
+PORT="${AURALIS_PORT:-26538}"
+BASE="http://127.0.0.1:${PORT}"
+
+usage() {
+  cat <<'EOF'
+Usage: auralis-cli <command> [arg]
+
+Commands:
+  status                    Show current playback & DSP status
+  play | pause | toggle     Toggle play / pause
+  next | prev               Skip track
+  vol <0-100>               Set volume percent
+  source <yt|spotify|apple> Switch music source
+  eq <on|off|profile-name>  Toggle PEQ or load a profile by name
+  night <on|off|toggle>     Toggle Late-Night Compressor
+  ambient <scene|off>       Apply ambient scene (focus-rain, deep-study, cozy-night, ocean-breeze, off)
+  mood <name>               Apply mood mode (coding, late-night, podcast, cinema)
+  duck <on|off|toggle>      Quickly duck audio to 15% or restore
+  focus <start [min]|stop>  Start/stop Pomodoro focus session
+  desktop-lyrics <on|off>   Toggle floating Desktop Lyrics overlay
+  stats                     Show monthly listening summary
+EOF
+}
+
+cmd="${1:-help}"
+arg="${2:-}"
+
+req_get() { curl -fsS "${BASE}${1}"; echo; }
+req_post() { curl -fsS -X POST "${BASE}${1}"; echo; }
+
+case "$cmd" in
+  status) req_get "/api/status" ;;
+  play|pause|toggle|playpause) req_post "/api/playpause" ;;
+  next) req_post "/api/next" ;;
+  prev|previous) req_post "/api/previous" ;;
+  vol|volume)
+    [[ -n "$arg" ]] || { echo "Missing volume (0-100)" >&2; exit 1; }
+    req_post "/api/volume?value=${arg}"
+    ;;
+  source)
+    case "$arg" in
+      yt|ytm|youtube|youtubeMusic) src="youtubeMusic" ;;
+      spotify) src="spotify" ;;
+      apple|music|appleMusic) src="appleMusic" ;;
+      *) echo "Use: yt | spotify | apple" >&2; exit 1 ;;
+    esac
+    req_post "/api/source?app=${src}"
+    ;;
+  eq)
+    if [[ -z "$arg" || "$arg" == "toggle" ]]; then
+      req_post "/api/peq/toggle"
+    else
+      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
+      req_post "/api/peq/profile?name=${enc}"
+    fi
+    ;;
+  night)
+    case "$arg" in
+      on|true|1) req_post "/api/nightmode?enabled=true" ;;
+      off|false|0) req_post "/api/nightmode?enabled=false" ;;
+      *) req_post "/api/nightmode" ;;
+    esac
+    ;;
+  ambient)
+    if [[ -z "$arg" ]]; then
+      req_get "/api/ambient"
+    elif [[ "$arg" == "off" ]]; then
+      req_post "/api/ambient?off=true"
+    else
+      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
+      req_post "/api/ambient?scene=${enc}"
+    fi
+    ;;
+  mood)
+    if [[ -z "$arg" ]]; then
+      req_get "/api/mood"
+    else
+      enc="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$arg")"
+      req_post "/api/mood?name=${enc}"
+    fi
+    ;;
+  duck)
+    case "$arg" in
+      on|true|1) req_post "/api/duck?enabled=true" ;;
+      off|false|0) req_post "/api/duck?enabled=false" ;;
+      *) req_post "/api/duck" ;;
+    esac
+    ;;
+  focus)
+    case "$arg" in
+      start) req_post "/api/focus?action=start&minutes=${3:-25}" ;;
+      break) req_post "/api/focus?action=break&minutes=${3:-5}" ;;
+      stop|cancel) req_post "/api/focus?action=cancel" ;;
+      *) req_post "/api/focus" ;;
+    esac
+    ;;
+  desktop-lyrics|lyrics)
+    case "$arg" in
+      on|true|1) req_post "/api/lyrics/desktop?enabled=true" ;;
+      off|false|0) req_post "/api/lyrics/desktop?enabled=false" ;;
+      *) req_post "/api/lyrics/desktop" ;;
+    esac
+    ;;
+  stats) req_get "/api/stats/summary" ;;
+  *) usage ;;
+esac

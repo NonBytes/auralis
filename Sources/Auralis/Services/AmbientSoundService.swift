@@ -559,6 +559,11 @@ final class AmbientSoundService: ObservableObject {
         persistCustomPresets()
     }
 
+    func replaceCustomPresets(_ presets: [CustomAmbientPreset]) {
+        customPresets = presets
+        persistCustomPresets()
+    }
+
     private func persistCustomPresets() {
         if let data = try? JSONEncoder().encode(customPresets) {
             UserDefaults.standard.set(data, forKey: Self.customPresetsDefaultsKey)

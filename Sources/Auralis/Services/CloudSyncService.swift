@@ -10,6 +10,9 @@ struct CloudSyncPayload: Codable, Equatable {
     var deviceBindings: [String: DevicePEQBinding]
     var appBindings: [String: AppPEQBinding]
     var listeningEvents: [ListeningPlayEvent]
+    var trackMemories: [TrackMemoryEntry]? = nil
+    var bookmarks: [TrackBookmark]? = nil
+    var customAmbientPresets: [CustomAmbientPreset]? = nil
 }
 
 /// Zero-entitlement cross-Mac sync service using iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/Auralis`)
@@ -34,6 +37,9 @@ final class CloudSyncService: ObservableObject {
     private let settings: AppSettings
     private let peqStore: PEQStore
     private let statsService: ListeningStatsService
+    private weak var trackMemoryService: TrackMemoryService?
+    private weak var bookmarkService: TrackBookmarkService?
+    private weak var ambientService: AmbientSoundService?
     private var cancellables = Set<AnyCancellable>()
     private var autoSyncTask: Task<Void, Never>? = nil
     private var isApplyingMerge = false
@@ -54,6 +60,46 @@ final class CloudSyncService: ObservableObject {
                 await self?.syncNow()
             }
         }
+    }
+
+    func attachPersonalData(
+        trackMemory: TrackMemoryService,
+        bookmarks: TrackBookmarkService,
+        ambientService: AmbientSoundService
+    ) {
+        self.trackMemoryService = trackMemory
+        self.bookmarkService = bookmarks
+        self.ambientService = ambientService
+
+        trackMemory.$entries
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.isApplyingMerge else { return }
+                self.lastLocalMutationAt = Date()
+                self.scheduleAutoSync()
+            }
+            .store(in: &cancellables)
+
+        bookmarks.$bookmarks
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.isApplyingMerge else { return }
+                self.lastLocalMutationAt = Date()
+                self.scheduleAutoSync()
+            }
+            .store(in: &cancellables)
+
+        ambientService.$customPresets
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.isApplyingMerge else { return }
+                self.lastLocalMutationAt = Date()
+                self.scheduleAutoSync()
+            }
+            .store(in: &cancellables)
     }
 
     var isEnabled: Bool {
@@ -128,7 +174,10 @@ final class CloudSyncService: ObservableObject {
             customProfiles: peqStore.customProfiles,
             deviceBindings: peqStore.deviceBindings,
             appBindings: peqStore.appBindings,
-            listeningEvents: statsService.events
+            listeningEvents: statsService.events,
+            trackMemories: trackMemoryService?.allEntriesSorted,
+            bookmarks: bookmarkService?.bookmarks,
+            customAmbientPresets: ambientService?.customPresets
         )
         let fileURL = folderURL.appendingPathComponent(Self.syncFileName)
 
@@ -161,7 +210,10 @@ final class CloudSyncService: ObservableObject {
                                 mergedResult.customProfiles == remote.customProfiles &&
                                 mergedResult.deviceBindings == remote.deviceBindings &&
                                 mergedResult.appBindings == remote.appBindings &&
-                                mergedResult.listeningEvents == remote.listeningEvents
+                                mergedResult.listeningEvents == remote.listeningEvents &&
+                                mergedResult.trackMemories == remote.trackMemories &&
+                                mergedResult.bookmarks == remote.bookmarks &&
+                                mergedResult.customAmbientPresets == remote.customAmbientPresets
                             )
                         } else {
                             mergedResult = localPayload
@@ -205,6 +257,15 @@ final class CloudSyncService: ObservableObject {
             }
             if merged.listeningEvents.count != statsService.events.count || merged.listeningEvents != statsService.events {
                 statsService.replaceAllEvents(merged.listeningEvents)
+            }
+            if let mems = merged.trackMemories, let memSvc = trackMemoryService, mems != memSvc.allEntriesSorted {
+                memSvc.replaceAllEntries(mems)
+            }
+            if let bms = merged.bookmarks, let bmSvc = bookmarkService, bms != bmSvc.bookmarks {
+                bmSvc.replaceAllBookmarks(bms)
+            }
+            if let amb = merged.customAmbientPresets, let ambSvc = ambientService, amb != ambSvc.customPresets {
+                ambSvc.replaceCustomPresets(amb)
             }
             isApplyingMerge = false
 
@@ -269,13 +330,45 @@ final class CloudSyncService: ObservableObject {
         }
         let mergedEvents = Array(eventsByID.values.sorted { $0.playedAt > $1.playedAt }.prefix(5000))
 
+        // 4. Track memories: union by normalized key, newer updatedAt wins
+        var memMap: [String: TrackMemoryEntry] = [:]
+        for item in (local.trackMemories ?? []) + (remote.trackMemories ?? []) {
+            if let existing = memMap[item.key] {
+                if item.updatedAt > existing.updatedAt { memMap[item.key] = item }
+            } else {
+                memMap[item.key] = item
+            }
+        }
+        let mergedMemories = memMap.isEmpty ? nil : memMap.values.sorted { $0.updatedAt > $1.updatedAt }
+
+        // 5. Song Moment Bookmarks: union by UUID
+        var bmMap: [UUID: TrackBookmark] = [:]
+        for bm in (local.bookmarks ?? []) + (remote.bookmarks ?? []) {
+            bmMap[bm.id] = bm
+        }
+        let mergedBookmarks = bmMap.isEmpty ? nil : bmMap.values.sorted { $0.createdAt > $1.createdAt }
+
+        // 6. Custom Ambient Presets: union by lowercase name (newer payload wins)
+        var ambMap: [String: CustomAmbientPreset] = [:]
+        let ambPrimary = remoteIsNewer ? (remote.customAmbientPresets ?? []) : (local.customAmbientPresets ?? [])
+        let ambSecondary = remoteIsNewer ? (local.customAmbientPresets ?? []) : (remote.customAmbientPresets ?? [])
+        for p in ambPrimary { ambMap[p.name.lowercased()] = p }
+        for p in ambSecondary {
+            let k = p.name.lowercased()
+            if ambMap[k] == nil { ambMap[k] = p }
+        }
+        let mergedAmbient = ambMap.isEmpty ? nil : ambMap.values.sorted { $0.name < $1.name }
+
         return CloudSyncPayload(
-            schemaVersion: 1,
+            schemaVersion: 2,
             updatedAt: max(local.updatedAt, remote.updatedAt),
             customProfiles: mergedProfiles,
             deviceBindings: mergedDevices,
             appBindings: mergedApps,
-            listeningEvents: mergedEvents
+            listeningEvents: mergedEvents,
+            trackMemories: mergedMemories,
+            bookmarks: mergedBookmarks,
+            customAmbientPresets: mergedAmbient
         )
     }
 

@@ -16,6 +16,11 @@ final class LocalAPIServer: ObservableObject {
     private let abLoop: ABLoopService
     private let focusTimer: FocusTimerService
     private weak var router: PlaybackRouter?
+    private weak var ambientService: AmbientSoundService?
+    private weak var statsService: ListeningStatsService?
+    private weak var trackMemory: TrackMemoryService?
+    private weak var moodModeService: MoodModeService?
+    private weak var audioDuckService: AudioDuckService?
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.nonbytes.auralis.local-api", qos: .utility)
@@ -49,6 +54,20 @@ final class LocalAPIServer: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    func attachExtras(
+        ambientService: AmbientSoundService,
+        statsService: ListeningStatsService,
+        trackMemory: TrackMemoryService,
+        moodModeService: MoodModeService? = nil,
+        audioDuckService: AudioDuckService? = nil
+    ) {
+        self.ambientService = ambientService
+        self.statsService = statsService
+        self.trackMemory = trackMemory
+        self.moodModeService = moodModeService
+        self.audioDuckService = audioDuckService
     }
 
     func start(port: Int) {
@@ -334,19 +353,153 @@ final class LocalAPIServer: ObservableObject {
             let devs = dspService.availableOutputDevices.map { ["uid": $0.uid, "name": $0.name] }
             return (200, ["ok": true, "current": dspService.currentOutputDeviceName, "devices": devs])
 
+        case "/api/nightmode":
+            if let e = query["enabled"] {
+                settings.nightModeEnabled = (e == "true" || e == "1" || e == "on")
+            } else {
+                settings.nightModeEnabled.toggle()
+            }
+            return (200, ["ok": true, "nightModeEnabled": settings.nightModeEnabled])
+
+        case "/api/mood":
+            guard let moodModeService else {
+                return (503, ["ok": false, "error": "Mood service unavailable"])
+            }
+            if let q = query["name"] ?? query["id"] {
+                if let applied = moodModeService.apply(query: q) {
+                    return (200, ["ok": true, "mood": applied.name])
+                }
+                return (404, ["ok": false, "error": "Mood not found"])
+            }
+            return (200, [
+                "ok": true,
+                "active": moodModeService.activeMoodID ?? NSNull(),
+                "moods": moodModeService.allMoods.map { ["id": $0.id, "name": $0.name] }
+            ])
+
+        case "/api/duck":
+            guard let audioDuckService else {
+                return (503, ["ok": false, "error": "Duck service unavailable"])
+            }
+            if let e = query["enabled"] {
+                if e == "true" || e == "1" || e == "on" {
+                    audioDuckService.duck()
+                } else {
+                    audioDuckService.unduck()
+                }
+            } else {
+                audioDuckService.toggle()
+            }
+            return (200, ["ok": true, "ducked": audioDuckService.isDucked])
+
+        case "/api/ambient":
+            guard let ambientService else {
+                return (503, ["ok": false, "error": "Ambient service unavailable"])
+            }
+            if query["off"] == "true" || query["off"] == "1" || query["scene"]?.lowercased() == "off" {
+                ambientService.stopAll()
+                return (200, ["ok": true, "ambientPlaying": false])
+            }
+            if let sceneQuery = query["scene"]?.lowercased() {
+                if let scene = AmbientScene.presets.first(where: {
+                    $0.id.lowercased() == sceneQuery || $0.name.lowercased().contains(sceneQuery)
+                }) {
+                    ambientService.applyScene(scene)
+                    return (200, ["ok": true, "scene": scene.name, "ambientPlaying": true])
+                }
+                if let custom = ambientService.customPresets.first(where: { $0.name.lowercased().contains(sceneQuery) }) {
+                    ambientService.applyCustomPreset(custom)
+                    return (200, ["ok": true, "scene": custom.name, "ambientPlaying": true])
+                }
+                return (404, ["ok": false, "error": "Scene not found"])
+            }
+            return (200, [
+                "ok": true,
+                "ambientPlaying": ambientService.isPlaying,
+                "activeChannels": ambientService.activeCount,
+                "scenes": AmbientScene.presets.map { ["id": $0.id, "name": $0.name] }
+            ])
+
+        case "/api/focus":
+            let action = query["action"]?.lowercased() ?? "status"
+            switch action {
+            case "start":
+                let mins = max(1, min(180, Int(query["minutes"] ?? "25") ?? 25))
+                let brk = max(1, min(60, Int(query["break"] ?? "5") ?? 5))
+                focusTimer.startFocus(focusMinutes: mins, breakMinutes: brk)
+            case "cancel", "stop":
+                focusTimer.cancel()
+            case "break":
+                focusTimer.startBreak(minutes: max(1, min(60, Int(query["minutes"] ?? "5") ?? 5)), nextFocusMinutes: 25)
+            default:
+                break
+            }
+            return (200, [
+                "ok": true,
+                "active": focusTimer.isActive,
+                "focusing": focusTimer.isFocusing,
+                "remainingSeconds": focusTimer.remainingSeconds,
+                "completedToday": focusTimer.completedSessionsToday
+            ])
+
+        case "/api/lyrics/desktop":
+            if let e = query["enabled"] {
+                settings.isDesktopLyricsActive = (e == "true" || e == "1" || e == "on")
+            } else {
+                settings.isDesktopLyricsActive.toggle()
+            }
+            return (200, ["ok": true, "desktopLyrics": settings.isDesktopLyricsActive])
+
+        case "/api/stats/summary":
+            guard let statsService else {
+                return (503, ["ok": false, "error": "Stats unavailable"])
+            }
+            let snap = statsService.dashboardSnapshot(for: .month)
+            return (200, [
+                "ok": true,
+                "range": "month",
+                "totalPlays": snap.playCount,
+                "totalSeconds": Int(round(snap.totalSeconds)),
+                "streakDays": snap.streakDays,
+                "topArtists": snap.topArtists.prefix(5).map { ["artist": $0.artist, "plays": $0.playCount] }
+            ])
+
+        case "/api/track/memory":
+            guard let trackMemory else {
+                return (503, ["ok": false, "error": "Track memory unavailable"])
+            }
+            if let entry = trackMemory.currentEntry() {
+                return (200, [
+                    "ok": true,
+                    "title": entry.title,
+                    "artist": entry.artist,
+                    "introSkipSeconds": entry.introSkipSeconds,
+                    "outroSkipSeconds": entry.outroSkipSeconds,
+                    "volumeOverride": entry.volumeOverride ?? NSNull(),
+                    "playbackRate": entry.playbackRate ?? NSNull()
+                ])
+            }
+            return (200, ["ok": true, "hasMemory": false])
+
         default:
             return (404, [
                 "ok": false,
                 "error": "Unknown endpoint \(path)",
                 "endpoints": [
                     "GET /api/status", "GET /api/profiles", "GET /api/outputs",
+                    "GET /api/stats/summary", "GET /api/track/memory",
                     "POST /api/playpause", "POST /api/next", "POST /api/previous",
                     "POST /api/volume?value=60", "POST /api/source?app=youtubeMusic|spotify|appleMusic",
                     "POST /api/peq/toggle", "POST /api/peq/slot?slot=A",
                     "POST /api/peq/profile?name=HD", "POST /api/peq/preamp?value=-4.5|auto=true",
                     "GET /api/peq/headroom", "POST /api/peq/solo?band=1|clear=true",
                     "POST /api/peq/fir?enabled=true&mix=1.0", "GET /api/peq/bindings",
-                    "POST /api/spatial?mode=cinema"
+                    "POST /api/spatial?mode=cinema", "POST /api/nightmode?enabled=true|false",
+                    "POST /api/ambient?scene=focus-rain|off=true",
+                    "POST /api/mood?name=coding|late-night|podcast|cinema",
+                    "POST /api/duck?enabled=true|false",
+                    "POST /api/focus?action=start|break|cancel&minutes=25",
+                    "POST /api/lyrics/desktop?enabled=true|false"
                 ]
             ])
         }

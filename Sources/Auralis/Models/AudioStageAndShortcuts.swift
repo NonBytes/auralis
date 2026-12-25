@@ -229,6 +229,7 @@ struct GlobalHotKeyMap: Codable, Equatable {
     var switchPEQSlot: GlobalHotKeyBinding
     var toggleAmbientMixer: GlobalHotKeyBinding
     var toggleDesktopLyrics: GlobalHotKeyBinding
+    var toggleDuck: GlobalHotKeyBinding
 
     static let defaults = GlobalHotKeyMap(
         playPause: GlobalHotKeyBinding(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey)),
@@ -239,11 +240,12 @@ struct GlobalHotKeyMap: Codable, Equatable {
         togglePEQ: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(controlKey | optionKey)),
         switchPEQSlot: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | optionKey)),
         toggleAmbientMixer: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey)),
-        toggleDesktopLyrics: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | optionKey))
+        toggleDesktopLyrics: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | optionKey)),
+        toggleDuck: GlobalHotKeyBinding(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey))
     )
 
     private enum CodingKeys: String, CodingKey {
-        case playPause, nextTrack, previousTrack, toggleMiniPlayer, toggleMainWindow, togglePEQ, switchPEQSlot, toggleAmbientMixer, toggleDesktopLyrics
+        case playPause, nextTrack, previousTrack, toggleMiniPlayer, toggleMainWindow, togglePEQ, switchPEQSlot, toggleAmbientMixer, toggleDesktopLyrics, toggleDuck
     }
 
     init(
@@ -255,7 +257,8 @@ struct GlobalHotKeyMap: Codable, Equatable {
         togglePEQ: GlobalHotKeyBinding = Self.defaults.togglePEQ,
         switchPEQSlot: GlobalHotKeyBinding = Self.defaults.switchPEQSlot,
         toggleAmbientMixer: GlobalHotKeyBinding = Self.defaults.toggleAmbientMixer,
-        toggleDesktopLyrics: GlobalHotKeyBinding = Self.defaults.toggleDesktopLyrics
+        toggleDesktopLyrics: GlobalHotKeyBinding = Self.defaults.toggleDesktopLyrics,
+        toggleDuck: GlobalHotKeyBinding = Self.defaults.toggleDuck
     ) {
         self.playPause = playPause
         self.nextTrack = nextTrack
@@ -266,6 +269,7 @@ struct GlobalHotKeyMap: Codable, Equatable {
         self.switchPEQSlot = switchPEQSlot
         self.toggleAmbientMixer = toggleAmbientMixer
         self.toggleDesktopLyrics = toggleDesktopLyrics
+        self.toggleDuck = toggleDuck
     }
 
     init(from decoder: Decoder) throws {
@@ -279,5 +283,6 @@ struct GlobalHotKeyMap: Codable, Equatable {
         self.switchPEQSlot = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .switchPEQSlot) ?? Self.defaults.switchPEQSlot
         self.toggleAmbientMixer = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .toggleAmbientMixer) ?? Self.defaults.toggleAmbientMixer
         self.toggleDesktopLyrics = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .toggleDesktopLyrics) ?? Self.defaults.toggleDesktopLyrics
+        self.toggleDuck = try c.decodeIfPresent(GlobalHotKeyBinding.self, forKey: .toggleDuck) ?? Self.defaults.toggleDuck
     }
 }

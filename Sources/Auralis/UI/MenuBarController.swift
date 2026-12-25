@@ -14,6 +14,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let sleepTimer: SleepTimerService
     private let focusTimer: FocusTimerService
     private let launchAtLogin: LaunchAtLoginService
+    private let moodModeService: MoodModeService
+    private let audioDuckService: AudioDuckService
     private weak var router: PlaybackRouter?
 
     private let isMainWindowVisible: () -> Bool
@@ -24,6 +26,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let onToggleCinema: () -> Void
     private let onToggleStats: () -> Void
     private let onToggleAmbient: () -> Void
+    private let onOpenLibraryManager: () -> Void
     private let onShareCard: () -> Void
     private let onOpenPreferences: () -> Void
     private let onQuit: () -> Void
@@ -35,6 +38,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var lastButtonTitle: String = ""
     private var lastToolTip: String = ""
     private var isPopoverContentBuilt: Bool = false
+    private var audioBarTimer: Timer?
+    private var audioBarPhase: Int = 0
+    private var audioBarFrames: [NSImage] = []
 
     init(
         playbackState: PlaybackState,
@@ -45,6 +51,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         sleepTimer: SleepTimerService,
         focusTimer: FocusTimerService,
         launchAtLogin: LaunchAtLoginService,
+        moodModeService: MoodModeService,
+        audioDuckService: AudioDuckService,
         router: PlaybackRouter,
         isMainWindowVisible: @escaping () -> Bool,
         onToggleMainWindow: @escaping () -> Void,
@@ -54,6 +62,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         onToggleCinema: @escaping () -> Void,
         onToggleStats: @escaping () -> Void,
         onToggleAmbient: @escaping () -> Void,
+        onOpenLibraryManager: @escaping () -> Void,
         onShareCard: @escaping () -> Void,
         onOpenPreferences: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -66,6 +75,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         self.sleepTimer = sleepTimer
         self.focusTimer = focusTimer
         self.launchAtLogin = launchAtLogin
+        self.moodModeService = moodModeService
+        self.audioDuckService = audioDuckService
         self.router = router
         self.isMainWindowVisible = isMainWindowVisible
         self.onToggleMainWindow = onToggleMainWindow
@@ -75,6 +86,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         self.onToggleCinema = onToggleCinema
         self.onToggleStats = onToggleStats
         self.onToggleAmbient = onToggleAmbient
+        self.onOpenLibraryManager = onOpenLibraryManager
         self.onShareCard = onShareCard
         self.onOpenPreferences = onOpenPreferences
         self.onQuit = onQuit
@@ -103,6 +115,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             sleepTimer: sleepTimer,
             focusTimer: focusTimer,
             launchAtLogin: launchAtLogin,
+            moodModeService: moodModeService,
+            audioDuckService: audioDuckService,
             isMainWindowVisible: isMainWindowVisible,
             onPlayPause: { [weak self] in self?.router?.playPause() },
             onNext: { [weak self] in self?.router?.nextTrack() },
@@ -139,6 +153,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
                 self?.closePopover()
                 self?.onToggleAmbient()
             },
+            onOpenLibraryManager: { [weak self] in
+                self?.closePopover()
+                self?.onOpenLibraryManager()
+            },
             onShareCard: { [weak self] in
                 self?.closePopover()
                 self?.onShareCard()
@@ -174,7 +192,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             playbackState.$title,
             settings.$showTrackInMenuBar
         )
-        .combineLatest(Publishers.CombineLatest(sleepTimer.$mode, focusTimer.$phase))
+        .combineLatest(Publishers.CombineLatest3(sleepTimer.$mode, focusTimer.$phase, settings.$menuBarShowAudioBars))
         .receive(on: DispatchQueue.main)
         .sink { [weak self] _ in
             self?.updateStatusItemUI()
@@ -185,20 +203,29 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private func updateStatusItemUI() {
         guard let button = statusItem.button else { return }
 
-        let symbolName: String
-        if focusTimer.isActive {
-            symbolName = "timer"
-        } else if sleepTimer.isActive {
-            symbolName = "moon.zzz.fill"
-        } else if playbackState.isPlaying {
-            symbolName = "play.circle.fill"
+        let shouldAnimateBars = settings.menuBarShowAudioBars && playbackState.isPlaying && !focusTimer.isActive && !sleepTimer.isActive
+        if shouldAnimateBars {
+            ensureAudioBarTimer()
+            lastSymbolName = "__bars__"
+            let frames = getAudioBarFrames()
+            button.image = frames[audioBarPhase % frames.count]
         } else {
-            symbolName = "music.note"
-        }
+            stopAudioBarTimer()
+            let symbolName: String
+            if focusTimer.isActive {
+                symbolName = "timer"
+            } else if sleepTimer.isActive {
+                symbolName = "moon.zzz.fill"
+            } else if playbackState.isPlaying {
+                symbolName = "play.circle.fill"
+            } else {
+                symbolName = "music.note"
+            }
 
-        if symbolName != lastSymbolName {
-            lastSymbolName = symbolName
-            button.image = cachedSymbolImage(named: symbolName)
+            if symbolName != lastSymbolName {
+                lastSymbolName = symbolName
+                button.image = cachedSymbolImage(named: symbolName)
+            }
         }
 
         let newTitle: String
@@ -222,6 +249,63 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             lastToolTip = tip
             button.toolTip = tip
         }
+    }
+
+    private func getAudioBarFrames() -> [NSImage] {
+        if !audioBarFrames.isEmpty { return audioBarFrames }
+        // 6 lightweight pre-rendered template NSImages (3 vertical bars) — 0 allocation per tick!
+        let heights: [[CGFloat]] = [
+            [4, 10, 6],
+            [8, 6, 11],
+            [11, 8, 5],
+            [6, 12, 9],
+            [9, 5, 7],
+            [5, 9, 12]
+        ]
+        audioBarFrames = heights.map { h in
+            let size = NSSize(width: 14, height: 14)
+            let img = NSImage(size: size, flipped: false) { _ in
+                NSColor.labelColor.setFill()
+                for i in 0..<3 {
+                    let barH = h[i]
+                    let x = CGFloat(i) * 4.5 + 1.0
+                    let y = (size.height - barH) * 0.5
+                    let path = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: 2.6, height: barH), xRadius: 1.2, yRadius: 1.2)
+                    path.fill()
+                }
+                return true
+            }
+            img.isTemplate = true
+            return img
+        }
+        return audioBarFrames
+    }
+
+    private func ensureAudioBarTimer() {
+        guard audioBarTimer == nil else { return }
+        let t = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self,
+                      self.settings.menuBarShowAudioBars,
+                      self.playbackState.isPlaying,
+                      !self.focusTimer.isActive,
+                      !self.sleepTimer.isActive,
+                      let button = self.statusItem.button else {
+                    self?.stopAudioBarTimer()
+                    return
+                }
+                let frames = self.getAudioBarFrames()
+                self.audioBarPhase = (self.audioBarPhase + 1) % frames.count
+                button.image = frames[self.audioBarPhase]
+            }
+        }
+        t.tolerance = 0.06
+        audioBarTimer = t
+    }
+
+    private func stopAudioBarTimer() {
+        audioBarTimer?.invalidate()
+        audioBarTimer = nil
     }
 
     private func cachedSymbolImage(named symbolName: String) -> NSImage? {

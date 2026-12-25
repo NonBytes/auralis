@@ -10,6 +10,8 @@ struct MenuBarPopoverView: View {
     @ObservedObject var sleepTimer: SleepTimerService
     @ObservedObject var focusTimer: FocusTimerService
     @ObservedObject var launchAtLogin: LaunchAtLoginService
+    @ObservedObject var moodModeService: MoodModeService
+    @ObservedObject var audioDuckService: AudioDuckService
 
     let isMainWindowVisible: () -> Bool
     let onPlayPause: () -> Void
@@ -26,6 +28,7 @@ struct MenuBarPopoverView: View {
     let onToggleCinema: () -> Void
     let onToggleStats: () -> Void
     let onToggleAmbient: () -> Void
+    let onOpenLibraryManager: () -> Void
     let onShareCard: () -> Void
     let onOpenPreferences: () -> Void
     let onReload: () -> Void
@@ -317,6 +320,108 @@ struct MenuBarPopoverView: View {
                     }
                 }
 
+                // Quick Simple EQ Preset + Audio Duck + Library Strip
+                HStack(spacing: 6) {
+                    Menu {
+                        Button {
+                            peqStore.isEnabled = false
+                        } label: {
+                            if !peqStore.isEnabled {
+                                Label("EQ Off", systemImage: "checkmark")
+                            } else {
+                                Text("EQ Off")
+                            }
+                        }
+                        Divider()
+                        ForEach(SimpleEQPreset.all) { preset in
+                            Button {
+                                peqStore.activeProfile = preset.makeProfile(sampleRate: dspService.liveSampleRate)
+                                peqStore.isEnabled = true
+                            } label: {
+                                if peqStore.isEnabled && preset.matches(peqStore.activeProfile) {
+                                    Label(preset.name, systemImage: "checkmark")
+                                } else {
+                                    Text(preset.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(peqStore.isEnabled ? YTMTheme.red : .secondary)
+                            Text(peqStore.isEnabled ? "EQ: \(peqStore.activeProfile.name)" : "EQ: Off")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 23)
+                        .background(Color.primary.opacity(0.065))
+                        .clipShape(Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+
+                    Button {
+                        audioDuckService.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: audioDuckService.isDucked ? "speaker.wave.1.fill" : "waveform.path.badge.minus")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(audioDuckService.isDucked ? "Restore" : "Duck")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(audioDuckService.isDucked ? .white : .primary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 23)
+                        .background(audioDuckService.isDucked ? YTMTheme.red : Color.primary.opacity(0.065))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Duck volume to 15% for calls/conversations")
+
+                    Button(action: onOpenLibraryManager) {
+                        Image(systemName: "bookmark.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 23)
+                            .background(Color.primary.opacity(0.065))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Track Memory, Bookmarks & Mood Modes")
+                }
+
+                // 1-Click Mood Modes Row
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(moodModeService.allMoods) { mood in
+                            let isActive = moodModeService.activeMoodID == mood.id
+                            Button {
+                                moodModeService.apply(mood)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: mood.icon)
+                                        .font(.system(size: 9, weight: .semibold))
+                                    Text(mood.name)
+                                        .font(.system(size: 10, weight: isActive ? .bold : .medium))
+                                }
+                                .foregroundStyle(isActive ? .white : .primary.opacity(0.85))
+                                .padding(.horizontal, 8)
+                                .frame(height: 21)
+                                .background(isActive ? YTMTheme.red : Color.primary.opacity(0.055))
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
                 // Sleep & Focus Pomodoro Timer Drawer
                 if showSleepTimer {
                     Divider().opacity(0.45)
@@ -396,6 +501,18 @@ struct MenuBarPopoverView: View {
                                     }
                                 }
                             }
+
+                            compactToggle("Auto-Ambient during Focus", isOn: $settings.focusAutoAmbientEnabled)
+                            if settings.focusAutoAmbientEnabled {
+                                Picker("Scene", selection: $settings.focusAmbientSceneID) {
+                                    ForEach(AmbientScene.presets) { scene in
+                                        Text(scene.name).tag(scene.id)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .controlSize(.small)
+                            }
+                            compactToggle("Auto Warm EQ during Focus", isOn: $settings.focusWarmEQEnabled)
                         }
                     }
                 }
@@ -423,6 +540,7 @@ struct MenuBarPopoverView: View {
                         if settings.isDesktopLyricsActive {
                             VStack(spacing: 6) {
                                 compactToggle("Lock Position (Click-Through)", isOn: $settings.desktopLyricsLocked)
+                                compactToggle("Show 2nd Line (Translation / Romaji)", isOn: $settings.desktopLyricsShowSecondLine)
                                 HStack(spacing: 8) {
                                     Text("Size")
                                         .font(.system(size: 10.5))
@@ -451,7 +569,25 @@ struct MenuBarPopoverView: View {
                         compactToggle("Album Art on Dock Icon", isOn: $settings.showAlbumArtDockIcon)
                         compactToggle("Audio-Only Mode", isOn: $settings.audioOnlyMode)
                         compactToggle("Loudness Normalization", isOn: $settings.loudnessNormalizationEnabled)
+                        compactToggle("Night Mode (Late-Night Comp)", isOn: $settings.nightModeEnabled)
+                        compactToggle("Safe Volume Cap (Headphones)", isOn: $settings.safeVolumeCapEnabled)
+                        if settings.safeVolumeCapEnabled {
+                            HStack(spacing: 8) {
+                                Text("Max")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, alignment: .leading)
+                                Slider(value: $settings.safeMaxVolumePercent, in: 50...100, step: 5)
+                                Text("\(Int(round(settings.safeMaxVolumePercent)))%")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                            .padding(.leading, 8)
+                        }
+                        compactToggle("Ear Fatigue Guard (60m ≥80%)", isOn: $settings.safeListeningEnabled)
                         compactToggle("Show track in Menu Bar", isOn: $settings.showTrackInMenuBar)
+                        compactToggle("Menu Bar Audio Bars", isOn: $settings.menuBarShowAudioBars)
 
                         YTMPillButton(title: "Ambient Soundscapes Mixer…", icon: "cloud.rain.fill", height: 26, action: onToggleAmbient)
 

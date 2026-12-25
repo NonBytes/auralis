@@ -112,6 +112,15 @@ final class AppSettings: ObservableObject {
         static let desktopLyricsFontSize = "desktopLyricsFontSize"
         static let desktopLyricsOpacity = "desktopLyricsOpacity"
         static let desktopLyricsOrigin = "desktopLyricsOrigin"
+        static let desktopLyricsShowSecondLine = "desktopLyricsShowSecondLine"
+        static let menuBarShowAudioBars = "menuBarShowAudioBars"
+        static let nightModeEnabled = "nightModeEnabled"
+        static let safeListeningEnabled = "safeListeningEnabled"
+        static let safeVolumeCapEnabled = "safeVolumeCapEnabled"
+        static let safeMaxVolumePercent = "safeMaxVolumePercent"
+        static let focusAutoAmbientEnabled = "focusAutoAmbientEnabled"
+        static let focusAmbientSceneID = "focusAmbientSceneID"
+        static let focusWarmEQEnabled = "focusWarmEQEnabled"
         static let listenBrainzEnabled = "listenBrainzEnabled"
         static let listenBrainzToken = "listenBrainzToken"
         static let lastFmEnabled = "lastFmEnabled"
@@ -204,6 +213,15 @@ final class AppSettings: ObservableObject {
     @Published var desktopLyricsLocked: Bool { didSet { defaults.set(desktopLyricsLocked, forKey: Keys.desktopLyricsLocked) } }
     @Published var desktopLyricsFontSize: Double { didSet { defaults.set(desktopLyricsFontSize, forKey: Keys.desktopLyricsFontSize) } }
     @Published var desktopLyricsOpacity: Double { didSet { defaults.set(desktopLyricsOpacity, forKey: Keys.desktopLyricsOpacity) } }
+    @Published var desktopLyricsShowSecondLine: Bool { didSet { defaults.set(desktopLyricsShowSecondLine, forKey: Keys.desktopLyricsShowSecondLine) } }
+    @Published var menuBarShowAudioBars: Bool { didSet { defaults.set(menuBarShowAudioBars, forKey: Keys.menuBarShowAudioBars) } }
+    @Published var nightModeEnabled: Bool { didSet { defaults.set(nightModeEnabled, forKey: Keys.nightModeEnabled) } }
+    @Published var safeListeningEnabled: Bool { didSet { defaults.set(safeListeningEnabled, forKey: Keys.safeListeningEnabled) } }
+    @Published var safeVolumeCapEnabled: Bool { didSet { defaults.set(safeVolumeCapEnabled, forKey: Keys.safeVolumeCapEnabled) } }
+    @Published var safeMaxVolumePercent: Double { didSet { defaults.set(safeMaxVolumePercent, forKey: Keys.safeMaxVolumePercent) } }
+    @Published var focusAutoAmbientEnabled: Bool { didSet { defaults.set(focusAutoAmbientEnabled, forKey: Keys.focusAutoAmbientEnabled) } }
+    @Published var focusAmbientSceneID: String { didSet { defaults.set(focusAmbientSceneID, forKey: Keys.focusAmbientSceneID) } }
+    @Published var focusWarmEQEnabled: Bool { didSet { defaults.set(focusWarmEQEnabled, forKey: Keys.focusWarmEQEnabled) } }
 
     // Scrobbling (ListenBrainz & Last.fm)
     @Published var listenBrainzEnabled: Bool { didSet { defaults.set(listenBrainzEnabled, forKey: Keys.listenBrainzEnabled) } }
@@ -284,6 +302,15 @@ final class AppSettings: ObservableObject {
             Keys.autoPauseOnDeviceChange: true,
             Keys.dynamicHUDEnabled: true,
             Keys.loudnessNormalizationEnabled: false,
+            Keys.nightModeEnabled: false,
+            Keys.safeListeningEnabled: false,
+            Keys.safeVolumeCapEnabled: false,
+            Keys.safeMaxVolumePercent: 80.0,
+            Keys.focusAutoAmbientEnabled: false,
+            Keys.focusAmbientSceneID: "focus-rain",
+            Keys.focusWarmEQEnabled: false,
+            Keys.desktopLyricsShowSecondLine: true,
+            Keys.menuBarShowAudioBars: true,
             Keys.crossfeedMode: CrossfeedMode.off.rawValue,
             Keys.stereoBalance: 0.0,
             Keys.monoAudioEnabled: false,
@@ -441,6 +468,16 @@ final class AppSettings: ObservableObject {
         self.desktopLyricsFontSize = (dlFont >= 13 && dlFont <= 34) ? dlFont : 18.0
         let dlOpacity = defaults.double(forKey: Keys.desktopLyricsOpacity)
         self.desktopLyricsOpacity = (dlOpacity >= 0.15 && dlOpacity <= 0.95) ? dlOpacity : 0.62
+        self.desktopLyricsShowSecondLine = defaults.bool(forKey: Keys.desktopLyricsShowSecondLine)
+        self.menuBarShowAudioBars = defaults.bool(forKey: Keys.menuBarShowAudioBars)
+        self.nightModeEnabled = defaults.bool(forKey: Keys.nightModeEnabled)
+        self.safeListeningEnabled = defaults.bool(forKey: Keys.safeListeningEnabled)
+        self.safeVolumeCapEnabled = defaults.bool(forKey: Keys.safeVolumeCapEnabled)
+        let capVol = defaults.double(forKey: Keys.safeMaxVolumePercent)
+        self.safeMaxVolumePercent = (capVol >= 40 && capVol <= 100) ? capVol : 80.0
+        self.focusAutoAmbientEnabled = defaults.bool(forKey: Keys.focusAutoAmbientEnabled)
+        self.focusAmbientSceneID = defaults.string(forKey: Keys.focusAmbientSceneID) ?? "focus-rain"
+        self.focusWarmEQEnabled = defaults.bool(forKey: Keys.focusWarmEQEnabled)
         self.listenBrainzEnabled = defaults.bool(forKey: Keys.listenBrainzEnabled)
         self.listenBrainzToken = defaults.string(forKey: Keys.listenBrainzToken) ?? ""
         self.lastFmEnabled = defaults.bool(forKey: Keys.lastFmEnabled)

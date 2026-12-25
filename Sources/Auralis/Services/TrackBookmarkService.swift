@@ -91,6 +91,12 @@ final class TrackBookmarkService: ObservableObject {
         scheduleSave()
     }
 
+    func replaceAllBookmarks(_ list: [TrackBookmark]) {
+        bookmarks = list.sorted { $0.createdAt > $1.createdAt }
+        rebuildIndex()
+        scheduleSave()
+    }
+
     private func scheduleSave() {
         saveTask?.cancel()
         guard let url = Self.storageURL else { return }

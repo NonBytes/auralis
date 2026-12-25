@@ -737,4 +737,30 @@ final class LyricsService: ObservableObject {
             LyricLine(id: idx, time: entry.0, text: entry.1)
         }
     }
+
+    nonisolated static func exportLRC(
+        title: String,
+        artist: String,
+        album: String,
+        lines: [LyricLine],
+        translatedLines: [Int: String] = [:]
+    ) -> String {
+        var out: [String] = []
+        if !title.isEmpty { out.append("[ti:\(title)]") }
+        if !artist.isEmpty { out.append("[ar:\(artist)]") }
+        if !album.isEmpty { out.append("[al:\(album)]") }
+        out.append("[by:Auralis]")
+        out.append("")
+        for line in lines {
+            let safeTime = max(0, line.time)
+            let mins = Int(safeTime) / 60
+            let secs = safeTime - Double(mins * 60)
+            let stamp = String(format: "[%02d:%05.2f]", mins, secs)
+            out.append("\(stamp)\(line.text)")
+            if let tr = translatedLines[line.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !tr.isEmpty {
+                out.append("\(stamp)\(tr)")
+            }
+        }
+        return out.joined(separator: "\n")
+    }
 }

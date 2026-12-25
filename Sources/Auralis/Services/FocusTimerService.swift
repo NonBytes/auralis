@@ -40,8 +40,14 @@ final class FocusTimerService: ObservableObject {
     @Published var autoResumeAfterBreak: Bool = true
 
     private weak var router: PlaybackRouter?
+    private weak var settings: AppSettings?
+    private weak var ambientService: AmbientSoundService?
+    private weak var peqStore: PEQStore?
+    private weak var dspService: NativeAudioDSPService?
     private let onHUDNotice: (_ icon: String, _ title: String, _ subtitle: String) -> Void
     private var tickTimer: Timer?
+    private var didAutoStartAmbient: Bool = false
+    private var savedPEQBeforeFocus: (profile: PEQProfile, wasEnabled: Bool)?
 
     var isActive: Bool { phase != .idle }
 
@@ -74,6 +80,18 @@ final class FocusTimerService: ObservableObject {
         self.onHUDNotice = onHUDNotice
     }
 
+    func attachAutoFocusHooks(
+        settings: AppSettings,
+        ambientService: AmbientSoundService,
+        peqStore: PEQStore,
+        dspService: NativeAudioDSPService
+    ) {
+        self.settings = settings
+        self.ambientService = ambientService
+        self.peqStore = peqStore
+        self.dspService = dspService
+    }
+
     func startFocus(preset: FocusPreset) {
         startFocus(focusMinutes: preset.focusMinutes, breakMinutes: preset.breakMinutes)
     }
@@ -82,11 +100,13 @@ final class FocusTimerService: ObservableObject {
         let end = Date().addingTimeInterval(TimeInterval(focusMinutes * 60))
         phase = .focus(endDate: end, breakMinutes: breakMinutes)
         remainingSeconds = focusMinutes * 60
+        applyAutoFocusEffects()
         startTicking()
         onHUDNotice("timer", "Focus Started (\(focusMinutes)m)", "Music will gently fade out when complete")
     }
 
     func startBreak(minutes: Int, nextFocusMinutes: Int) {
+        restoreAutoFocusEffects()
         let end = Date().addingTimeInterval(TimeInterval(minutes * 60))
         phase = .shortBreak(endDate: end, focusMinutes: nextFocusMinutes)
         remainingSeconds = minutes * 60
@@ -94,9 +114,49 @@ final class FocusTimerService: ObservableObject {
     }
 
     func cancel() {
+        restoreAutoFocusEffects()
         phase = .idle
         remainingSeconds = 0
         stopTicking()
+    }
+
+    private func applyAutoFocusEffects() {
+        guard let settings else { return }
+        if settings.focusAutoAmbientEnabled, let ambientService {
+            let sceneID = settings.focusAmbientSceneID
+            if let scene = AmbientScene.presets.first(where: { $0.id == sceneID }) {
+                ambientService.applyScene(scene)
+                didAutoStartAmbient = true
+            } else if let custom = ambientService.customPresets.first(where: { $0.id.uuidString == sceneID }) {
+                ambientService.applyCustomPreset(custom)
+                didAutoStartAmbient = true
+            } else if let fallback = AmbientScene.presets.first {
+                ambientService.applyScene(fallback)
+                didAutoStartAmbient = true
+            }
+        }
+        if settings.focusWarmEQEnabled, let peqStore {
+            if savedPEQBeforeFocus == nil {
+                savedPEQBeforeFocus = (peqStore.activeProfile, peqStore.isEnabled)
+            }
+            if let warm = SimpleEQPreset.all.first(where: { $0.name.localizedCaseInsensitiveContains("Warm") }) {
+                let sr = dspService?.liveSampleRate ?? 48_000
+                peqStore.activeProfile = warm.makeProfile(sampleRate: sr)
+                peqStore.isEnabled = true
+            }
+        }
+    }
+
+    private func restoreAutoFocusEffects() {
+        if didAutoStartAmbient {
+            didAutoStartAmbient = false
+            ambientService?.stopAll()
+        }
+        if let saved = savedPEQBeforeFocus, let peqStore {
+            savedPEQBeforeFocus = nil
+            peqStore.activeProfile = saved.profile
+            peqStore.isEnabled = saved.wasEnabled
+        }
     }
 
     private func startTicking() {

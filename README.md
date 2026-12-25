@@ -44,16 +44,17 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
   - **AutoEQ Cloud Browser**: Instant search, **mini curve preview before applying**, and 1-click import across 8,850+ headphone/IEM correction profiles, plus batch folder `.txt` import, rename/duplicate/export `.txt`, and Menu Bar quick switcher.
   - **Per-Device & Per-App Auto-PEQ Bindings**: Automatically applies your preferred EQ profile whenever you switch output devices, Hub sources (YouTube Music / Spotify / Apple Music), or external macOS apps (Chrome, VLC, TIDAL, etc.).
 - **64-bit Binaural Spatial Audio**: `Off | Studio | Cinema | Concert` modes with `Depth` plus 5 fine-tuning parameters (`Room Size`, `Stage Width`, `Decay / Air`, `Wall Damping`, `Vocal Focus`).
-- **Audiophile Toolkit**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator (**with optional Process Through Active PEQ** & safety limiter), and Double-Blind ABX Listening Test (with **Equal-Loudness Match**).
+- **Audiophile Toolkit & Listening Comfort**: BS2B / Jan Meier Crossfeed, Stereo Width, Triode Tube Warmth, L/R Balance, Channel Swap, Mono fold-down, Loudness Normalization, **Night Mode (Late-Night Soft Compressor)**, **Safe Listening Guard & Headphone Volume Cap** (via CoreAudio transport detection), **Audio Ducking (`⌃⌥D`)**, Live Accelerate FFT RTA + Gain Reduction / Clip LED meter, built-in 64-bit Test Tone Generator (**with optional Process Through Active PEQ** & safety limiter), and Double-Blind ABX Listening Test (with **Equal-Loudness Match**).
 - **Zero-Lag Controls**: Instant 0 ms optimistic Volume & Seek updates with precompiled AppleScript subroutines on a dedicated `userInteractive` queue for Spotify & Apple Music, plus throttled media-first JS updates for YouTube Music.
 
 ### Immersive Playback, Analytics & Productivity
-- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all 3 apps via **Command Palette `⌘K`**).
-- **Synced Lyrics (`⇧⌘K`), Desktop Lyrics & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with **persistent offline disk cache** (up to 500 tracks), per-track sync offset, **Romaji transliteration**, **bilingual translation (`TH / EN / JA / KO / ZH`)**, **Song Moment Bookmarks**, and **Click-Through Desktop Lyrics Overlay**; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
+- **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), **Peak Listening & 30-Day Top Artists insights**, Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all 3 apps via **Command Palette `⌘K`**).
+- **Synced Lyrics (`⇧⌘K`), Dual-Line Desktop Lyrics & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with **persistent offline disk cache** (up to 500 tracks), per-track sync offset, **Romaji transliteration**, **bilingual translation (`TH / EN / JA / KO / ZH`)**, **hover-line Moment Bookmarks**, **`.lrc` export**, **All Bookmarks Browser**, and customizable **Click-Through Dual-Line Desktop Lyrics Overlay**; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
+- **Per-Track Auto-Memory & Quick Mood Modes**: Save per-song `Volume`, `Playback Speed`, `Intro/Outro Skip`, and `EQ Profile` (auto-applied on replay via the Track Memory Manager or `⌘K`), plus 1-click **Mood Modes** (`Coding`, `Late Night`, `Podcast`, `Cinema`, or custom) combining EQ, Night Mode, Spatial, Crossfeed, and Ambient.
 - **Offline Ambient Soundscapes Mixer**: Seamless looping **Rain, Brown Noise, Pink Noise, Wind, Ocean & Fireplace** mixer backed by real recorded [Pixabay soundscapes](Ambient/CREDITS.md) (streamed locally with low RAM and procedural synth fallback) plus 4 quick scenes (`Focus Rain`, `Deep Study`, `Cozy Night`, `Ocean Breeze`) and custom saved mixes.
-- **Notch / Top-Bar Dynamic HUD, Mini Player (`⇧⌘M`) & Smart Dock Menu**: Sleek floating artwork/track HUD, borderless PiP Mini Player, Menu Bar Popover, **live album-art Dock icon**, and right-click Dock controls (transport, source switch, Simple EQ presets, Cross-App Song Jumper).
-- **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer, sleep timer (countdown, **End of Track / After N tracks**, optional **Sleep Mac when done**) with smooth 4.5s fade-out, and section A-B looping.
-- **Power User Essentials**: **Cross-App Song Jumper** (`Open in YouTube Music / Spotify / Apple Music`), Spotlight-style Command Palette (`⌘K`), **ListenBrainz & Last.fm scrobbling** across all 3 apps, SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, **iCloud Drive / Folder Sync** (conflict-free cross-Mac sync for PEQ profiles, bindings & stats — no paid Developer ID required), Full JSON Backup & Restore, VoiceOver accessibility labels, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
+- **Notch / Top-Bar Dynamic HUD, Mini Player (`⇧⌘M`), Menu Bar Audio Bars & Smart Dock Menu**: Sleek floating artwork/track HUD, borderless PiP Mini Player, animated **Menu Bar mini equalizer bars** with quick **Simple EQ / Output / Mood / Duck** strip, **live album-art Dock icon**, **actionable macOS song notifications** (`Play/Pause`, `Next`, `Bookmark`), and right-click Dock controls.
+- **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer (**auto-start chosen Ambient scene & Warm EQ during Focus**), sleep timer (countdown, **End of Track / After N tracks**, optional **Sleep Mac when done**) with smooth 4.5s fade-out, and section A-B looping.
+- **Power User Essentials**: **Cross-App Song Jumper** (`Open in YouTube Music / Spotify / Apple Music`), Spotlight-style Command Palette (`⌘K`), **ListenBrainz & Last.fm scrobbling** across all 3 apps, SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, **Localhost HTTP API + `scripts/auralis-cli` companion**, **Full iCloud Drive / Folder Sync & JSON Backup** (profiles, bindings, stats, track memories, bookmarks & ambient mixes), VoiceOver accessibility labels, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
 
 ---
 
@@ -152,6 +153,22 @@ curl -s http://127.0.0.1:26538/api/status
 | `GET /api/peq/bindings` | List per-device and per-app PEQ bindings |
 | `GET /api/spatial?mode=off\|studio\|cinema\|concert` | Set Binaural Spatial Audio mode |
 | `GET /api/dsp/scope?mode=selectedApps\|systemWide` | Switch DSP audio routing scope |
+| `POST /api/nightmode?enabled=true\|false` | Toggle Late-Night Compressor |
+| `POST /api/ambient?scene=focus-rain\|off=true` | Apply Ambient scene or stop |
+| `POST /api/mood?name=coding\|late-night\|podcast\|cinema` | Apply 1-click Mood Mode macro |
+| `POST /api/duck?enabled=true\|false` | Duck volume to 15% or restore |
+| `POST /api/focus?action=start\|break\|cancel&minutes=25` | Control Pomodoro Focus timer |
+| `POST /api/lyrics/desktop?enabled=true\|false` | Toggle Desktop Lyrics overlay |
+| `GET /api/stats/summary` \| `/api/track/memory` | Monthly stats & active track memory |
+
+A zero-dependency CLI wrapper is also included at [`scripts/auralis-cli`](scripts/auralis-cli):
+
+```bash
+./scripts/auralis-cli status
+./scripts/auralis-cli mood late-night
+./scripts/auralis-cli duck
+./scripts/auralis-cli focus start 25
+```
 
 ---
 
@@ -185,6 +202,9 @@ curl -s http://127.0.0.1:26538/api/status
 | Show / Hide Main Window | `⌃⌥Y` |
 | Toggle PEQ ON / OFF | `⌃⌥E` |
 | Switch PEQ Slot (A ↔ B) | `⌃⌥S` |
+| Toggle Ambient Mixer | `⌃⌥A` |
+| Toggle Desktop Lyrics | `⌃⌥L` |
+| Duck Audio (15%) | `⌃⌥D` |
 
 ---
 

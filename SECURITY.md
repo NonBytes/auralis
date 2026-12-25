@@ -87,6 +87,7 @@ All personal data remains on your Mac:
 
 - **Listening History**: `~/Library/Application Support/Auralis/listening-history-v1.json`
 - **Song Moment Bookmarks**: `~/Library/Application Support/Auralis/bookmarks.json`
+- **Per-Track Auto-Memory**: `~/Library/Application Support/Auralis/trackMemory.json`
 - **Offline Lyrics Cache**: `~/Library/Caches/com.nonbytes.auralis/lyrics-cache-v1.json` (up to 500 tracks)
 - **Preferences, PEQ Profiles & Device Bindings**: macOS `UserDefaults` (`~/Library/Preferences/com.nonbytes.auralis.plist`)
 - **Cloud Sync (Optional)**: `auralis-sync-v1.json` inside your chosen iCloud Drive or sync folder (profiles, bindings, and listening stats only — **never** auth tokens or cookies)

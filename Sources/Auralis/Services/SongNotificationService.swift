@@ -10,6 +10,14 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
     private let settings: AppSettings
     private let isMainWindowVisible: () -> Bool
     private let onActivateApp: () -> Void
+    private var onPlayPauseAction: (() -> Void)?
+    private var onNextTrackAction: (() -> Void)?
+    private var onBookmarkAction: (() -> Void)?
+
+    nonisolated private static let categoryID = "AURALIS_NOW_PLAYING"
+    nonisolated private static let actionPlayPauseID = "ACTION_PLAY_PAUSE"
+    nonisolated private static let actionNextID = "ACTION_NEXT"
+    nonisolated private static let actionBookmarkID = "ACTION_BOOKMARK"
 
     private var lastNotifiedTrackKey: String = ""
     private var pendingNotificationTask: Task<Void, Never>?
@@ -32,7 +40,18 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
         super.init()
 
         guard isRunningInBundle else { return }
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let playPauseAction = UNNotificationAction(identifier: Self.actionPlayPauseID, title: "Play / Pause", options: [])
+        let nextAction = UNNotificationAction(identifier: Self.actionNextID, title: "Next Track", options: [])
+        let bookmarkAction = UNNotificationAction(identifier: Self.actionBookmarkID, title: "Bookmark", options: [])
+        let category = UNNotificationCategory(
+            identifier: Self.categoryID,
+            actions: [playPauseAction, nextAction, bookmarkAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
 
         if settings.songNotificationsEnabled {
             requestAuthorizationIfNeeded()
@@ -59,6 +78,16 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
             self?.handleTrackUpdate(hasTrack: hasTrack, isPlaying: isPlaying, title: title, artist: artist)
         }
         .store(in: &cancellables)
+    }
+
+    func attachActionHandlers(
+        onPlayPause: @escaping () -> Void,
+        onNextTrack: @escaping () -> Void,
+        onBookmark: @escaping () -> Void
+    ) {
+        self.onPlayPauseAction = onPlayPause
+        self.onNextTrackAction = onNextTrack
+        self.onBookmarkAction = onBookmark
     }
 
     private func requestAuthorizationIfNeeded() {
@@ -101,6 +130,7 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
             let content = UNMutableNotificationContent()
             content.title = title
             content.subtitle = artist
+            content.categoryIdentifier = Self.categoryID
             if !album.isEmpty {
                 content.body = album
             }
@@ -153,8 +183,18 @@ final class SongNotificationService: NSObject, UNUserNotificationCenterDelegate 
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let actionID = response.actionIdentifier
         Task { @MainActor in
-            self.onActivateApp()
+            switch actionID {
+            case Self.actionPlayPauseID:
+                self.onPlayPauseAction?()
+            case Self.actionNextID:
+                self.onNextTrackAction?()
+            case Self.actionBookmarkID:
+                self.onBookmarkAction?()
+            default:
+                self.onActivateApp()
+            }
         }
         completionHandler()
     }

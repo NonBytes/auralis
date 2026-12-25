@@ -295,4 +295,96 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertFalse(sleep.isActive)
         XCTAssertNil(sleep.statusLabel)
     }
+
+    func testTrackMemorySafeListeningLRCAndHabitsHelpers() {
+        let entry = TrackMemoryEntry(
+            key: TrackMemoryService.trackKey(title: "  My Song ", artist: "My Artist "),
+            title: "My Song",
+            artist: "My Artist",
+            volumeOverride: 65,
+            playbackRate: 1.25,
+            introSkipSeconds: 12,
+            outroSkipSeconds: 8,
+            peqProfileID: nil
+        )
+        XCTAssertEqual(entry.key, "my song|my artist")
+        XCTAssertTrue(entry.hasAnySetting)
+        XCTAssertEqual(entry.summaryBadges.count, 4)
+
+        let empty = TrackMemoryEntry(key: "x|y", title: "X", artist: "Y")
+        XCTAssertFalse(empty.hasAnySetting)
+
+        XCTAssertTrue(SafeListeningService.isLikelyHeadphoneDevice(name: "AirPods Pro"))
+        XCTAssertTrue(SafeListeningService.isLikelyHeadphoneDevice(name: "FiiO K7 USB DAC"))
+        XCTAssertFalse(SafeListeningService.isLikelyHeadphoneDevice(name: "MacBook Pro Speakers"))
+
+        let lrc = LyricsService.exportLRC(
+            title: "Demo",
+            artist: "Tester",
+            album: "EP",
+            lines: [
+                LyricLine(id: 0, time: 0.0, text: "First line"),
+                LyricLine(id: 1, time: 65.5, text: "Second line")
+            ],
+            translatedLines: [1: "บรรทัดที่สอง"]
+        )
+        XCTAssertTrue(lrc.contains("[ti:Demo]"))
+        XCTAssertTrue(lrc.contains("[00:00.00]First line"))
+        XCTAssertTrue(lrc.contains("[01:05.50]Second line"))
+        XCTAssertTrue(lrc.contains("[01:05.50]บรรทัดที่สอง"))
+
+        let now = Date()
+        let cal = Calendar.current
+        let evening = cal.date(bySettingHour: 20, minute: 0, second: 0, of: now)!
+        let oldDate = cal.date(byAdding: .day, value: -45, to: now)!
+        let events = [
+            ListeningPlayEvent(videoId: "a", title: "S1", artist: "Alpha", album: "", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: evening),
+            ListeningPlayEvent(videoId: "b", title: "S2", artist: "Alpha", album: "", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: evening),
+            ListeningPlayEvent(videoId: "c", title: "S3", artist: "Beta", album: "", artworkURL: "", durationSeconds: 200, listenedSeconds: 180, playedAt: oldDate)
+        ]
+        let leaders = ListeningStatsService.monthlyTopArtists(from: events, referenceDate: now, limit: 3)
+        XCTAssertEqual(leaders.count, 1)
+        XCTAssertEqual(leaders.first?.artist, "Alpha")
+        XCTAssertEqual(leaders.first?.playCount, 2)
+        XCTAssertEqual(ListeningStatsService.peakTimeOfDayLabel(from: events), "Evening (17–22)")
+    }
+
+    func testCloudSyncPersonalDataMergeAndMoodModes() {
+        let now = Date()
+        let earlier = now.addingTimeInterval(-120)
+
+        let memOld = TrackMemoryEntry(key: "a|b", title: "A", artist: "B", volumeOverride: 50, updatedAt: earlier)
+        let memNew = TrackMemoryEntry(key: "a|b", title: "A", artist: "B", volumeOverride: 75, updatedAt: now)
+        let bm1 = TrackBookmark(trackKey: "a|b", title: "A", artist: "B", timestamp: 30, note: "Chorus")
+        let bm2 = TrackBookmark(trackKey: "c|d", title: "C", artist: "D", timestamp: 90, note: "Solo")
+        let amb1 = CustomAmbientPreset(name: "Rainy Desk", levels: ["rain": 0.6])
+
+        let local = CloudSyncPayload(
+            updatedAt: earlier,
+            customProfiles: [],
+            deviceBindings: [:],
+            appBindings: [:],
+            listeningEvents: [],
+            trackMemories: [memOld],
+            bookmarks: [bm1],
+            customAmbientPresets: [amb1]
+        )
+        let remote = CloudSyncPayload(
+            updatedAt: now,
+            customProfiles: [],
+            deviceBindings: [:],
+            appBindings: [:],
+            listeningEvents: [],
+            trackMemories: [memNew],
+            bookmarks: [bm1, bm2],
+            customAmbientPresets: [amb1]
+        )
+
+        let merged = CloudSyncService.merge(local: local, remote: remote)
+        XCTAssertEqual(merged.trackMemories?.count, 1)
+        XCTAssertEqual(merged.trackMemories?.first?.volumeOverride, 75)
+        XCTAssertEqual(merged.bookmarks?.count, 2)
+        XCTAssertEqual(merged.customAmbientPresets?.count, 1)
+        XCTAssertEqual(MoodMode.builtIns.count, 4)
+    }
 }

@@ -81,6 +81,12 @@ struct AppBackupPayload: Codable {
 
     // Listening History
     var listeningEvents: [ListeningPlayEvent]
+
+    // Personal Library & Comfort (optional for backward compatibility)
+    var nightModeEnabled: Bool?
+    var trackMemories: [TrackMemoryEntry]?
+    var bookmarks: [TrackBookmark]?
+    var customAmbientPresets: [CustomAmbientPreset]?
 }
 
 @MainActor
@@ -95,7 +101,10 @@ enum AppBackupManager {
         settings: AppSettings,
         peqStore: PEQStore,
         lyricsService: LyricsService,
-        statsService: ListeningStatsService
+        statsService: ListeningStatsService,
+        trackMemory: TrackMemoryService? = nil,
+        bookmarkService: TrackBookmarkService? = nil,
+        ambientService: AmbientSoundService? = nil
     ) -> String? {
         let defaultName = "Auralis-Backup-\(backupDateFormatter.string(from: Date())).json"
 
@@ -173,7 +182,11 @@ enum AppBackupManager {
             slotBProfile: peqStore.slotBProfile,
             deviceBindings: peqStore.deviceBindings,
             appBindings: peqStore.appBindings,
-            listeningEvents: statsService.events
+            listeningEvents: statsService.events,
+            nightModeEnabled: settings.nightModeEnabled,
+            trackMemories: trackMemory?.allEntriesSorted,
+            bookmarks: bookmarkService?.bookmarks,
+            customAmbientPresets: ambientService?.customPresets
         )
 
         let encoder = JSONEncoder()
@@ -191,7 +204,10 @@ enum AppBackupManager {
         settings: AppSettings,
         peqStore: PEQStore,
         lyricsService: LyricsService,
-        statsService: ListeningStatsService
+        statsService: ListeningStatsService,
+        trackMemory: TrackMemoryService? = nil,
+        bookmarkService: TrackBookmarkService? = nil,
+        ambientService: AmbientSoundService? = nil
     ) -> String? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -285,6 +301,10 @@ enum AppBackupManager {
                 appBindings: payload.appBindings
             )
             statsService.replaceAllEvents(payload.listeningEvents)
+            if let night = payload.nightModeEnabled { settings.nightModeEnabled = night }
+            if let mems = payload.trackMemories { trackMemory?.replaceAllEntries(mems) }
+            if let bms = payload.bookmarks { bookmarkService?.replaceAllBookmarks(bms) }
+            if let amb = payload.customAmbientPresets { ambientService?.replaceCustomPresets(amb) }
 
             return "Restored \(payload.customProfiles.count) PEQ profiles & settings"
         } catch {

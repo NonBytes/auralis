@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct LyricsView: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -173,6 +174,12 @@ struct LyricsView: View {
 
                     YTMPillIconButton(icon: "square.and.arrow.up", size: 24, help: "Share Lyric Card", action: onShareCard)
 
+                    if case .synced = lyricsService.content {
+                        YTMPillIconButton(icon: "doc.badge.arrow.up", size: 24, help: "Export Synced Lyrics (.lrc)") {
+                            exportCurrentLRC()
+                        }
+                    }
+
                     YTMPillIconButton(icon: "arrow.clockwise", size: 24, help: "Reload Lyrics") {
                         lyricsService.refreshCurrentTrack()
                     }
@@ -272,6 +279,26 @@ struct LyricsView: View {
         )
         bookmarkNoteDraft = ""
         showBookmarkPrompt = false
+    }
+
+    private func exportCurrentLRC() {
+        guard case let .synced(lines) = lyricsService.content else { return }
+        let lrc = LyricsService.exportLRC(
+            title: playbackState.title,
+            artist: playbackState.artist,
+            album: playbackState.album,
+            lines: lines,
+            translatedLines: settings.lyricsShowTranslation ? lyricsService.translatedLines : [:]
+        )
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        let safeTitle = playbackState.title.isEmpty ? "lyrics" : playbackState.title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "\(safeTitle).lrc"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? lrc.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     // MARK: - Romanization & Sync Offset Bar
@@ -406,7 +433,15 @@ struct LyricsView: View {
                 fontSize: settings.lyricsFontSize,
                 showRomanization: settings.lyricsShowRomanization,
                 showTranslation: settings.lyricsShowTranslation,
-                onSeek: onSeek
+                onSeek: onSeek,
+                onBookmarkLine: { line in
+                    _ = bookmarkService.addBookmark(
+                        title: playbackState.title,
+                        artist: playbackState.artist,
+                        timestamp: line.time,
+                        note: String(line.text.prefix(40))
+                    )
+                }
             )
         }
     }
@@ -435,6 +470,8 @@ private struct SyncedLyricsScrollView: View {
     let showRomanization: Bool
     let showTranslation: Bool
     let onSeek: (Double) -> Void
+    let onBookmarkLine: (LyricLine) -> Void
+    @State private var hoveredLineID: Int?
 
     var body: some View {
         let activeIndex = lyricsService.activeLineIndex(at: clock.currentTime)
@@ -449,49 +486,72 @@ private struct SyncedLyricsScrollView: View {
                         let romText = showRomanization ? lyricsService.romanizedLines[idx] : nil
                         let transText = showTranslation ? lyricsService.translatedLines[idx] : nil
 
-                        Button {
-                            onSeek(line.time)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(line.text)
-                                    .font(.system(
-                                        size: isActive ? fontSize + 1.5 : fontSize,
-                                        weight: isActive ? .bold : .medium
-                                    ))
-                                    .foregroundStyle(
-                                        isActive
-                                            ? YTMTheme.red
-                                            : Color.primary.opacity(isPast ? 0.34 : 0.65)
-                                    )
-
-                                if let rom = romText, !rom.isEmpty {
-                                    Text(rom)
-                                        .font(.system(size: max(11, fontSize - 4), weight: .regular))
+                        HStack(alignment: .top, spacing: 8) {
+                            Button {
+                                onSeek(line.time)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(line.text)
+                                        .font(.system(
+                                            size: isActive ? fontSize + 1.5 : fontSize,
+                                            weight: isActive ? .bold : .medium
+                                        ))
                                         .foregroundStyle(
                                             isActive
-                                                ? YTMTheme.redSoft.opacity(0.88)
-                                                : Color.primary.opacity(isPast ? 0.26 : 0.48)
+                                                ? YTMTheme.red
+                                                : Color.primary.opacity(isPast ? 0.34 : 0.65)
                                         )
-                                }
 
-                                if let tr = transText, !tr.isEmpty {
-                                    Text(tr)
-                                        .font(.system(size: max(11, fontSize - 3.5), weight: .medium))
-                                        .foregroundStyle(
-                                            isActive
-                                                ? Color.primary.opacity(0.88)
-                                                : Color.primary.opacity(isPast ? 0.28 : 0.50)
-                                        )
+                                    if let rom = romText, !rom.isEmpty {
+                                        Text(rom)
+                                            .font(.system(size: max(11, fontSize - 4), weight: .regular))
+                                            .foregroundStyle(
+                                                isActive
+                                                    ? YTMTheme.redSoft.opacity(0.88)
+                                                    : Color.primary.opacity(isPast ? 0.26 : 0.48)
+                                            )
+                                    }
+
+                                    if let tr = transText, !tr.isEmpty {
+                                        Text(tr)
+                                            .font(.system(size: max(11, fontSize - 3.5), weight: .medium))
+                                            .foregroundStyle(
+                                                isActive
+                                                    ? Color.primary.opacity(0.88)
+                                                    : Color.primary.opacity(isPast ? 0.28 : 0.50)
+                                            )
+                                    }
                                 }
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                                .animation(.easeInOut(duration: 0.18), value: isActive)
                             }
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                            .animation(.easeInOut(duration: 0.18), value: isActive)
+                            .buttonStyle(.plain)
+
+                            if hoveredLineID == idx || isActive {
+                                Button {
+                                    onBookmarkLine(line)
+                                } label: {
+                                    Image(systemName: "bookmark.badge.plus")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(isActive ? YTMTheme.red.opacity(0.85) : .secondary.opacity(0.7))
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Bookmark this line (\(TrackBookmarkService.formatTimestamp(line.time)))")
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredLineID = idx
+                            } else if hoveredLineID == idx {
+                                hoveredLineID = nil
+                            }
+                        }
                         .id(line.id)
                     }
                     Spacer().frame(height: 90)

@@ -880,4 +880,64 @@ final class ListeningStatsService: ObservableObject {
         let mins = totalMins % 60
         return mins > 0 ? "\(hrs)h \(mins)m" : "\(hrs)h"
     }
+
+    private var habitsCache: (revision: Int, leaders: [(artist: String, playCount: Int)], peak: String?)?
+
+    func cachedListeningHabits() -> (leaders: [(artist: String, playCount: Int)], peak: String?) {
+        if let c = habitsCache, c.revision == eventsRevision {
+            return (c.leaders, c.peak)
+        }
+        let leaders = Self.monthlyTopArtists(from: events, limit: 3)
+        let peak = Self.peakTimeOfDayLabel(from: events)
+        habitsCache = (eventsRevision, leaders, peak)
+        return (leaders, peak)
+    }
+
+    // MARK: - Listening Habits Insights (30-Day Leaders & Peak Period)
+
+    nonisolated static func monthlyTopArtists(
+        from events: [ListeningPlayEvent],
+        referenceDate: Date = Date(),
+        limit: Int = 3
+    ) -> [(artist: String, playCount: Int)] {
+        guard limit > 0 else { return [] }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: referenceDate) ?? .distantPast
+        var counts: [String: Int] = [:]
+        var displayNames: [String: String] = [:]
+        for ev in events where ev.playedAt >= cutoff {
+            let trimmed = ev.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            counts[key, default: 0] += 1
+            if displayNames[key] == nil { displayNames[key] = trimmed }
+        }
+        var items: [(artist: String, playCount: Int)] = []
+        items.reserveCapacity(counts.count)
+        for (key, value) in counts {
+            items.append((artist: displayNames[key] ?? key, playCount: value))
+        }
+        items.sort { lhs, rhs in
+            if lhs.playCount != rhs.playCount { return lhs.playCount > rhs.playCount }
+            return lhs.artist < rhs.artist
+        }
+        return Array(items.prefix(limit))
+    }
+
+    nonisolated static func peakTimeOfDayLabel(from events: [ListeningPlayEvent]) -> String? {
+        guard !events.isEmpty else { return nil }
+        let cal = Calendar.current
+        var buckets: [String: Double] = [:]
+        for ev in events {
+            let hour = cal.component(.hour, from: ev.playedAt)
+            let label: String
+            switch hour {
+            case 5..<12: label = "Morning (5–12)"
+            case 12..<17: label = "Afternoon (12–17)"
+            case 17..<22: label = "Evening (17–22)"
+            default: label = "Late Night (22–5)"
+            }
+            buckets[label, default: 0] += max(ev.listenedSeconds, 1)
+        }
+        return buckets.max { $0.value < $1.value }?.key
+    }
 }

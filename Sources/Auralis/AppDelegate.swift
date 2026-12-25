@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var testToneGenerator = TestToneGeneratorService()
     private var ambientSoundService = AmbientSoundService()
     private var trackBookmarkService = TrackBookmarkService()
+    private var trackMemoryService = TrackMemoryService()
+    private var moodModeService = MoodModeService()
+    private var audioDuckService = AudioDuckService()
+    private var libraryManagerWindowController: LibraryManagerWindowController!
+    private var safeListeningService: SafeListeningService!
     private var dockIconService: DockIconService!
     private var autoPauseService: AutoPauseService!
     private var abLoopService: ABLoopService!
@@ -218,6 +223,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
             }
         )
+        focusTimerService.attachAutoFocusHooks(
+            settings: settings,
+            ambientService: ambientSoundService,
+            peqStore: peqStore,
+            dspService: nativeAudioDSPService
+        )
+
+        trackMemoryService.attach(
+            playbackState: playbackState,
+            router: playbackRouter,
+            settings: settings,
+            peqStore: peqStore,
+            onHUDNotice: { [weak self] icon, title, subtitle in
+                self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
+            }
+        )
+
+        safeListeningService = SafeListeningService(
+            settings: settings,
+            playbackState: playbackState,
+            dspService: nativeAudioDSPService,
+            router: playbackRouter,
+            onHUDNotice: { [weak self] icon, title, subtitle in
+                self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
+            }
+        )
 
         localAPIServer = LocalAPIServer(
             playbackState: playbackState,
@@ -228,11 +259,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             focusTimer: focusTimerService,
             router: playbackRouter
         )
+        localAPIServer.attachExtras(
+            ambientService: ambientSoundService,
+            statsService: listeningStatsService,
+            trackMemory: trackMemoryService,
+            moodModeService: moodModeService,
+            audioDuckService: audioDuckService
+        )
+
+        moodModeService.attach(
+            settings: settings,
+            peqStore: peqStore,
+            dspService: nativeAudioDSPService,
+            ambientService: ambientSoundService,
+            onHUDNotice: { [weak self] icon, title, subtitle in
+                self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
+            }
+        )
+
+        audioDuckService.attach(
+            playbackState: playbackState,
+            router: playbackRouter,
+            onHUDNotice: { [weak self] icon, title, subtitle in
+                self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
+            }
+        )
+
+        libraryManagerWindowController = LibraryManagerWindowController(
+            trackMemory: trackMemoryService,
+            bookmarkService: trackBookmarkService,
+            moodModeService: moodModeService,
+            playbackState: playbackState,
+            settings: settings,
+            onJumpToBookmark: { [weak self] title, artist, timestamp in
+                guard let self else { return }
+                let query = PlaybackRouter.crossAppSearchQuery(title: title, artist: artist)
+                let sameTrack = self.playbackState.title.lowercased() == title.lowercased()
+                    && self.playbackState.artist.lowercased() == artist.lowercased()
+                self.expandFromMiniPlayer()
+                if sameTrack {
+                    self.playbackRouter.seek(to: timestamp)
+                } else {
+                    self.playbackRouter.search(query)
+                }
+            }
+        )
 
         cloudSyncService = CloudSyncService(
             settings: settings,
             peqStore: peqStore,
             statsService: listeningStatsService
+        )
+        cloudSyncService.attachPersonalData(
+            trackMemory: trackMemoryService,
+            bookmarks: trackBookmarkService,
+            ambientService: ambientSoundService
         )
 
         scrobbleService = ScrobbleService(settings: settings)
@@ -256,7 +337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     settings: self.settings,
                     peqStore: self.peqStore,
                     lyricsService: self.lyricsService,
-                    statsService: self.listeningStatsService
+                    statsService: self.listeningStatsService,
+                    trackMemory: self.trackMemoryService,
+                    bookmarkService: self.trackBookmarkService,
+                    ambientService: self.ambientSoundService
                 )
             },
             onImportBackup: { [weak self] in
@@ -265,7 +349,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     settings: self.settings,
                     peqStore: self.peqStore,
                     lyricsService: self.lyricsService,
-                    statsService: self.listeningStatsService
+                    statsService: self.listeningStatsService,
+                    trackMemory: self.trackMemoryService,
+                    bookmarkService: self.trackBookmarkService,
+                    ambientService: self.ambientSoundService
                 )
             }
         )
@@ -334,6 +421,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sleepTimer: sleepTimerService,
             focusTimer: focusTimerService,
             launchAtLogin: launchAtLogin,
+            moodModeService: moodModeService,
+            audioDuckService: audioDuckService,
             router: playbackRouter,
             isMainWindowVisible: { [weak self] in self?.mainWindowController.isWindowVisible ?? false },
             onToggleMainWindow: { [weak self] in self?.toggleMainWindow() },
@@ -343,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleCinema: { [weak self] in self?.toggleCinemaMode() },
             onToggleStats: { [weak self] in self?.toggleListeningStats() },
             onToggleAmbient: { [weak self] in self?.ambientMixerWindowController.toggle() },
+            onOpenLibraryManager: { [weak self] in self?.libraryManagerWindowController.show(tab: .memories) },
             onShareCard: { [weak self] in self?.openShareCard() },
             onOpenPreferences: { [weak self] in self?.openPreferences() },
             onQuit: { [weak self] in self?.forceQuit() }
@@ -384,6 +474,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.ambientMixerWindowController.toggle()
             case .toggleDesktopLyrics:
                 self.desktopLyricsController.toggle()
+            case .toggleDuck:
+                self.audioDuckService.toggle()
                 self.dynamicHUDController.showNotice(
                     icon: "captions.bubble.fill",
                     title: self.settings.isDesktopLyricsActive ? "Desktop Lyrics ON" : "Desktop Lyrics OFF",
@@ -397,6 +489,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: settings,
             isMainWindowVisible: { [weak self] in self?.mainWindowController.isWindowVisible ?? false },
             onActivateApp: { [weak self] in self?.expandFromMiniPlayer() }
+        )
+        songNotificationService.attachActionHandlers(
+            onPlayPause: { [weak self] in self?.playbackRouter.playPause() },
+            onNextTrack: { [weak self] in self?.playbackRouter.nextTrack() },
+            onBookmark: { [weak self] in
+                guard let self, self.playbackState.hasTrack, !self.playbackState.title.isEmpty else { return }
+                let pos = self.playbackState.clock.currentTime
+                _ = self.trackBookmarkService.addBookmark(
+                    title: self.playbackState.title,
+                    artist: self.playbackState.artist,
+                    timestamp: pos
+                )
+                self.dynamicHUDController.showNotice(
+                    icon: "bookmark.fill",
+                    title: "Moment Bookmarked",
+                    subtitle: "Saved \(TrackBookmarkService.formatTimestamp(pos)) in \(self.playbackState.title)"
+                )
+            }
         )
 
         sponsorBlockService = SponsorBlockService(
@@ -960,6 +1070,199 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ))
         }
 
+        all.append(PaletteCommand(
+            id: "audio.duck",
+            icon: audioDuckService.isDucked ? "speaker.wave.3.fill" : "speaker.wave.1.fill",
+            title: audioDuckService.isDucked ? "Restore Ducked Volume" : "Duck Audio (15%)",
+            subtitle: "Temporarily lower music volume for calls or quick conversations",
+            category: "Playback",
+            shortcutHint: nil,
+            keywords: "duck quiet mute call meeting push volume",
+            run: { [weak self] in self?.audioDuckService.toggle() }
+        ))
+        all.append(PaletteCommand(
+            id: "library.memories",
+            icon: "memorychip",
+            title: "Open Track Memory Manager",
+            subtitle: "View, edit or remove saved per-track volume, speed & skips",
+            category: "Memory",
+            shortcutHint: nil,
+            keywords: "track memory manager edit list intro outro",
+            run: { [weak self] in self?.libraryManagerWindowController.show(tab: .memories) }
+        ))
+        all.append(PaletteCommand(
+            id: "library.bookmarks",
+            icon: "bookmark.fill",
+            title: "Browse All Bookmarks",
+            subtitle: "Search timestamped song moments across every track",
+            category: "Bookmark",
+            shortcutHint: nil,
+            keywords: "bookmarks browser search notes moments",
+            run: { [weak self] in self?.libraryManagerWindowController.show(tab: .bookmarks) }
+        ))
+        all.append(PaletteCommand(
+            id: "library.moods",
+            icon: "sparkles",
+            title: "Manage Mood Modes",
+            subtitle: "1-click EQ + Night Mode + Spatial + Ambient macros",
+            category: "Mood",
+            shortcutHint: nil,
+            keywords: "mood modes macros presets coding late night podcast cinema",
+            run: { [weak self] in self?.libraryManagerWindowController.show(tab: .moods) }
+        ))
+        for mood in moodModeService.allMoods {
+            all.append(PaletteCommand(
+                id: "mood.\(mood.id)",
+                icon: mood.icon,
+                title: "Mood: \(mood.name)",
+                subtitle: "Apply \(mood.name) macro (EQ, Night, Spatial & Ambient)",
+                category: "Mood",
+                shortcutHint: nil,
+                keywords: "mood macro preset \(mood.name.lowercased())",
+                run: { [weak self] in self?.moodModeService.apply(mood) }
+            ))
+        }
+        all.append(PaletteCommand(
+            id: "dsp.nightmode",
+            icon: "moon.stars.fill",
+            title: settings.nightModeEnabled ? "Disable Night Mode Compressor" : "Enable Night Mode Compressor",
+            subtitle: "Gentle late-night dynamics for clear low-volume listening",
+            category: "DSP",
+            shortcutHint: nil,
+            keywords: "night mode compressor late dynamic range quiet",
+            run: { [weak self] in
+                guard let self else { return }
+                self.settings.nightModeEnabled.toggle()
+                self.dynamicHUDController.showNotice(
+                    icon: "moon.stars.fill",
+                    title: self.settings.nightModeEnabled ? "Night Mode ON" : "Night Mode OFF",
+                    subtitle: self.settings.nightModeEnabled ? "Late-Night soft compressor active" : "Full dynamic range restored"
+                )
+            }
+        ))
+        all.append(PaletteCommand(
+            id: "safelistening.cap",
+            icon: "ear.badge.checkmark",
+            title: settings.safeVolumeCapEnabled ? "Disable Headphone Volume Cap" : "Enable Headphone Volume Cap (\(Int(round(settings.safeMaxVolumePercent)))%)",
+            subtitle: "Limit maximum volume on headphones & Bluetooth devices",
+            category: "Safety",
+            shortcutHint: nil,
+            keywords: "safe listening ear cap limit volume headphone",
+            run: { [weak self] in
+                guard let self else { return }
+                self.settings.safeVolumeCapEnabled.toggle()
+                self.dynamicHUDController.showNotice(
+                    icon: "ear.badge.checkmark",
+                    title: self.settings.safeVolumeCapEnabled ? "Volume Cap ON (\(Int(round(self.settings.safeMaxVolumePercent)))%)" : "Volume Cap OFF",
+                    subtitle: "Applies to headphone / Bluetooth outputs"
+                )
+            }
+        ))
+        all.append(PaletteCommand(
+            id: "menubar.audiobars",
+            icon: "waveform",
+            title: settings.menuBarShowAudioBars ? "Hide Menu Bar Audio Bars" : "Show Menu Bar Audio Bars",
+            subtitle: "Lightweight animated equalizer bars next to track title",
+            category: "Window",
+            shortcutHint: nil,
+            keywords: "menu bar audio bars spectrum equalizer icon",
+            run: { [weak self] in self?.settings.menuBarShowAudioBars.toggle() }
+        ))
+        all.append(PaletteCommand(
+            id: "lyrics.desktop.secondline",
+            icon: "captions.bubble.fill",
+            title: settings.desktopLyricsShowSecondLine ? "Desktop Lyrics: Single Line" : "Desktop Lyrics: Dual Line",
+            subtitle: "Show translation or Romaji below main lyric line",
+            category: "Lyrics",
+            shortcutHint: nil,
+            keywords: "desktop lyrics dual line translation romaji",
+            run: { [weak self] in self?.settings.desktopLyricsShowSecondLine.toggle() }
+        ))
+        if playbackState.hasTrack && !playbackState.title.isEmpty {
+            let memTitle = playbackState.title
+            let memArtist = playbackState.artist
+            let memVol = playbackState.volume
+            let memRate = settings.playbackRate
+            let memPos = playbackState.clock.currentTime
+            let memDur = playbackState.duration
+            all.append(PaletteCommand(
+                id: "memory.save.volspeed",
+                icon: "memorychip",
+                title: "Remember Volume & Speed for This Track",
+                subtitle: "Vol \(Int(round(memVol)))% • \(String(format: "%.2gx", memRate)) — \(memTitle)",
+                category: "Memory",
+                shortcutHint: nil,
+                keywords: "memory remember track volume speed auto",
+                run: { [weak self] in
+                    self?.trackMemoryService.saveCurrentVolumeAndSpeed(
+                        title: memTitle,
+                        artist: memArtist,
+                        volume: memVol,
+                        rate: memRate,
+                        peqProfileID: nil
+                    )
+                    self?.dynamicHUDController.showNotice(
+                        icon: "memorychip",
+                        title: "Saved Track Memory",
+                        subtitle: "Vol \(Int(round(memVol)))% • \(String(format: "%.2gx", memRate))"
+                    )
+                }
+            ))
+            if memPos >= 2 && memPos <= 120 {
+                all.append(PaletteCommand(
+                    id: "memory.skip.intro",
+                    icon: "forward.end.fill",
+                    title: "Skip Intro to \(TrackBookmarkService.formatTimestamp(memPos)) for This Track",
+                    subtitle: "Automatically jump past intro next time \(memTitle) plays",
+                    category: "Memory",
+                    shortcutHint: nil,
+                    keywords: "memory skip intro trim start",
+                    run: { [weak self] in
+                        self?.trackMemoryService.setIntroSkip(memPos, title: memTitle, artist: memArtist)
+                        self?.dynamicHUDController.showNotice(
+                            icon: "forward.end.fill",
+                            title: "Intro Skip Saved",
+                            subtitle: "Will jump to \(TrackBookmarkService.formatTimestamp(memPos))"
+                        )
+                    }
+                ))
+            }
+            if memDur > 15, (memDur - memPos) >= 2, (memDur - memPos) <= 120 {
+                let trim = memDur - memPos
+                all.append(PaletteCommand(
+                    id: "memory.skip.outro",
+                    icon: "forward.fill",
+                    title: "Skip Last \(Int(round(trim)))s (Outro) for This Track",
+                    subtitle: "Auto-advance when \(Int(round(trim)))s remain in \(memTitle)",
+                    category: "Memory",
+                    shortcutHint: nil,
+                    keywords: "memory skip outro trim end",
+                    run: { [weak self] in
+                        self?.trackMemoryService.setOutroSkip(trim, title: memTitle, artist: memArtist)
+                        self?.dynamicHUDController.showNotice(
+                            icon: "forward.fill",
+                            title: "Outro Skip Saved",
+                            subtitle: "Will advance \(Int(round(trim)))s early"
+                        )
+                    }
+                ))
+            }
+            if trackMemoryService.entry(forTitle: memTitle, artist: memArtist) != nil {
+                all.append(PaletteCommand(
+                    id: "memory.clear",
+                    icon: "trash",
+                    title: "Clear Track Memory for This Track",
+                    subtitle: "Remove saved volume, speed & skip settings",
+                    category: "Memory",
+                    shortcutHint: nil,
+                    keywords: "memory clear reset remove track",
+                    run: { [weak self] in
+                        self?.trackMemoryService.remove(forTitle: memTitle, artist: memArtist)
+                        self?.dynamicHUDController.showNotice(icon: "trash", title: "Track Memory Cleared", subtitle: memTitle)
+                    }
+                ))
+            }
+        }
         all.append(PaletteCommand(
             id: "dsp.audioonly",
             icon: "ear",

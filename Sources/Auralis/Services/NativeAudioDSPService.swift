@@ -231,6 +231,8 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
     private var activePreampLinear: Double = 1.0
     private var pendingLoudnessEnabled: Bool = false
     private var activeLoudnessEnabled: Bool = false
+    private var pendingNightModeEnabled: Bool = false
+    private var activeNightModeEnabled: Bool = false
 
     // Crossfeed, Balance, Mono, Tone Shelving
     private var pendingCrossfeedFeed: Double = 0.0
@@ -466,6 +468,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         soloBandID: UUID?,
         loudnessTrimDB: Double,
         loudnessEnabled: Bool,
+        nightModeEnabled: Bool = false,
         crossfeedMode: CrossfeedMode,
         balance: Double,
         mono: Bool,
@@ -597,6 +600,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         pendingSoloMask = soloMask
         pendingPreampLinear = pow(10.0, (preampDB + loudnessTrimDB) / 20.0)
         pendingLoudnessEnabled = loudnessEnabled
+        pendingNightModeEnabled = nightModeEnabled
         pendingCrossfeedFeed = cf.feedLinear
         pendingCrossfeedLPAlpha = cfLPAlpha
         pendingCrossfeedDelaySamples = cfDelaySamples
@@ -702,6 +706,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
                 activeSoloMask = pendingSoloMask
                 activePreampLinear = pendingPreampLinear
                 activeLoudnessEnabled = pendingLoudnessEnabled
+                activeNightModeEnabled = pendingNightModeEnabled
                 activeCrossfeedFeed = pendingCrossfeedFeed
                 activeCrossfeedLPAlpha = pendingCrossfeedLPAlpha
                 activeCrossfeedDelaySamples = pendingCrossfeedDelaySamples
@@ -791,6 +796,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         let hasAnyDynamic = activeHasDynamic
         let firActive = firEngine.applyPendingIRIfNeeded()
         let loudnessEnabled = activeLoudnessEnabled
+        let nightModeEnabled = activeNightModeEnabled
         let cfFeed = activeCrossfeedFeed
         let cfAlpha = activeCrossfeedLPAlpha
         let cfDelay = activeCrossfeedDelaySamples
@@ -844,11 +850,13 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
         let fdn2Base = fdn2.baseAddress!
         let fdn3Base = fdn3.baseAddress!
 
-        let compThresholdDB = -20.0
-        let compRatioSlope = 1.0 - (1.0 / 3.5)
-        let compKnee = 12.0
-        let compHalfKnee = 6.0
+        let compThresholdDB = nightModeEnabled ? -26.0 : -20.0
+        let compRatioSlope = nightModeEnabled ? (1.0 - (1.0 / 4.5)) : (1.0 - (1.0 / 3.5))
+        let compKnee = nightModeEnabled ? 14.0 : 12.0
+        let compHalfKnee = compKnee * 0.5
         let invTwoCompKnee = 1.0 / (2.0 * compKnee)
+        let effectiveMakeup = nightModeEnabled ? (makeup * 1.32) : makeup
+        let dynamicsEnabled = loudnessEnabled || nightModeEnabled
         let ceiling = 0.944
         let cfMask = Self.crossfeedDelayCap - 1
 
@@ -1205,8 +1213,8 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
                 xR *= gainR
             }
 
-            // 4. Soft-knee Loudness Normalization
-            if loudnessEnabled {
+            // 4. Soft-knee Loudness Normalization / Night Mode Late-Night Compressor
+            if dynamicsEnabled {
                 let peak = max(abs(xL), abs(xR))
                 let coeff = peak > compEnvelope ? attackCoeff : releaseCoeff
                 compEnvelope = coeff * compEnvelope + (1.0 - coeff) * peak
@@ -1223,7 +1231,7 @@ private final class RealTimeDSPKernel: @unchecked Sendable {
                     } else {
                         gainRedDB = 0.0
                     }
-                    compGainCurrent = pow(10.0, -gainRedDB / 20.0) * makeup
+                    compGainCurrent = pow(10.0, -gainRedDB / 20.0) * effectiveMakeup
                 }
                 xL *= compGainCurrent
                 xR *= compGainCurrent
@@ -1513,6 +1521,7 @@ final class NativeAudioDSPService: ObservableObject {
         peqStore.isEnabled
             || settings.firConvolutionEnabled
             || settings.loudnessNormalizationEnabled
+            || settings.nightModeEnabled
             || settings.crossfeedMode != .off
             || abs(settings.stereoBalance) > 0.005
             || settings.monoAudioEnabled
@@ -1804,6 +1813,14 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func bindState() {
+        settings.$nightModeEnabled
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.pushDSPParameters()
+                self?.reconcilePipeline()
+            }
+            .store(in: &cancellables)
+
         Publishers.CombineLatest3(
             peqStore.$isEnabled,
             peqStore.$activeProfile,
@@ -1949,6 +1966,7 @@ final class NativeAudioDSPService: ObservableObject {
             soloBandID: peqStore.soloBandID,
             loudnessTrimDB: trimDB,
             loudnessEnabled: settings.loudnessNormalizationEnabled,
+            nightModeEnabled: settings.nightModeEnabled,
             crossfeedMode: settings.crossfeedMode,
             balance: settings.stereoBalance,
             mono: settings.monoAudioEnabled,
@@ -2348,6 +2366,47 @@ final class NativeAudioDSPService: ObservableObject {
             if aSel != bSel { return aSel }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
+    }
+
+    /// Detects headphones / Bluetooth / USB DAC outputs accurately via CoreAudio transport & data source properties.
+    func currentOutputIsLikelyHeadphone() -> Bool {
+        guard let info = defaultOutputDeviceInfo() else { return false }
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var transportAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectGetPropertyData(info.id, &transportAddr, 0, nil, &size, &transport) == noErr {
+            switch transport {
+            case kAudioDeviceTransportTypeBluetooth,
+                 kAudioDeviceTransportTypeBluetoothLE,
+                 kAudioDeviceTransportTypeUSB:
+                return true
+            case kAudioDeviceTransportTypeBuiltIn:
+                var dataSource: UInt32 = 0
+                var dsSize = UInt32(MemoryLayout<UInt32>.size)
+                var dsAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyDataSource,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                if AudioObjectGetPropertyData(info.id, &dsAddr, 0, nil, &dsSize, &dataSource) == noErr {
+                    // FourCC 'hdpn' = 0x6864706e (wired 3.5mm headphones on Mac built-in jack)
+                    if dataSource == 0x6864706e {
+                        return true
+                    }
+                    // FourCC 'ispk' = 0x6973706b (built-in speakers)
+                    if dataSource == 0x6973706b {
+                        return false
+                    }
+                }
+            default:
+                break
+            }
+        }
+        return SafeListeningService.isLikelyHeadphoneDevice(name: info.name)
     }
 
     private func defaultOutputDeviceInfo() -> (id: AudioDeviceID, uid: String, name: String)? {

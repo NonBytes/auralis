@@ -581,6 +581,12 @@ struct PreferencesView: View {
                         title: "Toggle Desktop Lyrics",
                         binding: $settings.globalHotKeys.toggleDesktopLyrics
                     )
+                    rowDivider
+                    YTMShortcutRecorderRow(
+                        icon: "waveform.path.badge.minus",
+                        title: "Duck Audio (15%)",
+                        binding: $settings.globalHotKeys.toggleDuck
+                    )
                 }
                 .opacity(settings.globalShortcutsEnabled ? 1.0 : 0.45)
                 .disabled(!settings.globalShortcutsEnabled)

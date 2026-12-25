@@ -118,8 +118,16 @@ struct HelpGuideView: View {
                     detail: "Browse 8,850+ headphone/IEM profiles with curve preview. Bind specific EQ profiles automatically to output devices, music sources, or external apps."
                 ),
                 GuideItem(
-                    name: "Audiophile Toolkit",
-                    detail: "Binaural Spatial Audio (Studio/Cinema/Concert), BS2B Crossfeed, Tube Warmth, Stereo Width, Balance, Loudness Normalization, Test Tone, and Double-Blind ABX test."
+                    name: "Audiophile Toolkit & Listening Comfort",
+                    detail: "Binaural Spatial Audio (Studio/Cinema/Concert), BS2B Crossfeed, Tube Warmth, Stereo Width, Balance, Loudness Normalization, Night Mode (Late-Night Compressor), Headphone Volume Cap & Ear Fatigue Guard, Test Tone, and Double-Blind ABX test."
+                ),
+                GuideItem(
+                    name: "Per-Track Auto-Memory & Manager",
+                    detail: "Save per-song volume, playback speed, and intro/outro skip points via Command Palette (⌘K) or open the Track Memory Manager (Menu Bar bookmark button) to search, edit, or delete saved entries."
+                ),
+                GuideItem(
+                    name: "Quick Mood Modes & Audio Ducking",
+                    detail: "1-click macros (Coding, Late Night, Podcast, Cinema, or custom) combine EQ, Night Mode, Spatial, Crossfeed & Ambient. Use Duck in Menu Bar (or ⌃⌥D / ⌘K / auralis-cli duck) to temporarily drop volume to 15%."
                 )
             ]
         ),
@@ -134,12 +142,12 @@ struct HelpGuideView: View {
                     keys: "⇧⌘K"
                 ),
                 GuideItem(
-                    name: "Click-Through Desktop Lyrics",
-                    detail: "Transparent floating karaoke line above all apps that follows the playing song across tabs. Unlock the padlock icon to drag position; adjust size & opacity in Menu Bar → Options."
+                    name: "Click-Through Desktop Lyrics (Dual-Line)",
+                    detail: "Transparent floating karaoke line above all apps with optional second line for translation or Romaji. Unlock the padlock icon to drag position; adjust size & opacity in Menu Bar → Options."
                 ),
                 GuideItem(
-                    name: "Song Moment Bookmarks",
-                    detail: "Save timestamped notes in the Lyrics window (or via Command Palette → Bookmark Current Moment) and jump straight back anytime.",
+                    name: "Song Moment Bookmarks Browser & Export LRC",
+                    detail: "Hover any synced lyric line to bookmark that moment directly, search all saved bookmarks across songs in the Bookmarks Browser, and export synced lyrics as .lrc files.",
                     keys: "⌘K"
                 ),
                 GuideItem(
@@ -164,8 +172,8 @@ struct HelpGuideView: View {
                     detail: "Countdown (15–60 min), End of Track, or After 2/3/5 tracks with smooth 4.5s fade-out and optional Sleep Mac when done."
                 ),
                 GuideItem(
-                    name: "Focus Pomodoro & A-B Loop",
-                    detail: "Built-in focus timer cycles in Menu Bar Popover, plus section A-B looping for practice or replay.",
+                    name: "Focus Pomodoro + Auto-Ambient & A-B Loop",
+                    detail: "Built-in focus timer cycles in Menu Bar Popover can auto-play your chosen Ambient scene and Warm EQ during Focus, fading out on break. Plus A-B looping for practice or replay.",
                     keys: "⌥⌘L"
                 )
             ]
@@ -176,8 +184,8 @@ struct HelpGuideView: View {
             title: "Stats, Sync & Power Tools",
             items: [
                 GuideItem(
-                    name: "Listening Stats",
-                    detail: "100% local listening history across all 3 apps with Swift Charts, daily streak, shareable Wrapped Card PNG, and CSV/JSON export.",
+                    name: "Listening Stats & Habits",
+                    detail: "100% local listening history across all 3 apps with Swift Charts, Peak Listening window, 30-day Top Artists, daily streak, shareable Wrapped Card PNG, and CSV/JSON export.",
                     keys: "⇧⌘S"
                 ),
                 GuideItem(
@@ -186,12 +194,12 @@ struct HelpGuideView: View {
                     keys: "⌘K"
                 ),
                 GuideItem(
-                    name: "Scrobbling & Cloud Sync",
-                    detail: "Optional ListenBrainz / Last.fm scrobbling, Discord Rich Presence, iCloud Drive / Folder Sync (profiles, bindings & stats), JSON Backup & Restore, and Localhost HTTP API (127.0.0.1:26538)."
+                    name: "Scrobbling, Full Sync & CLI Companion",
+                    detail: "Optional ListenBrainz / Last.fm scrobbling, Discord Rich Presence, actionable song notifications (Play/Pause, Next, Bookmark), iCloud Drive Sync & JSON Backup (profiles, stats, track memories, bookmarks & ambient presets), Local API, and scripts/auralis-cli."
                 ),
                 GuideItem(
-                    name: "Smart Dock & Menu Bar",
-                    detail: "Right-click the Dock icon for transport, source switcher, Simple EQ presets, Cross-App Song Jumper, Desktop Lyrics, and Ambient Mixer."
+                    name: "Smart Dock & Menu Bar Audio Bars",
+                    detail: "Live animated mini equalizer bars in the Menu Bar while playing. Right-click the Dock icon for transport, source switcher, Simple EQ presets, Cross-App Song Jumper, Desktop Lyrics, and Ambient Mixer."
                 )
             ]
         )
@@ -215,7 +223,8 @@ struct HelpGuideView: View {
         ("Global: Play / Pause", "⌃⌥Space"),
         ("Global: Next / Previous", "⌃⌥→ / ⌃⌥←"),
         ("Global: PEQ On / Off & Slot A↔B", "⌃⌥E / ⌃⌥S"),
-        ("Global: Ambient Mixer & Desktop Lyrics", "⌃⌥A / ⌃⌥L")
+        ("Global: Ambient Mixer & Desktop Lyrics", "⌃⌥A / ⌃⌥L"),
+        ("Global: Duck Audio (15%)", "⌃⌥D")
     ]
 
     private var filteredSections: [GuideSection] {
