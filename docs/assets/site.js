@@ -49,27 +49,19 @@
     btn.addEventListener("click", () => applyLang(btn.dataset.setLang, true));
   }
 
-  // 2. Two-state color scheme toggle (System default ↔ opposite override)
+  // 2. Color scheme toggle (defaults to dark; click switches dark <-> light)
   const themeBtn = document.getElementById("theme-toggle");
-  const mediaDark = matchMedia("(prefers-color-scheme: dark)");
 
   function currentRenderedScheme() {
-    const content = metaScheme?.content || "light dark";
-    if (content === "dark" || content === "light") return content;
-    return mediaDark.matches ? "dark" : "light";
+    const content = metaScheme?.content || "dark";
+    return content === "light" ? "light" : "dark";
   }
 
   if (themeBtn && metaScheme) {
     themeBtn.addEventListener("click", () => {
-      const systemScheme = mediaDark.matches ? "dark" : "light";
       const target = currentRenderedScheme() === "dark" ? "light" : "dark";
-      if (target === systemScheme) {
-        try { localStorage.removeItem(SCHEME_KEY); } catch {}
-        metaScheme.content = "light dark";
-      } else {
-        try { localStorage.setItem(SCHEME_KEY, target); } catch {}
-        metaScheme.content = target;
-      }
+      try { localStorage.setItem(SCHEME_KEY, target); } catch {}
+      metaScheme.content = target;
     });
   }
 
@@ -78,7 +70,7 @@
       applyLang(e.newValue, false);
     }
     if (e.key === SCHEME_KEY && metaScheme) {
-      metaScheme.content = (e.newValue === "light" || e.newValue === "dark") ? e.newValue : "light dark";
+      metaScheme.content = e.newValue === "light" ? "light" : "dark";
     }
   });
 
