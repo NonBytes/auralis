@@ -23,6 +23,8 @@
 
 Control **YouTube Music**, **Spotify**, **Apple Music**, **TIDAL**, and **Local Lossless files** in one place while routing your music — or **all macOS audio** — through a studio-grade Parametric EQ, AutoEQ headphone correction, and Binaural Spatial Audio engine.
 
+> **Just a hobby project:** Auralis is a personal side project I built for fun to solve my own everyday listening quirks — no big team, no roadmap promises, just something made by a music lover for fellow music lovers. Feel free to use it, fork it, or send PRs!
+
 <p align="center">
   <img src="docs/assets/peq-studio-screenshot.jpg" alt="Auralis Audio & Parametric EQ Studio over live TIDAL spectrum" width="960" />
 </p>
