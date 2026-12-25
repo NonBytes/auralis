@@ -108,6 +108,10 @@ final class AppSettings: ObservableObject {
         static let lyricsShowRomanization = "lyricsShowRomanization"
         static let lyricsShowTranslation = "lyricsShowTranslation"
         static let lyricsTranslationLang = "lyricsTranslationLang"
+        static let desktopLyricsLocked = "desktopLyricsLocked"
+        static let desktopLyricsFontSize = "desktopLyricsFontSize"
+        static let desktopLyricsOpacity = "desktopLyricsOpacity"
+        static let desktopLyricsOrigin = "desktopLyricsOrigin"
         static let listenBrainzEnabled = "listenBrainzEnabled"
         static let listenBrainzToken = "listenBrainzToken"
         static let lastFmEnabled = "lastFmEnabled"
@@ -197,6 +201,9 @@ final class AppSettings: ObservableObject {
     @Published var lyricsShowRomanization: Bool { didSet { defaults.set(lyricsShowRomanization, forKey: Keys.lyricsShowRomanization) } }
     @Published var lyricsShowTranslation: Bool { didSet { defaults.set(lyricsShowTranslation, forKey: Keys.lyricsShowTranslation) } }
     @Published var lyricsTranslationLang: String { didSet { defaults.set(lyricsTranslationLang, forKey: Keys.lyricsTranslationLang) } }
+    @Published var desktopLyricsLocked: Bool { didSet { defaults.set(desktopLyricsLocked, forKey: Keys.desktopLyricsLocked) } }
+    @Published var desktopLyricsFontSize: Double { didSet { defaults.set(desktopLyricsFontSize, forKey: Keys.desktopLyricsFontSize) } }
+    @Published var desktopLyricsOpacity: Double { didSet { defaults.set(desktopLyricsOpacity, forKey: Keys.desktopLyricsOpacity) } }
 
     // Scrobbling (ListenBrainz & Last.fm)
     @Published var listenBrainzEnabled: Bool { didSet { defaults.set(listenBrainzEnabled, forKey: Keys.listenBrainzEnabled) } }
@@ -318,6 +325,9 @@ final class AppSettings: ObservableObject {
             Keys.lyricsShowRomanization: false,
             Keys.lyricsShowTranslation: false,
             Keys.lyricsTranslationLang: "th",
+            Keys.desktopLyricsLocked: true,
+            Keys.desktopLyricsFontSize: 18.0,
+            Keys.desktopLyricsOpacity: 0.62,
             Keys.listenBrainzEnabled: false,
             Keys.listenBrainzToken: "",
             Keys.lastFmEnabled: false,
@@ -426,6 +436,11 @@ final class AppSettings: ObservableObject {
         self.lyricsShowRomanization = defaults.bool(forKey: Keys.lyricsShowRomanization)
         self.lyricsShowTranslation = defaults.bool(forKey: Keys.lyricsShowTranslation)
         self.lyricsTranslationLang = defaults.string(forKey: Keys.lyricsTranslationLang) ?? "th"
+        self.desktopLyricsLocked = defaults.bool(forKey: Keys.desktopLyricsLocked)
+        let dlFont = defaults.double(forKey: Keys.desktopLyricsFontSize)
+        self.desktopLyricsFontSize = (dlFont >= 13 && dlFont <= 34) ? dlFont : 18.0
+        let dlOpacity = defaults.double(forKey: Keys.desktopLyricsOpacity)
+        self.desktopLyricsOpacity = (dlOpacity >= 0.15 && dlOpacity <= 0.95) ? dlOpacity : 0.62
         self.listenBrainzEnabled = defaults.bool(forKey: Keys.listenBrainzEnabled)
         self.listenBrainzToken = defaults.string(forKey: Keys.listenBrainzToken) ?? ""
         self.lastFmEnabled = defaults.bool(forKey: Keys.lastFmEnabled)
@@ -544,6 +559,20 @@ final class AppSettings: ObservableObject {
         set {
             if let pt = newValue {
                 defaults.set(NSStringFromPoint(pt), forKey: Keys.miniPlayerOrigin)
+            }
+        }
+    }
+
+    var savedDesktopLyricsOrigin: NSPoint? {
+        get {
+            guard let str = defaults.string(forKey: Keys.desktopLyricsOrigin) else { return nil }
+            return NSPointFromString(str)
+        }
+        set {
+            if let pt = newValue {
+                defaults.set(NSStringFromPoint(pt), forKey: Keys.desktopLyricsOrigin)
+            } else {
+                defaults.removeObject(forKey: Keys.desktopLyricsOrigin)
             }
         }
     }

@@ -78,6 +78,7 @@ final class LyricsService: ObservableObject {
         try? NSRegularExpression(pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#)
 
     private let playbackState: PlaybackState
+    private weak var router: PlaybackRouter?
     private let jsonEncoder = JSONEncoder()
     private var cache: [String: LyricsContent] = [:]
     private var diskCache: [String: DiskLyricEntry] = [:]
@@ -94,6 +95,7 @@ final class LyricsService: ObservableObject {
     private var wantRomanization: Bool = false
     private var wantTranslation: Bool = false
     private var translationLang: String = "th"
+    private var fallbackTrackSub: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
 
     init(playbackState: PlaybackState) {
@@ -119,13 +121,13 @@ final class LyricsService: ObservableObject {
             }
         }
 
-        Publishers.CombineLatest3(
+        fallbackTrackSub = Publishers.CombineLatest3(
             playbackState.$hasTrack,
             playbackState.$title,
             playbackState.$artist
         )
         .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
-        .sink { [weak self] hasTrack, title, artist in
+        .sink { [weak self] hasTrack, title, _ in
             guard let self = self else { return }
             if !hasTrack || title.isEmpty || title == "YouTube Music" {
                 self.content = .idle
@@ -138,7 +140,23 @@ final class LyricsService: ObservableObject {
             guard self.activeConsumerCount > 0 else { return }
             self.loadForCurrentTrackIfNeeded()
         }
-        .store(in: &cancellables)
+    }
+
+    /// Connects `LyricsService` to `PlaybackRouter` so lyrics follow whichever app is actively playing
+    /// across tabs (e.g. Apple Music playing while viewing the Spotify tab).
+    func attachRouter(_ router: PlaybackRouter) {
+        self.router = router
+        // Replace the tab-scoped subscription so there is a single debounced source of truth
+        fallbackTrackSub?.cancel()
+        fallbackTrackSub = nil
+        router.$liveTrack
+            .removeDuplicates()
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.activeConsumerCount > 0 else { return }
+                self.loadForCurrentTrackIfNeeded()
+            }
+            .store(in: &cancellables)
     }
 
     /// Ref-counted consumer registration (Lyrics window + Cinema Mode) so lrclib.net is ONLY queried when visible.
@@ -225,13 +243,19 @@ final class LyricsService: ObservableObject {
     }
 
     private func loadForCurrentTrackIfNeeded() {
-        let title = playbackState.title
-        let artist = playbackState.artist
-        guard playbackState.hasTrack, !title.isEmpty, title != "YouTube Music" else {
+        let liveTrack = router?.liveTrack
+        let useLive = (liveTrack?.isValid == true)
+        let title = useLive ? liveTrack!.title : playbackState.title
+        let artist = useLive ? liveTrack!.artist : playbackState.artist
+        let album = useLive ? liveTrack!.album : playbackState.album
+        let duration = useLive ? liveTrack!.duration : playbackState.duration
+        let hasValidTrack = useLive || (playbackState.hasTrack && !title.isEmpty && title != "YouTube Music")
+        guard hasValidTrack, !title.isEmpty, title != "YouTube Music" else {
             content = .idle
             lastQueriedKey = ""
             currentOffset = 0.0
             romanizedLines = [:]
+            translatedLines = [:]
             return
         }
         let key = "\(title)|\(artist)"
@@ -246,7 +270,7 @@ final class LyricsService: ObservableObject {
         currentOffset = trackOffsets[key] ?? 0.0
         romanizedLines = romanCache[key] ?? [:]
         translatedLines = transCache["\(key)::\(translationLang)"] ?? [:]
-        fetchLyrics(title: title, artist: artist, album: playbackState.album, duration: playbackState.duration, key: key)
+        fetchLyrics(title: title, artist: artist, album: album, duration: duration, key: key)
     }
 
     /// O(log n) binary search for the active synced lyric line (respecting per-track sync offset).

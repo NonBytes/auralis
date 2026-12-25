@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         lyricsService = LyricsService(playbackState: playbackState)
+        lyricsService.attachRouter(playbackRouter)
         discordRPCService = DiscordRPCService(playbackState: playbackState, settings: settings)
         updateCheckService = UpdateCheckService(settings: settings)
         abLoopService = ABLoopService(playbackState: playbackState, router: playbackRouter)
@@ -163,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopLyricsController = DesktopLyricsController(
             playbackState: playbackState,
             lyricsService: lyricsService,
+            router: playbackRouter,
             settings: settings
         )
 
@@ -1096,6 +1098,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keywords: "desktop lyrics overlay karaoke click through transparent floating",
             run: { [weak self] in self?.desktopLyricsController.toggle() }
         ))
+        if settings.isDesktopLyricsActive {
+            all.append(PaletteCommand(
+                id: "win.desktopLyrics.lock",
+                icon: settings.desktopLyricsLocked ? "lock.open.fill" : "lock.fill",
+                title: settings.desktopLyricsLocked ? "Unlock Desktop Lyrics Position" : "Lock Desktop Lyrics (Click-Through)",
+                subtitle: settings.desktopLyricsLocked ? "Allow dragging the overlay anywhere on screen" : "Make the overlay ignore mouse clicks",
+                category: "Window",
+                shortcutHint: nil,
+                keywords: "desktop lyrics lock unlock drag move position",
+                run: { [weak self] in self?.settings.desktopLyricsLocked.toggle() }
+            ))
+            all.append(PaletteCommand(
+                id: "win.desktopLyrics.reset",
+                icon: "arrow.counterclockwise",
+                title: "Reset Desktop Lyrics Position",
+                subtitle: "Move back to bottom center",
+                category: "Window",
+                shortcutHint: nil,
+                keywords: "desktop lyrics reset center position",
+                run: { [weak self] in self?.desktopLyricsController.resetPosition() }
+            ))
+        }
         if sleepTimerService.isActive {
             all.append(PaletteCommand(
                 id: "sleep.cancel",

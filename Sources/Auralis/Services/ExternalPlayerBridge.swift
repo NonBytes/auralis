@@ -138,6 +138,7 @@ final class ExternalPlayerBridge: ObservableObject {
     private var appleArtworkCache: [String: String] = [:]
     private var appleTrackURLCache: [String: String] = [:]
     private var cachedSnapshotBySource: [MusicSource: [String: Any]] = [:]
+    private var lastPositionUpdatedAtBySource: [MusicSource: Date] = [:]
     private var inFlightArtworkKeys: Set<String> = []
     private var lastReportedTrackKey: String = ""
     private var lastSpotifyIsPlaying: Bool = false
@@ -185,6 +186,21 @@ final class ExternalPlayerBridge: ObservableObject {
             artworkURL: (snap["artworkURL"] as? String) ?? "",
             duration: (snap["duration"] as? Double) ?? 0
         )
+    }
+
+    func estimatedPosition(for source: MusicSource) -> Double {
+        guard let snap = cachedSnapshotBySource[source],
+              let base = snap["currentTime"] as? Double else { return 0 }
+        let duration = (snap["duration"] as? Double) ?? 0
+        let playing = (source == .spotify) ? isSpotifyPlaying : isAppleMusicPlaying
+        let elapsed: Double
+        if playing, let updatedAt = lastPositionUpdatedAtBySource[source] {
+            elapsed = max(0, Date().timeIntervalSince(updatedAt))
+        } else {
+            elapsed = 0
+        }
+        let est = base + elapsed
+        return duration > 0 ? min(est, duration) : est
     }
 
     init(playbackState: PlaybackState) {
@@ -246,6 +262,7 @@ final class ExternalPlayerBridge: ObservableObject {
             "isMuted": volume <= 0.5,
             "likeStatus": "INDIFFERENT"
         ]
+        lastPositionUpdatedAtBySource[source] = Date()
         if source == .appleMusic && !title.isEmpty {
             fetchAppleMusicArtworkIfNeeded(title: title, artist: artist, key: "\(title)|\(artist)")
         }
@@ -617,6 +634,7 @@ final class ExternalPlayerBridge: ObservableObject {
         if var cached = cachedSnapshotBySource[target] {
             cached["currentTime"] = clamped
             cachedSnapshotBySource[target] = cached
+            lastPositionUpdatedAtBySource[target] = Date()
         }
 
         let appName = (target == .spotify) ? "Spotify" : "Music"
@@ -1120,6 +1138,7 @@ final class ExternalPlayerBridge: ObservableObject {
             "likeStatus": "INDIFFERENT"
         ]
         cachedSnapshotBySource[source] = payload
+        lastPositionUpdatedAtBySource[source] = Date()
         playbackState.update(from: payload)
         onAnySourceStateChanged?()
         if trackChanged {

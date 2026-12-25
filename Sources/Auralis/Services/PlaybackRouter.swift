@@ -66,6 +66,18 @@ final class PlaybackRouter: ObservableObject {
         settings.activeMusicSource
     }
 
+    /// Returns the accurate playback position for whichever app is currently playing —
+    /// even when the user is viewing a different tab in Auralis.
+    func liveEstimatedPosition() -> Double {
+        if liveControllingSource == activeSource {
+            return playbackState.clock.currentTime
+        }
+        if liveControllingSource == .youtubeMusic {
+            return webViewController.estimatedWebPosition()
+        }
+        return externalBridge.estimatedPosition(for: liveControllingSource)
+    }
+
     func refreshLiveTransportState() {
         let playingSrc: MusicSource?
         if webViewController.isWebPlaying {

@@ -420,6 +420,34 @@ struct MenuBarPopoverView: View {
                         ))
                         compactToggle("Notch Dynamic HUD", isOn: $settings.dynamicHUDEnabled)
                         compactToggle("Desktop Lyrics (Click-Through)", isOn: $settings.isDesktopLyricsActive)
+                        if settings.isDesktopLyricsActive {
+                            VStack(spacing: 6) {
+                                compactToggle("Lock Position (Click-Through)", isOn: $settings.desktopLyricsLocked)
+                                HStack(spacing: 8) {
+                                    Text("Size")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, alignment: .leading)
+                                    Slider(value: $settings.desktopLyricsFontSize, in: 13...34)
+                                    Text("\(Int(round(settings.desktopLyricsFontSize)))pt")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 30, alignment: .trailing)
+                                }
+                                HStack(spacing: 8) {
+                                    Text("Opacity")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, alignment: .leading)
+                                    Slider(value: $settings.desktopLyricsOpacity, in: 0.15...0.95)
+                                    Text("\(Int(round(settings.desktopLyricsOpacity * 100)))%")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 30, alignment: .trailing)
+                                }
+                            }
+                            .padding(.leading, 8)
+                        }
                         compactToggle("Album Art on Dock Icon", isOn: $settings.showAlbumArtDockIcon)
                         compactToggle("Audio-Only Mode", isOn: $settings.audioOnlyMode)
                         compactToggle("Loudness Normalization", isOn: $settings.loudnessNormalizationEnabled)

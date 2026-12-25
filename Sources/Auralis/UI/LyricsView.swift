@@ -141,6 +141,17 @@ struct LyricsView: View {
                         settings.isDesktopLyricsActive.toggle()
                     }
 
+                    if settings.isDesktopLyricsActive {
+                        YTMPillIconButton(
+                            icon: settings.desktopLyricsLocked ? "lock.fill" : "lock.open.fill",
+                            isActive: !settings.desktopLyricsLocked,
+                            size: 24,
+                            help: settings.desktopLyricsLocked ? "Unlock Desktop Lyrics to drag position" : "Lock Desktop Lyrics (click-through)"
+                        ) {
+                            settings.desktopLyricsLocked.toggle()
+                        }
+                    }
+
                     YTMPillIconButton(
                         icon: "bookmark.fill",
                         isActive: showBookmarkPrompt,

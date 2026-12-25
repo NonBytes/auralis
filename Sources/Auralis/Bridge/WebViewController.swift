@@ -33,6 +33,8 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     private(set) var isWebMuted: Bool = false
     private(set) var lastWebTitle: String = ""
     private(set) var lastWebTrack: LiveTrackMetadata = .empty
+    private var lastWebPosition: Double = 0
+    private var lastWebPositionUpdatedAt: Date = .distantPast
     private var suppressPlaybackStartUntil: Date = .distantPast
     private(set) var webView: WKWebView!
     private var loadingOverlay: NSView!
@@ -369,6 +371,10 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
             lastWebTrack = .empty
         }
 
+        if let pos = payload["currentTime"] as? Double {
+            lastWebPosition = pos
+            lastWebPositionUpdatedAt = Date()
+        }
         let now = Date()
         if now < suppressPlaybackStartUntil {
             // Ignore in-flight `isPlaying: true` ticks while WebView is completing an async pause/fade-out
@@ -398,6 +404,15 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
             }
             playbackState.update(from: patched)
         }
+    }
+
+    func estimatedWebPosition() -> Double {
+        let elapsed = (isWebPlaying && lastWebPositionUpdatedAt != .distantPast)
+            ? max(0, Date().timeIntervalSince(lastWebPositionUpdatedAt))
+            : 0
+        let est = lastWebPosition + elapsed
+        let dur = lastWebTrack.duration
+        return dur > 0 ? min(est, dur) : est
     }
 
     func openTrack(videoId: String, fallbackSearch: String) {

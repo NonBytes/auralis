@@ -50,7 +50,7 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
 ### Immersive Playback, Analytics & Productivity
 - **Listening Stats (`⇧⌘S`)**: 100% private local listening history across all 3 apps with interactive Swift Charts (**Listening Activity** Bar/Area graph, **24h Listening Rhythm**, **Artist Share** donut chart), Top Tracks, Top Artists, Daily Streak, **Wrapped Card PNG export**, **CSV/JSON export**, and Recently Played (also replayable across all 3 apps via **Command Palette `⌘K`**).
 - **Synced Lyrics (`⇧⌘K`), Desktop Lyrics & Cinema Mode (`⇧⌘N`)**: Floating synced lyrics via LRCLIB with **persistent offline disk cache** (up to 500 tracks), per-track sync offset, **Romaji transliteration**, **bilingual translation (`TH / EN / JA / KO / ZH`)**, **Song Moment Bookmarks**, and **Click-Through Desktop Lyrics Overlay**; full ambient Now Playing Cinema Mode with live 30fps RTA visualizer.
-- **Offline Ambient Soundscapes Mixer**: Real-time procedural **Rain, Brown Noise, Pink Noise, Wind, Ocean & Fireplace** mixer with 4 quick scenes (`Focus Rain`, `Deep Study`, `Cozy Night`, `Ocean Breeze`) — zero bundled audio files.
+- **Offline Ambient Soundscapes Mixer**: Seamless looping **Rain, Brown Noise, Pink Noise, Wind, Ocean & Fireplace** mixer backed by real recorded [Pixabay soundscapes](Ambient/CREDITS.md) (streamed locally with low RAM and procedural synth fallback) plus 4 quick scenes (`Focus Rain`, `Deep Study`, `Cozy Night`, `Ocean Breeze`) and custom saved mixes.
 - **Notch / Top-Bar Dynamic HUD, Mini Player (`⇧⌘M`) & Smart Dock Menu**: Sleek floating artwork/track HUD, borderless PiP Mini Player, Menu Bar Popover, **live album-art Dock icon**, and right-click Dock controls (transport, source switch, Simple EQ presets, Cross-App Song Jumper).
 - **Focus & Sleep Timers + A-B Loop (`⌥⌘L`)**: Pomodoro focus timer, sleep timer (countdown, **End of Track / After N tracks**, optional **Sleep Mac when done**) with smooth 4.5s fade-out, and section A-B looping.
 - **Power User Essentials**: **Cross-App Song Jumper** (`Open in YouTube Music / Spotify / Apple Music`), Spotlight-style Command Palette (`⌘K`), **ListenBrainz & Last.fm scrobbling** across all 3 apps, SponsorBlock MV skipping, Audio-Only mode (`⇧⌘A`), Shareable Track/Lyric Cards, Discord Rich Presence, Localhost HTTP API, **iCloud Drive / Folder Sync** (conflict-free cross-Mac sync for PEQ profiles, bindings & stats — no paid Developer ID required), Full JSON Backup & Restore, VoiceOver accessibility labels, Guided Permissions Setup, and built-in GitHub Releases Update Checker.
@@ -192,4 +192,5 @@ curl -s http://127.0.0.1:26538/api/status
 
 - **Security & Privacy Policy**: See [SECURITY.md](SECURITY.md)
 - **Contributing & Releases**: See [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Ambient Sound Credits**: See [Ambient/CREDITS.md](Ambient/CREDITS.md)
 - **License**: Released under the [MIT License](LICENSE)

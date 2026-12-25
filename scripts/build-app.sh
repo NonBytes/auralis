@@ -50,6 +50,12 @@ chmod +x "$MACOS_DIR/$EXEC_NAME"
 echo "→ Generating macOS AppIcon.icns..."
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 
+if [[ -d "$ROOT_DIR/Ambient" ]]; then
+  echo "→ Bundling Ambient soundscapes..."
+  mkdir -p "$RESOURCES_DIR/Ambient"
+  cp "$ROOT_DIR/Ambient/"*.mp3 "$RESOURCES_DIR/Ambient/" 2>/dev/null || true
+fi
+
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -7,7 +7,7 @@ final class AmbientMixerWindowController: NSWindowController {
 
     init(ambientService: AmbientSoundService) {
         let panel = EscClosablePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 486),
             styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -65,6 +65,9 @@ struct AmbientMixerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var ambientService: AmbientSoundService
     let onClose: () -> Void
+
+    @State private var newPresetName: String = ""
+    @State private var showSavePresetRow: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
     private var cardBg: Color { YTMTheme.card(colorScheme) }
@@ -175,6 +178,15 @@ struct AmbientMixerView: View {
                     .foregroundStyle(.secondary)
                 Slider(value: $ambientService.masterVolume, in: 0.0...1.0)
                     .accessibilityLabel("Ambient master volume")
+                Button("Save Mix") {
+                    newPresetName = ""
+                    showSavePresetRow.toggle()
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ambientService.activeCount > 0 ? .primary : .secondary)
+                .buttonStyle(.plain)
+                .disabled(ambientService.activeCount == 0)
+
                 Button("Clear") {
                     ambientService.stopAll()
                 }
@@ -184,10 +196,66 @@ struct AmbientMixerView: View {
                 .disabled(ambientService.activeCount == 0)
             }
             .padding(.horizontal, 4)
+
+            if showSavePresetRow {
+                HStack(spacing: 6) {
+                    TextField("Preset name (e.g. Late Coding)", text: $newPresetName)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                        .onSubmit { savePreset() }
+                    Button("Save") { savePreset() }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(YTMTheme.red)
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(cardBg)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardBorder, lineWidth: 1))
+            }
+
+            if !ambientService.customPresets.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ambientService.customPresets) { preset in
+                            HStack(spacing: 4) {
+                                Button(preset.name) {
+                                    ambientService.applyCustomPreset(preset)
+                                }
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    ambientService.deleteCustomPreset(id: preset.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Delete \(preset.name) ambient preset")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(cardBg)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(cardBorder, lineWidth: 1))
+                        }
+                    }
+                }
+            }
         }
         .padding(16)
-        .frame(width: 380, height: 420)
+        .frame(width: 380, height: 486)
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
+    }
+
+    private func savePreset() {
+        if ambientService.saveCurrentAsPreset(name: newPresetName) != nil {
+            newPresetName = ""
+            showSavePresetRow = false
+        }
     }
 }

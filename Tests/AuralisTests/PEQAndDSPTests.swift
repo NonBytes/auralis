@@ -247,4 +247,52 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertEqual(AmbientScene.presets.count, 4)
         XCTAssertEqual(AmbientChannel.allCases.count, 6)
     }
+
+    func testAmbientDSPLimiterBoundsAndCustomPresetCodable() throws {
+        let state = AmbientDSPState()
+        state.masterGain = 1.0
+        state.gRain = 1.0
+        state.gBrown = 1.0
+        state.gPink = 1.0
+        state.gWind = 1.0
+        state.gOcean = 1.0
+        state.gFire = 1.0
+        var maxSample: Float = 0
+        for _ in 0..<4096 {
+            let (l, r) = state.renderSample(sampleRate: 48_000)
+            XCTAssertFalse(l.isNaN || l.isInfinite)
+            XCTAssertFalse(r.isNaN || r.isInfinite)
+            maxSample = max(maxSample, max(abs(l), abs(r)))
+        }
+        XCTAssertLessThanOrEqual(maxSample, 0.71)
+        XCTAssertGreaterThan(maxSample, 0.01)
+
+        let preset = CustomAmbientPreset(name: "Late Coding", levels: ["rain": 0.5, "brownNoise": 0.3])
+        let encoded = try JSONEncoder().encode(preset)
+        let decoded = try JSONDecoder().decode(CustomAmbientPreset.self, from: encoded)
+        XCTAssertEqual(preset, decoded)
+    }
+
+    @MainActor
+    func testSleepTimerAfterTracksStateTransitions() {
+        let playback = PlaybackState()
+        playback.title = "Track 1"
+        playback.artist = "Artist"
+        let settings = AppSettings()
+        let web = WebViewController(playbackState: playback)
+        let ext = ExternalPlayerBridge(playbackState: playback)
+        let router = PlaybackRouter(settings: settings, playbackState: playback, webViewController: web, externalBridge: ext)
+        let sleep = SleepTimerService(playbackState: playback, router: router)
+
+        sleep.startAfterTracks(3)
+        XCTAssertTrue(sleep.isActive)
+        XCTAssertEqual(sleep.remainingTrackCount, 3)
+        XCTAssertEqual(sleep.statusLabel, "After 3 tracks")
+
+        sleep.startAfterTracks(1)
+        XCTAssertTrue(sleep.isEndOfTrack)
+        sleep.cancel()
+        XCTAssertFalse(sleep.isActive)
+        XCTAssertNil(sleep.statusLabel)
+    }
 }
