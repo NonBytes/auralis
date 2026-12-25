@@ -48,42 +48,58 @@ struct PEQStudioView: View {
             headerBar
             engineAndDeviceBar
 
-            // Interactive Frequency Response Graph Card + Isolated Real-Time FFT + A/B Ghost Curve
-            PEQFrequencyGraphView(
-                profile: $peqStore.activeProfile,
-                otherSlotProfile: peqStore.activeSlot == .a ? peqStore.slotBProfile : peqStore.slotAProfile,
-                otherSlotLabel: peqStore.activeSlot.other.rawValue,
-                isEnabled: peqStore.isEnabled,
-                soloBandID: peqStore.soloBandID,
-                sampleRate: dspService.liveSampleRate,
-                selectedBandID: $selectedBandID,
-                meter: dspService.meter,
-                showSpectrum: $settings.showSpectrumAnalyzer,
-                showPreEQSpectrum: $settings.showPreEQSpectrum,
-                showPeakHold: $settings.showSpectrumPeakHold,
-                showGhostCurve: $settings.showABGhostCurve,
-                showTargetCurve: $settings.showTargetCurve,
-                showPhaseCurve: $settings.showPhaseResponse,
-                onAddBand: { freq, db in
-                    guard peqStore.activeProfile.bands.count < 20 else { return }
-                    peqStore.addBand(type: .peaking, frequency: freq, gain: db, q: 1.0)
-                    selectedBandID = peqStore.activeProfile.bands.last?.id
-                    flashStatus(String(format: "Added band %.0f Hz (%+.1f dB)", freq, db))
-                },
-                onBeginEdit: { peqStore.recordUndoCheckpoint() },
-                onBandEdited: { peqStore.notifyBandChanged() }
-            )
-            .frame(height: 230)
-            .padding(.horizontal, 14)
-
-            // Parametric Bands Card
-            bandsEditorSection
-                .padding(.horizontal, 14)
-
-            // Bottom DSP Deck
-            bottomDSPStrip
+            if settings.peqStudioMode == .simple {
+                SimpleEQView(
+                    peqStore: peqStore,
+                    settings: settings,
+                    dspService: dspService,
+                    onFlashStatus: { flashStatus($0) },
+                    onSwitchToPro: {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            settings.peqStudioMode = .pro
+                        }
+                    }
+                )
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
+            } else {
+                // Interactive Frequency Response Graph Card + Isolated Real-Time FFT + A/B Ghost Curve
+                PEQFrequencyGraphView(
+                    profile: $peqStore.activeProfile,
+                    otherSlotProfile: peqStore.activeSlot == .a ? peqStore.slotBProfile : peqStore.slotAProfile,
+                    otherSlotLabel: peqStore.activeSlot.other.rawValue,
+                    isEnabled: peqStore.isEnabled,
+                    soloBandID: peqStore.soloBandID,
+                    sampleRate: dspService.liveSampleRate,
+                    selectedBandID: $selectedBandID,
+                    meter: dspService.meter,
+                    showSpectrum: $settings.showSpectrumAnalyzer,
+                    showPreEQSpectrum: $settings.showPreEQSpectrum,
+                    showPeakHold: $settings.showSpectrumPeakHold,
+                    showGhostCurve: $settings.showABGhostCurve,
+                    showTargetCurve: $settings.showTargetCurve,
+                    showPhaseCurve: $settings.showPhaseResponse,
+                    onAddBand: { freq, db in
+                        guard peqStore.activeProfile.bands.count < 20 else { return }
+                        peqStore.addBand(type: .peaking, frequency: freq, gain: db, q: 1.0)
+                        selectedBandID = peqStore.activeProfile.bands.last?.id
+                        flashStatus(String(format: "Added band %.0f Hz (%+.1f dB)", freq, db))
+                    },
+                    onBeginEdit: { peqStore.recordUndoCheckpoint() },
+                    onBandEdited: { peqStore.notifyBandChanged() }
+                )
+                .frame(height: 230)
+                .padding(.horizontal, 14)
+
+                // Parametric Bands Card
+                bandsEditorSection
+                    .padding(.horizontal, 14)
+
+                // Bottom DSP Deck
+                bottomDSPStrip
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+            }
         }
         .padding(.top, 12)
         .frame(minWidth: 900, minHeight: 720)
@@ -222,7 +238,7 @@ struct PEQStudioView: View {
                     Circle()
                         .fill(peqStore.isEnabled ? Color.white : Color.secondary.opacity(0.6))
                         .frame(width: 7, height: 7)
-                    Text(peqStore.isEnabled ? "PEQ ON" : "PEQ OFF")
+                    Text(peqStore.isEnabled ? (settings.peqStudioMode == .simple ? "EQ ON" : "PEQ ON") : (settings.peqStudioMode == .simple ? "EQ OFF" : "PEQ OFF"))
                         .font(.system(size: 11.5, weight: .bold))
                 }
                 .foregroundStyle(peqStore.isEnabled ? .white : .primary)
@@ -234,6 +250,59 @@ struct PEQStudioView: View {
             }
             .buttonStyle(.plain)
 
+            // Simple / Pro Mode Switcher
+            HStack(spacing: 2) {
+                ForEach(PEQStudioMode.allCases) { mode in
+                    let isSel = settings.peqStudioMode == mode
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            settings.peqStudioMode = mode
+                        }
+                    } label: {
+                        Text(mode.displayName)
+                            .font(.system(size: 11, weight: isSel ? .bold : .medium))
+                            .foregroundStyle(isSel ? .white : .primary.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .frame(height: 24)
+                            .background(isSel ? YTMTheme.red : Color.clear)
+                            .clipShape(Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(mode == .simple ? "Simple 10-band EQ & 1-click presets" : "Full 20-band Parametric EQ Studio")
+                }
+            }
+            .padding(2)
+            .background(Color.primary.opacity(0.07))
+            .clipShape(Capsule())
+
+            if settings.peqStudioMode == .simple {
+                // Undo / Redo stay handy in Simple mode too
+                HStack(spacing: 2) {
+                    YTMPillIconButton(icon: "arrow.uturn.backward", size: 26, help: "Undo (⌘Z)") {
+                        if peqStore.undo() { flashStatus("Undo") }
+                    }
+                    .disabled(!peqStore.canUndo)
+                    .opacity(peqStore.canUndo ? 1.0 : 0.35)
+
+                    YTMPillIconButton(icon: "arrow.uturn.forward", size: 26, help: "Redo (⇧⌘Z)") {
+                        if peqStore.redo() { flashStatus("Redo") }
+                    }
+                    .disabled(!peqStore.canRedo)
+                    .opacity(peqStore.canRedo ? 1.0 : 0.35)
+                }
+
+                Spacer(minLength: 4)
+
+                YTMPillButton(title: "Save…", icon: "square.and.arrow.down") {
+                    newProfileName = peqStore.activeProfile.isBuiltIn ? "\(peqStore.activeProfile.name) Custom" : peqStore.activeProfile.name
+                    showSaveSheet = true
+                }
+
+                YTMPillButton(title: "Headphone EQ", icon: "cloud.fill", isAccent: true) {
+                    showCloudSheet = true
+                }
+            } else {
             // A/B Instant Compare Switcher (zero-glitch slot toggle, full-capsule hit area)
             HStack(spacing: 2) {
                 ForEach(PEQSlot.allCases) { slot in
@@ -435,6 +504,7 @@ struct PEQStudioView: View {
                 peqStore.resetToFlat()
                 flashStatus("Reset to 0 dB")
             }
+            } // end Pro header controls
         }
         .padding(.horizontal, 14)
     }

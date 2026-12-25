@@ -223,4 +223,18 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertTrue(csv.contains("\"Hello, \"\"World\"\"\""))
         XCTAssertTrue(csv.contains("appleMusic"))
     }
+
+    func testSimpleEQPresetsValidAndClipSafe() {
+        XCTAssertEqual(SimpleEQPreset.all.count, 12)
+        for preset in SimpleEQPreset.all {
+            let profile48 = preset.makeProfile(sampleRate: 48_000)
+            XCTAssertEqual(profile48.bands.count, 10, "\(preset.name) should have 10 bands")
+            XCTAssertTrue(profile48.isSimple10BandGraphic, "\(preset.name) should be recognized as 10-band graphic EQ")
+            XCTAssertTrue(preset.matches(profile48), "\(preset.name) should match its generated profile")
+            XCTAssertLessThanOrEqual(profile48.headroomOvershootDB(sampleRate: 48_000), 0.05, "\(preset.name) must not clip at 48 kHz")
+
+            let profile44 = preset.makeProfile(sampleRate: 44_100)
+            XCTAssertLessThanOrEqual(profile44.headroomOvershootDB(sampleRate: 44_100), 0.05, "\(preset.name) must not clip at 44.1 kHz")
+        }
+    }
 }

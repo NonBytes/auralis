@@ -26,6 +26,20 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
+enum PEQStudioMode: String, CaseIterable, Identifiable {
+    case simple = "simple"
+    case pro = "pro"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .simple: return "Simple"
+        case .pro: return "Pro"
+        }
+    }
+}
+
 @MainActor
 final class AppSettings: ObservableObject {
     private enum Keys {
@@ -62,6 +76,7 @@ final class AppSettings: ObservableObject {
         static let spatialVocalFocus = "spatialVocalFocus"
         static let toneBassDB = "toneBassDB"
         static let toneTrebleDB = "toneTrebleDB"
+        static let peqStudioMode = "peqStudioMode"
         static let showSpectrumAnalyzer = "showSpectrumAnalyzer"
         static let showPreEQSpectrum = "showPreEQSpectrum"
         static let showSpectrumPeakHold = "showSpectrumPeakHold"
@@ -146,6 +161,7 @@ final class AppSettings: ObservableObject {
     @Published var spatialVocalFocus: Double { didSet { defaults.set(spatialVocalFocus, forKey: Keys.spatialVocalFocus) } }
     @Published var toneBassDB: Double { didSet { defaults.set(toneBassDB, forKey: Keys.toneBassDB) } }
     @Published var toneTrebleDB: Double { didSet { defaults.set(toneTrebleDB, forKey: Keys.toneTrebleDB) } }
+    @Published var peqStudioMode: PEQStudioMode { didSet { defaults.set(peqStudioMode.rawValue, forKey: Keys.peqStudioMode) } }
     @Published var showSpectrumAnalyzer: Bool { didSet { defaults.set(showSpectrumAnalyzer, forKey: Keys.showSpectrumAnalyzer) } }
     @Published var showPreEQSpectrum: Bool { didSet { defaults.set(showPreEQSpectrum, forKey: Keys.showPreEQSpectrum) } }
     @Published var showSpectrumPeakHold: Bool { didSet { defaults.set(showSpectrumPeakHold, forKey: Keys.showSpectrumPeakHold) } }
@@ -272,6 +288,7 @@ final class AppSettings: ObservableObject {
             Keys.spatialVocalFocus: 0.50,
             Keys.toneBassDB: 0.0,
             Keys.toneTrebleDB: 0.0,
+            Keys.peqStudioMode: PEQStudioMode.simple.rawValue,
             Keys.showSpectrumAnalyzer: true,
             Keys.showPreEQSpectrum: false,
             Keys.showSpectrumPeakHold: true,
@@ -362,6 +379,7 @@ final class AppSettings: ObservableObject {
         self.spatialVocalFocus = (spVoc >= 0.0 && spVoc <= 1.0) ? spVoc : 0.50
         self.toneBassDB = min(max(defaults.double(forKey: Keys.toneBassDB), -6.0), 6.0)
         self.toneTrebleDB = min(max(defaults.double(forKey: Keys.toneTrebleDB), -6.0), 6.0)
+        self.peqStudioMode = PEQStudioMode(rawValue: defaults.string(forKey: Keys.peqStudioMode) ?? PEQStudioMode.simple.rawValue) ?? .simple
         self.showSpectrumAnalyzer = defaults.bool(forKey: Keys.showSpectrumAnalyzer)
         self.showPreEQSpectrum = defaults.bool(forKey: Keys.showPreEQSpectrum)
         self.showSpectrumPeakHold = defaults.bool(forKey: Keys.showSpectrumPeakHold)

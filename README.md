@@ -33,8 +33,9 @@ Control **YouTube Music**, **Spotify**, and **Apple Music** from a single cohesi
 - **Flexible Audio Routing**:
   - **Selected Apps Mode**: Routes YouTube Music, Spotify, Apple Music, plus any custom macOS apps you pick (Safari, Chrome, Arc, TIDAL, Qobuz, VLC, IINA, Discord, etc.).
   - **All Mac Audio (System-Wide DSP)**: Processes all macOS audio globally with optional per-app exclusions and automatic self-exclusion to guarantee zero feedback loops.
-- **Parametric EQ Studio**:
-  - Up to **20 bands (24 cascaded stages)** with 8 filter types (`PK`, `LSQ`, `HSQ`, `LPF`, `HPF`, `BP`, `NO`, `AP`) and selectable **`12 / 24 / 48 dB/oct`** slopes on `LPF`/`HPF`.
+- **Simple EQ & Pro Parametric EQ (`Simple | Pro`)**:
+  - **Simple EQ (Default)**: Friendly 10-band classic graphic EQ (`31 Hz – 16 kHz`) with 12 one-click sound presets (`Flat`, `Bass Boost`, `Vocal`, `Treble`, `Warm`, `Pop`, `Rock`, `Electronic`, `Classical`, `Acoustic`, `Late Night`, `Cinema`), automatic anti-clip headroom preamp, quick Bass/Treble tone sliders, and Spatial Sound selector — seamlessly sharing the same 64-bit DSP engine as Pro mode.
+  - **Pro Parametric EQ Studio**: Up to **20 bands (24 cascaded stages)** with 8 filter types (`PK`, `LSQ`, `HSQ`, `LPF`, `HPF`, `BP`, `NO`, `AP`) and selectable **`12 / 24 / 48 dB/oct`** slopes on `LPF`/`HPF`.
   - **Per-Channel & Mid/Side EQ (`L+R / L / R / M / S`)**: Independently sculpt stereo, left/right driver balance, center vocals (`Mid`), or width/ambience (`Side`) with color-coded curves and nodes.
   - **Dynamic EQ (`D`)**: Per-band level-dependent compression/expansion (`-12` to `+12 dB` range, `-48` to `0 dBFS` threshold) with real-time band-pass sidechain detection.
   - **Linear-Phase FIR / Convolution (`FIR`)**: Real-time Uniform Partitioned Overlap-Save FFT engine (`vDSP_fft_zrip`, up to **8,192 taps** at zero audio-thread allocations) supporting `.wav`, `.aif`, and `.flac` impulse responses with waveform preview, auto-resampling, and Wet/Dry mix.

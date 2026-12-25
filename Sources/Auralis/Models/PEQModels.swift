@@ -738,4 +738,154 @@ struct PEQProfile: Codable, Identifiable, Equatable {
             isBuiltIn: true
         )
     ]
+
+    // MARK: - Classic 10-Band Simple Graphic EQ
+
+    static let simpleEQFrequencies: [Double] = [31, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000]
+    static let simpleEQLabels: [String] = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+    static let simpleEQRoles: [String] = ["Sub", "Bass", "Punch", "Warm", "Lo-Mid", "Mid", "Vocal", "Detail", "Crisp", "Air"]
+    static let simpleEQQ: Double = 1.41
+
+    /// Returns true when this profile is a classic 10-band ISO octave graphic EQ.
+    var isSimple10BandGraphic: Bool {
+        guard bands.count == Self.simpleEQFrequencies.count else { return false }
+        for (band, targetFreq) in zip(bands, Self.simpleEQFrequencies) {
+            guard band.type == .peaking, band.channel == .stereo, band.enabled,
+                  abs(band.frequency - targetFreq) / targetFreq < 0.05 else {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func makeSimpleGraphic(
+        id: UUID = UUID(),
+        name: String,
+        gains: [Double],
+        isBuiltIn: Bool = false,
+        sampleRate: Double = 48_000
+    ) -> PEQProfile {
+        let bands = zip(simpleEQFrequencies, gains).map { freq, gain in
+            PEQBand(
+                type: .peaking,
+                frequency: freq,
+                gain: min(max(gain, -12.0), 12.0),
+                q: simpleEQQ,
+                channel: .stereo
+            )
+        }
+        var profile = PEQProfile(id: id, name: name, preamp: 0.0, bands: bands, isBuiltIn: isBuiltIn)
+        profile.preamp = profile.recommendedPreamp(sampleRate: sampleRate)
+        return profile
+    }
+}
+
+struct SimpleEQPreset: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let icon: String
+    let subtitle: String
+    let gains: [Double]
+
+    func makeProfile(sampleRate: Double = 48_000) -> PEQProfile {
+        PEQProfile.makeSimpleGraphic(
+            id: id,
+            name: name,
+            gains: gains,
+            isBuiltIn: true,
+            sampleRate: sampleRate
+        )
+    }
+
+    func matches(_ profile: PEQProfile) -> Bool {
+        guard profile.isSimple10BandGraphic else { return false }
+        return zip(profile.bands, gains).allSatisfy { abs($0.gain - $1) < 0.15 }
+    }
+
+    static let all: [SimpleEQPreset] = [
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000001")!,
+            name: "Flat",
+            icon: "minus",
+            subtitle: "Balanced",
+            gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000002")!,
+            name: "Bass Boost",
+            icon: "speaker.wave.3.fill",
+            subtitle: "Deep punch",
+            gains: [5.5, 4.5, 3.0, 1.0, 0, 0, 0.5, 1.0, 1.0, 0.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000003")!,
+            name: "Vocal",
+            icon: "mic.fill",
+            subtitle: "Clear voice",
+            gains: [-1.0, -1.0, -0.5, 0, 1.0, 2.5, 3.5, 2.5, 1.0, 0]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000004")!,
+            name: "Treble",
+            icon: "sparkles",
+            subtitle: "Crisp highs",
+            gains: [0, 0, 0, 0, 0, 0.5, 1.5, 3.0, 4.0, 4.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000005")!,
+            name: "Warm",
+            icon: "sun.haze.fill",
+            subtitle: "Smooth tone",
+            gains: [2.5, 3.0, 2.0, 1.0, 0.5, -0.5, -1.0, -1.5, -2.0, -2.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000006")!,
+            name: "Pop",
+            icon: "music.note",
+            subtitle: "Bright & fun",
+            gains: [-1.0, 1.5, 3.0, 2.5, 0.5, -0.5, 1.0, 2.5, 3.0, 2.0]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000007")!,
+            name: "Rock",
+            icon: "guitars.fill",
+            subtitle: "Punchy V",
+            gains: [4.0, 3.0, 1.5, -0.5, -1.5, -0.5, 1.5, 3.0, 3.5, 3.0]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000008")!,
+            name: "Electronic",
+            icon: "bolt.fill",
+            subtitle: "Club energy",
+            gains: [5.0, 4.0, 1.5, 0, -1.5, -0.5, 1.0, 3.0, 4.0, 4.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000009")!,
+            name: "Classical",
+            icon: "music.quarternote.3",
+            subtitle: "Natural air",
+            gains: [1.5, 1.0, 0.5, 0, 0, 0, -0.5, 1.0, 2.0, 2.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000010")!,
+            name: "Acoustic",
+            icon: "tuningfork",
+            subtitle: "Live warmth",
+            gains: [2.5, 2.0, 1.0, 0.5, 1.5, 1.5, 2.0, 2.5, 2.0, 1.0]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000011")!,
+            name: "Late Night",
+            icon: "moon.stars.fill",
+            subtitle: "Soft volume",
+            gains: [3.0, 2.0, 1.0, 0, -1.0, -1.5, -0.5, 1.0, 2.0, 2.5]
+        ),
+        SimpleEQPreset(
+            id: UUID(uuidString: "20000000-0000-0000-0000-000000000012")!,
+            name: "Cinema",
+            icon: "film.fill",
+            subtitle: "Wide impact",
+            gains: [4.5, 4.0, 2.0, 0.5, 0, 1.5, 2.5, 2.0, 1.5, 1.5]
+        )
+    ]
 }
