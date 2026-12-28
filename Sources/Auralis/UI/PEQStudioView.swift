@@ -215,6 +215,7 @@ struct PEQStudioView: View {
             AutoEQBrowserView(
                 cloudService: autoEQCloud,
                 peqStore: peqStore,
+                dspService: dspService,
                 sampleRate: dspService.liveSampleRate,
                 onClose: { showCloudSheet = false },
                 onImported: { msg in

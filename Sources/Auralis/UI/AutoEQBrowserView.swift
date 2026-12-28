@@ -4,6 +4,7 @@ struct AutoEQBrowserView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var cloudService: AutoEQCloudService
     let peqStore: PEQStore
+    let dspService: NativeAudioDSPService
     let sampleRate: Double
 
     let onClose: () -> Void
@@ -14,6 +15,9 @@ struct AutoEQBrowserView: View {
     @State private var cachedMatches: [AutoEQEntry] = []
     @State private var previewProfile: PEQProfile? = nil
     @State private var previewEntryID: String? = nil
+    @State private var isAuditioning: Bool = true
+    @State private var previewTask: Task<Void, Never>? = nil
+    @State private var isViewVisible: Bool = false
     private let sourceFilters = ["All", "oratory1990", "crinacle", "Rtings", "HypetheSonics"]
 
     private func recomputeMatches() {
@@ -65,7 +69,10 @@ struct AutoEQBrowserView: View {
                     cloudService.loadIndexIfNeeded(forceRefresh: true)
                 }
 
-                YTMPillIconButton(icon: "xmark", isDestructive: true, help: "Close", action: onClose)
+                YTMPillIconButton(icon: "xmark", isDestructive: true, help: "Close") {
+                    clearPreview()
+                    onClose()
+                }
             }
 
             // Search bar
@@ -118,27 +125,52 @@ struct AutoEQBrowserView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // Optional mini frequency response preview card before applying
+            // Optional mini frequency response + live audio audition preview card before applying
             if let pv = previewProfile {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("PREVIEW • \(pv.name)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer()
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(isAuditioning ? YTMTheme.green : Color.secondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                            Text(isAuditioning ? "LIVE PREVIEW • \(pv.name)" : "GRAPH ONLY • \(pv.name)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(isAuditioning ? .primary : .secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
                         Text(String(format: "Preamp %+.1f dB • %d bands", pv.preamp, pv.bands.count))
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(YTMTheme.redSoft)
+                            .fixedSize()
                         Button {
-                            previewProfile = nil
-                            previewEntryID = nil
+                            isAuditioning.toggle()
+                            dspService.previewProfileOverride = isAuditioning ? pv : nil
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isAuditioning ? "speaker.wave.2.fill" : "speaker.slash")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(isAuditioning ? "Listening" : "Bypass")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(isAuditioning ? YTMTheme.accentForeground : .primary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background(isAuditioning ? YTMTheme.red : Color.primary.opacity(0.08))
+                            .clipShape(Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Toggle live sound preview vs your current EQ")
+                        Button {
+                            clearPreview()
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .help("Stop preview and restore current EQ")
                     }
 
                     AutoEQMiniCurveView(profile: pv, sampleRate: sampleRate)
@@ -147,7 +179,10 @@ struct AutoEQBrowserView: View {
                 .padding(10)
                 .background(YTMTheme.card(colorScheme))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(YTMTheme.red.opacity(0.35), lineWidth: 1))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke((isAuditioning ? YTMTheme.green : YTMTheme.red).opacity(0.45), lineWidth: 1)
+                )
             }
 
             // Results list
@@ -182,8 +217,13 @@ struct AutoEQBrowserView: View {
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
         .onAppear {
+            isViewVisible = true
             cloudService.loadIndexIfNeeded()
             recomputeMatches()
+        }
+        .onDisappear {
+            isViewVisible = false
+            clearPreview()
         }
         .onChange(of: query) { _, _ in recomputeMatches() }
         .onChange(of: sourceFilter) { _, _ in recomputeMatches() }
@@ -217,8 +257,8 @@ struct AutoEQBrowserView: View {
                     .frame(width: 60)
             } else {
                 YTMPillButton(
-                    title: "Preview",
-                    icon: previewEntryID == entry.id ? "eye.fill" : "waveform.path.ecg",
+                    title: previewEntryID == entry.id ? "Stop" : "Preview",
+                    icon: previewEntryID == entry.id ? "stop.fill" : "headphones",
                     isAccent: previewEntryID == entry.id,
                     height: 24
                 ) {
@@ -245,17 +285,36 @@ struct AutoEQBrowserView: View {
         )
     }
 
+    private func clearPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        previewProfile = nil
+        previewEntryID = nil
+        dspService.previewProfileOverride = nil
+    }
+
     private func previewEntry(_ entry: AutoEQEntry) {
-        Task {
-            guard let profile = await cloudService.downloadProfile(for: entry) else { return }
+        if previewEntryID == entry.id {
+            clearPreview()
+            return
+        }
+        previewTask?.cancel()
+        previewTask = Task {
+            guard let profile = await cloudService.downloadProfile(for: entry),
+                  !Task.isCancelled,
+                  isViewVisible else { return }
             withAnimation(.easeInOut(duration: 0.16)) {
                 previewProfile = profile
                 previewEntryID = entry.id
+                isAuditioning = true
             }
+            dspService.previewProfileOverride = profile
         }
     }
 
     private func importEntry(_ entry: AutoEQEntry, into slot: PEQSlot?) {
+        previewTask?.cancel()
+        previewTask = nil
         Task {
             let profile: PEQProfile
             if previewEntryID == entry.id, let cached = previewProfile {
@@ -265,6 +324,9 @@ struct AutoEQBrowserView: View {
             } else {
                 return
             }
+            dspService.previewProfileOverride = nil
+            previewProfile = nil
+            previewEntryID = nil
             if let targetSlot = slot {
                 peqStore.switchSlot(targetSlot)
             }

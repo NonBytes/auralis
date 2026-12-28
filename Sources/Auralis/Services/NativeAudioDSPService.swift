@@ -2134,6 +2134,16 @@ final class NativeAudioDSPService: ObservableObject {
         didSet { pushDSPParameters() }
     }
 
+    /// Non-destructive live-audition override used while previewing a profile in AutoEQ Cloud Database.
+    /// Temporarily swaps the active PEQ preamp & bands in the DSP kernel without touching saved profiles or slots.
+    var previewProfileOverride: PEQProfile? = nil {
+        didSet {
+            guard previewProfileOverride != oldValue else { return }
+            pushDSPParameters()
+            reconcilePipeline()
+        }
+    }
+
     /// 64-bit software gain / mute applied strictly while viewing the TIDAL tab (0.0 dB = Unity bypass).
     @Published private(set) var tidalDSPGainDB: Double = 0.0
     @Published private(set) var tidalDSPMuted: Bool = false
@@ -2256,6 +2266,7 @@ final class NativeAudioDSPService: ObservableObject {
             return false
         }
         return peqStore.isEnabled
+            || previewProfileOverride != nil
             || settings.firConvolutionEnabled
             || settings.loudnessNormalizationEnabled
             || settings.nightModeEnabled
@@ -2809,10 +2820,16 @@ final class NativeAudioDSPService: ObservableObject {
     }
 
     private func pushDSPParameters() {
+        let preview = previewProfileOverride
+        let activePEQEnabled = (preview != nil) ? true : peqStore.isEnabled
+        let activePreamp = preview?.preamp ?? peqStore.activeProfile.preamp
+        let activeBands = preview?.bands ?? peqStore.activeProfile.bands
+        let activeSoloID: UUID? = (preview != nil) ? nil : peqStore.soloBandID
+
         let trimDB: Double
         if let override = abxLoudnessTrimOverrideDB {
             trimDB = override
-        } else if settings.abEqualLoudnessMatch && peqStore.isEnabled && peqStore.soloBandID == nil {
+        } else if preview == nil && settings.abEqualLoudnessMatch && peqStore.isEnabled && peqStore.soloBandID == nil {
             trimDB = peqStore.loudnessMatchTrimDB(sampleRate: currentSampleRate)
         } else {
             trimDB = 0.0
@@ -2828,10 +2845,10 @@ final class NativeAudioDSPService: ObservableObject {
 
         func applyParams(to target: RealTimeDSPKernel, trim: Double, sampleRate: Double) {
             target.updateParameters(
-                peqEnabled: peqStore.isEnabled,
-                preampDB: peqStore.activeProfile.preamp,
-                bands: peqStore.activeProfile.bands,
-                soloBandID: peqStore.soloBandID,
+                peqEnabled: activePEQEnabled,
+                preampDB: activePreamp,
+                bands: activeBands,
+                soloBandID: activeSoloID,
                 loudnessTrimDB: trim,
                 loudnessEnabled: settings.loudnessNormalizationEnabled,
                 nightModeEnabled: settings.nightModeEnabled,
