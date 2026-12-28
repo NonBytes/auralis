@@ -5,7 +5,7 @@
 <h1 align="center">Auralis</h1>
 
 <p align="center">
-  <strong>Native macOS 64-bit Hi-Fi Music Hub &amp; System-Wide Audio DSP Studio</strong>
+  <strong>A tiny macOS music hub with serious headphone EQ, spatial audio, and synced lyrics.</strong>
 </p>
 
 <p align="center">
