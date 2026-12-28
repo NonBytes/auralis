@@ -50,7 +50,8 @@ Auralis requests the minimum permissions needed and avoids intrusive privileges:
 | **App Automation** | `NSAppleEventsUsageDescription` | Optional (Spotify / Apple Music only) | Reads track metadata and sends Play/Pause, Skip, Seek, and Volume commands to `Spotify.app` or `Music.app`. Never auto-launches closed apps in the background. |
 | **Notifications** | `UNUserNotificationCenter` | Optional | Displays local track-change banners when the main window is hidden. Can be disabled in Settings. |
 | **Accessibility / Input Monitoring** | *(None)* | **Optional (TIDAL background resume only)** | Global shortcuts use Carbon `RegisterEventHotKey` with **zero** Accessibility permission. Accessibility is only requested if you click **Grant** inside the TIDAL helper popover to resume `TIDAL.app` silently via its `Playback` menu bar when another app owns MediaRemote. |
-| **Microphone / Camera / Contacts / Location** | *(None)* | **Not used** | Never requested or accessed. |
+| **Microphone** | `NSMicrophoneUsageDescription` | **Optional (Room Noise Helper only)** | Never requested at launch. Only requested when you explicitly click **Measure Room Noise (2.5s)** in Mood Modes; audio buffers are reduced to RMS dBFS strictly in RAM and immediately discarded — never recorded, saved, or uploaded. |
+| **Camera / Contacts / Location** | *(None)* | **Not used** | Never requested or accessed. |
 
 ---
 

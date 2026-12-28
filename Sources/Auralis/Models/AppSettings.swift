@@ -118,6 +118,14 @@ final class AppSettings: ObservableObject {
         static let limiterCeilingMode = "limiterCeilingMode"
         static let iso226Enabled = "iso226Enabled"
         static let iso226LevelPhon = "iso226LevelPhon"
+        static let iso226VolumeLinked = "iso226VolumeLinked"
+        static let roomCondition = "roomCondition"
+        static let dayNightScheduleEnabled = "dayNightScheduleEnabled"
+        static let dayNightStartHour = "dayNightStartHour"
+        static let dayNightEndHour = "dayNightEndHour"
+        static let dayNightMoodID = "dayNightMoodID"
+        static let daytimeMoodID = "daytimeMoodID"
+        static let safeExposureMinutes = "safeExposureMinutes"
         static let deEsserAmount = "deEsserAmount"
         static let subBassExciterAmount = "subBassExciterAmount"
         static let tiltEQDB = "tiltEQDB"
@@ -274,6 +282,13 @@ final class AppSettings: ObservableObject {
     @Published var limiterCeilingMode: LimiterCeilingMode { didSet { defaults.set(limiterCeilingMode.rawValue, forKey: Keys.limiterCeilingMode) } }
     @Published var iso226Enabled: Bool { didSet { defaults.set(iso226Enabled, forKey: Keys.iso226Enabled) } }
     @Published var iso226LevelPhon: Double { didSet { defaults.set(iso226LevelPhon, forKey: Keys.iso226LevelPhon) } }
+    @Published var iso226VolumeLinked: Bool { didSet { defaults.set(iso226VolumeLinked, forKey: Keys.iso226VolumeLinked) } }
+    @Published var roomCondition: RoomCondition { didSet { defaults.set(roomCondition.rawValue, forKey: Keys.roomCondition) } }
+    @Published var dayNightScheduleEnabled: Bool { didSet { defaults.set(dayNightScheduleEnabled, forKey: Keys.dayNightScheduleEnabled) } }
+    @Published var dayNightStartHour: Int { didSet { defaults.set(min(max(dayNightStartHour, 0), 23), forKey: Keys.dayNightStartHour) } }
+    @Published var dayNightEndHour: Int { didSet { defaults.set(min(max(dayNightEndHour, 0), 23), forKey: Keys.dayNightEndHour) } }
+    @Published var dayNightMoodID: String { didSet { defaults.set(dayNightMoodID, forKey: Keys.dayNightMoodID) } }
+    @Published var daytimeMoodID: String { didSet { defaults.set(daytimeMoodID, forKey: Keys.daytimeMoodID) } }
     @Published var deEsserAmount: Double { didSet { defaults.set(deEsserAmount, forKey: Keys.deEsserAmount) } }
     @Published var subBassExciterAmount: Double { didSet { defaults.set(subBassExciterAmount, forKey: Keys.subBassExciterAmount) } }
     @Published var tiltEQDB: Double { didSet { defaults.set(tiltEQDB, forKey: Keys.tiltEQDB) } }
@@ -379,6 +394,7 @@ final class AppSettings: ObservableObject {
     @Published var menuBarShowAudioBars: Bool { didSet { defaults.set(menuBarShowAudioBars, forKey: Keys.menuBarShowAudioBars) } }
     @Published var nightModeEnabled: Bool { didSet { defaults.set(nightModeEnabled, forKey: Keys.nightModeEnabled) } }
     @Published var safeListeningEnabled: Bool { didSet { defaults.set(safeListeningEnabled, forKey: Keys.safeListeningEnabled) } }
+    @Published var safeExposureMinutes: Int { didSet { defaults.set(min(max(safeExposureMinutes, 15), 120), forKey: Keys.safeExposureMinutes) } }
     @Published var safeVolumeCapEnabled: Bool { didSet { defaults.set(safeVolumeCapEnabled, forKey: Keys.safeVolumeCapEnabled) } }
     @Published var safeMaxVolumePercent: Double { didSet { defaults.set(safeMaxVolumePercent, forKey: Keys.safeMaxVolumePercent) } }
     @Published var focusAutoAmbientEnabled: Bool { didSet { defaults.set(focusAutoAmbientEnabled, forKey: Keys.focusAutoAmbientEnabled) } }
@@ -513,6 +529,7 @@ final class AppSettings: ObservableObject {
             Keys.loudnessNormalizationEnabled: false,
             Keys.nightModeEnabled: false,
             Keys.safeListeningEnabled: false,
+            Keys.safeExposureMinutes: 60,
             Keys.safeVolumeCapEnabled: false,
             Keys.safeMaxVolumePercent: 80.0,
             Keys.focusAutoAmbientEnabled: false,
@@ -534,6 +551,13 @@ final class AppSettings: ObservableObject {
             Keys.limiterCeilingMode: LimiterCeilingMode.db05.rawValue,
             Keys.iso226Enabled: false,
             Keys.iso226LevelPhon: 65.0,
+            Keys.iso226VolumeLinked: false,
+            Keys.roomCondition: RoomCondition.neutral.rawValue,
+            Keys.dayNightScheduleEnabled: false,
+            Keys.dayNightStartHour: 22,
+            Keys.dayNightEndHour: 7,
+            Keys.dayNightMoodID: "late-night",
+            Keys.daytimeMoodID: "",
             Keys.deEsserAmount: 0.0,
             Keys.subBassExciterAmount: 0.0,
             Keys.tiltEQDB: 0.0,
@@ -658,6 +682,15 @@ final class AppSettings: ObservableObject {
         self.iso226Enabled = defaults.bool(forKey: Keys.iso226Enabled)
         let savedPhon = defaults.double(forKey: Keys.iso226LevelPhon)
         self.iso226LevelPhon = savedPhon.isFinite ? min(max(savedPhon, ISO226LoudnessContour.minPhon), ISO226LoudnessContour.maxPhon) : 65.0
+        self.iso226VolumeLinked = defaults.bool(forKey: Keys.iso226VolumeLinked)
+        self.roomCondition = RoomCondition(rawValue: defaults.string(forKey: Keys.roomCondition) ?? "") ?? .neutral
+        self.dayNightScheduleEnabled = defaults.bool(forKey: Keys.dayNightScheduleEnabled)
+        let dnStart = defaults.integer(forKey: Keys.dayNightStartHour)
+        let dnEnd = defaults.integer(forKey: Keys.dayNightEndHour)
+        self.dayNightStartHour = (dnStart >= 0 && dnStart <= 23) ? dnStart : 22
+        self.dayNightEndHour = (dnEnd >= 0 && dnEnd <= 23) ? dnEnd : 7
+        self.dayNightMoodID = defaults.string(forKey: Keys.dayNightMoodID) ?? "late-night"
+        self.daytimeMoodID = defaults.string(forKey: Keys.daytimeMoodID) ?? ""
         self.deEsserAmount = min(max(defaults.double(forKey: Keys.deEsserAmount), 0.0), 1.0)
         self.subBassExciterAmount = min(max(defaults.double(forKey: Keys.subBassExciterAmount), 0.0), 1.0)
         let savedTilt = defaults.double(forKey: Keys.tiltEQDB)
@@ -744,6 +777,8 @@ final class AppSettings: ObservableObject {
         self.menuBarShowAudioBars = defaults.bool(forKey: Keys.menuBarShowAudioBars)
         self.nightModeEnabled = defaults.bool(forKey: Keys.nightModeEnabled)
         self.safeListeningEnabled = defaults.bool(forKey: Keys.safeListeningEnabled)
+        let safeMins = defaults.integer(forKey: Keys.safeExposureMinutes)
+        self.safeExposureMinutes = (safeMins >= 15 && safeMins <= 120) ? safeMins : 60
         self.safeVolumeCapEnabled = defaults.bool(forKey: Keys.safeVolumeCapEnabled)
         let capVol = defaults.double(forKey: Keys.safeMaxVolumePercent)
         self.safeMaxVolumePercent = (capVol >= 40 && capVol <= 100) ? capVol : 80.0

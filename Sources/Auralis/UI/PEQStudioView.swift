@@ -1582,19 +1582,34 @@ struct PEQStudioView: View {
                 .help("ISO 226 (Fletcher-Munson) equal-loudness compensation for low-volume listening")
 
                 if settings.iso226Enabled {
-                    HStack(spacing: 4) {
-                        YTMSlimSlider(
-                            value: $settings.iso226LevelPhon,
-                            range: ISO226LoudnessContour.minPhon...ISO226LoudnessContour.maxPhon,
-                            accentColor: YTMTheme.red
-                        )
-                        .frame(width: 54)
-                        Text("\(Int(round(settings.iso226LevelPhon)))p")
+                    YTMToggleChip(
+                        title: "Auto",
+                        icon: "speaker.wave.2",
+                        isOn: $settings.iso226VolumeLinked
+                    )
+                    .help("Automatically link ISO 226 contour to playback volume (quiet = fuller bass & treble, loud = flat)")
+
+                    if settings.iso226VolumeLinked {
+                        Text("\(Int(round(dspService.effectiveISO226Phon)))p")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26, alignment: .trailing)
+                            .foregroundStyle(YTMTheme.red)
+                            .frame(width: 28, alignment: .trailing)
+                            .help("Live volume-linked listening contour level")
+                    } else {
+                        HStack(spacing: 4) {
+                            YTMSlimSlider(
+                                value: $settings.iso226LevelPhon,
+                                range: ISO226LoudnessContour.minPhon...ISO226LoudnessContour.maxPhon,
+                                accentColor: YTMTheme.red
+                            )
+                            .frame(width: 54)
+                            Text("\(Int(round(settings.iso226LevelPhon)))p")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 26, alignment: .trailing)
+                        }
+                        .help("Listening level in phon (83p = flat reference, 45p = quiet late-night contour)")
                     }
-                    .help("Listening level in phon (83p = flat reference, 45p = quiet late-night contour)")
                 }
 
                 Divider().frame(height: 16)
@@ -1753,6 +1768,39 @@ struct PEQStudioView: View {
                     .frame(width: 152)
                     .help(settings.loudnessTargetLUFS.description)
                 }
+            }
+
+            Divider().opacity(0.4)
+
+            // Row 2e: Manual Listening Room & Ergonomics Condition (Zero-Telemetry)
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    Image(systemName: settings.roomCondition.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(settings.roomCondition == .neutral ? .secondary : YTMTheme.red)
+                    Text("Room")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+
+                YTMSegmentedPill(
+                    items: RoomCondition.allCases.map {
+                        YTMSegmentedItem(id: $0, label: $0.shortLabel, icon: nil)
+                    },
+                    selection: $settings.roomCondition,
+                    height: 23
+                )
+                .frame(width: 310)
+                .help(settings.roomCondition.summary)
+
+                Text(settings.roomCondition.summary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 0)
             }
 
             Divider().opacity(0.4)

@@ -17,18 +17,20 @@ final class LibraryManagerWindowController: NSWindowController {
         trackMemory: TrackMemoryService,
         bookmarkService: TrackBookmarkService,
         moodModeService: MoodModeService,
+        dayNightSchedule: DayNightScheduleService,
+        noiseMeter: AmbientNoiseMeterService,
         playbackState: PlaybackState,
         settings: AppSettings,
         onJumpToBookmark: @escaping (_ title: String, _ artist: String, _ timestamp: Double) -> Void
     ) {
         let window = EscClosableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 660, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 580),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Track Memory, Bookmarks & Moods"
-        window.minSize = NSSize(width: 540, height: 420)
+        window.minSize = NSSize(width: 560, height: 460)
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -39,6 +41,8 @@ final class LibraryManagerWindowController: NSWindowController {
                 trackMemory: trackMemory,
                 bookmarkService: bookmarkService,
                 moodModeService: moodModeService,
+                dayNightSchedule: dayNightSchedule,
+                noiseMeter: noiseMeter,
                 playbackState: playbackState,
                 settings: settings,
                 onJumpToBookmark: onJumpToBookmark,
@@ -78,6 +82,8 @@ struct LibraryManagerView: View {
     @ObservedObject var trackMemory: TrackMemoryService
     @ObservedObject var bookmarkService: TrackBookmarkService
     @ObservedObject var moodModeService: MoodModeService
+    @ObservedObject var dayNightSchedule: DayNightScheduleService
+    @ObservedObject var noiseMeter: AmbientNoiseMeterService
     @ObservedObject var playbackState: PlaybackState
     @ObservedObject var settings: AppSettings
 
@@ -93,6 +99,8 @@ struct LibraryManagerView: View {
         trackMemory: TrackMemoryService,
         bookmarkService: TrackBookmarkService,
         moodModeService: MoodModeService,
+        dayNightSchedule: DayNightScheduleService,
+        noiseMeter: AmbientNoiseMeterService,
         playbackState: PlaybackState,
         settings: AppSettings,
         onJumpToBookmark: @escaping (_ title: String, _ artist: String, _ timestamp: Double) -> Void,
@@ -102,6 +110,8 @@ struct LibraryManagerView: View {
         self.trackMemory = trackMemory
         self.bookmarkService = bookmarkService
         self.moodModeService = moodModeService
+        self.dayNightSchedule = dayNightSchedule
+        self.noiseMeter = noiseMeter
         self.playbackState = playbackState
         self.settings = settings
         self.onJumpToBookmark = onJumpToBookmark
@@ -160,6 +170,12 @@ struct LibraryManagerView: View {
         }
         .background(YTMTheme.canvas(colorScheme))
         .tint(YTMTheme.red)
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .moods { noiseMeter.cancel() }
+        }
+        .onDisappear {
+            noiseMeter.cancel()
+        }
     }
 
     // MARK: - Track Memory Tab
@@ -328,6 +344,224 @@ struct LibraryManagerView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(isActive ? YTMTheme.red : cardBorder, lineWidth: 1))
             }
         }
+
+        autoDayNightCard
+        roomConditionAndNoiseCard
+    }
+
+    private var autoDayNightCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: dayNightSchedule.isCurrentlyNightWindow ? "moon.stars.fill" : "sun.max.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(settings.dayNightScheduleEnabled ? YTMTheme.red : .secondary)
+                Text("Auto Day / Night Schedule")
+                    .font(.system(size: 12.5, weight: .bold))
+                if settings.dayNightScheduleEnabled {
+                    Text(dayNightSchedule.isCurrentlyNightWindow ? "Night Active" : "Day Active")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(YTMTheme.red.opacity(0.14))
+                        .foregroundStyle(YTMTheme.red)
+                        .clipShape(Capsule())
+                }
+                Spacer()
+                Toggle("", isOn: $settings.dayNightScheduleEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            if settings.dayNightScheduleEnabled {
+                HStack(spacing: 12) {
+                    Picker("Night starts", selection: $settings.dayNightStartHour) {
+                        ForEach(0..<24, id: \.self) { h in
+                            Text(String(format: "%02d:00", h)).tag(h)
+                        }
+                    }
+                    .frame(maxWidth: 170)
+
+                    Picker("Day starts", selection: $settings.dayNightEndHour) {
+                        ForEach(0..<24, id: \.self) { h in
+                            Text(String(format: "%02d:00", h)).tag(h)
+                        }
+                    }
+                    .frame(maxWidth: 170)
+                    Spacer()
+                }
+                .font(.system(size: 11.5))
+
+                HStack(spacing: 12) {
+                    Picker("Night Mood", selection: $settings.dayNightMoodID) {
+                        ForEach(moodModeService.allMoods) { mood in
+                            Text(mood.name).tag(mood.id)
+                        }
+                    }
+                    .frame(maxWidth: 210)
+
+                    Picker("Daytime", selection: $settings.daytimeMoodID) {
+                        Text("Neutral (Default)").tag("")
+                        ForEach(moodModeService.allMoods) { mood in
+                            Text(mood.name).tag(mood.id)
+                        }
+                    }
+                    .frame(maxWidth: 210)
+                    Spacer()
+                }
+                .font(.system(size: 11.5))
+
+                Text("Switches quietly every night & morning. Zero network, zero background CPU.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Automatically switch to Late Night EQ, ISO-226, and compression on a daily schedule.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .background(cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(cardBorder, lineWidth: 1))
+    }
+
+    private var roomConditionAndNoiseCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "waveform.and.mic")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(settings.roomCondition != .neutral ? YTMTheme.red : .secondary)
+                Text("Room Condition & Noise-Floor Helper")
+                    .font(.system(size: 12.5, weight: .bold))
+                Spacer()
+                Text("Manual • Zero Telemetry")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(RoomCondition.allCases) { cond in
+                    let selected = settings.roomCondition == cond
+                    Button {
+                        settings.roomCondition = cond
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: cond.icon)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(cond.shortLabel)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity)
+                        .background(selected ? YTMTheme.red : Color.primary.opacity(0.06))
+                        .foregroundStyle(selected ? .white : .primary)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(cond.summary)
+                }
+            }
+
+            Text(settings.roomCondition.summary)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+
+            Divider().opacity(0.45)
+
+            // Optional 2.5s microphone noise-floor estimator
+            switch noiseMeter.state {
+            case .idle:
+                HStack(spacing: 10) {
+                    YTMPillButton(title: "Measure Room Noise (2.5s)", icon: "mic.fill", height: 26) {
+                        noiseMeter.startMeasurement()
+                    }
+                    Text("Opt-in mic check in memory only — never recorded or uploaded.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            case .requestingPermission:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Requesting microphone permission…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    YTMPillButton(title: "Cancel", icon: "xmark", height: 24) {
+                        noiseMeter.cancel()
+                    }
+                }
+            case .measuring(let progress, let liveDBFS):
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("Sampling ambient noise… \(Int(round(liveDBFS))) dBFS")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        Spacer()
+                        Button("Cancel") { noiseMeter.cancel() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: progress)
+                        .tint(YTMTheme.red)
+                }
+            case .result(let measurement):
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        Text(measurement.label)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(YTMTheme.red.opacity(0.14))
+                            .foregroundStyle(YTMTheme.red)
+                            .clipShape(Capsule())
+                        Text(String(format: "%.1f dBFS (~%d dB rel.)", measurement.averageDBFS, measurement.approxRelativeDB))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        YTMPillButton(title: "Re-measure", icon: "arrow.clockwise", height: 24) {
+                            noiseMeter.startMeasurement()
+                        }
+                        YTMPillButton(title: "Apply Suggestion", icon: "checkmark", isAccent: true, height: 24) {
+                            noiseMeter.applySuggestion(measurement, to: settings)
+                        }
+                    }
+                    Text(measurement.explanation)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            case .denied:
+                HStack(spacing: 8) {
+                    Image(systemName: "mic.slash.fill")
+                        .foregroundStyle(.orange)
+                    Text("Microphone access denied. You can still pick a Room Condition above manually.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    YTMPillButton(title: "Dismiss", icon: "xmark", height: 22) {
+                        noiseMeter.reset()
+                    }
+                }
+            case .error(let message):
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(message)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    YTMPillButton(title: "Retry", icon: "arrow.clockwise", height: 22) {
+                        noiseMeter.startMeasurement()
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(cardBg)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(cardBorder, lineWidth: 1))
     }
 
     private func saveCustomMood() {
@@ -341,6 +575,9 @@ struct LibraryManagerView: View {
         var parts: [String] = []
         if let eq = mood.eqPresetName { parts.append("EQ: \(eq)") }
         if mood.nightModeEnabled { parts.append("Night Mode") }
+        if let rc = mood.roomCondition, rc != .neutral { parts.append("Room: \(rc.shortLabel)") }
+        if mood.iso226VolumeLinked == true { parts.append("Auto ISO-226") }
+        if let mins = mood.safeExposureMinutes { parts.append("Rest: \(mins)m") }
         if mood.spatialMode != .off { parts.append("Spatial: \(mood.spatialMode.displayName)") }
         if mood.crossfeedMode != .off { parts.append("Crossfeed: \(mood.crossfeedMode.displayName)") }
         if let customLevels = mood.ambientLevels, !customLevels.isEmpty {

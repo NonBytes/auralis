@@ -600,7 +600,7 @@ struct MenuBarPopoverView: View {
                             }
                             .padding(.leading, 8)
                         }
-                        compactToggle("Ear Fatigue Guard (60m ≥80%)", isOn: $settings.safeListeningEnabled)
+                        compactToggle("Ear Fatigue Guard (\(settings.safeExposureMinutes)m ≥80%)", isOn: $settings.safeListeningEnabled)
                         compactToggle("Show track in Menu Bar", isOn: $settings.showTrackInMenuBar)
                         compactToggle("Menu Bar Audio Bars", isOn: $settings.menuBarShowAudioBars)
 

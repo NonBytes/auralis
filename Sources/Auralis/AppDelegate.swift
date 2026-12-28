@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var trackBookmarkService = TrackBookmarkService()
     private var trackMemoryService = TrackMemoryService()
     private var moodModeService = MoodModeService()
+    private var dayNightScheduleService = DayNightScheduleService()
+    private var ambientNoiseMeterService = AmbientNoiseMeterService()
     private var audioDuckService = AudioDuckService()
     private var libraryManagerWindowController: LibraryManagerWindowController!
     private var safeListeningService: SafeListeningService!
@@ -291,6 +293,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        dayNightScheduleService.attach(
+            settings: settings,
+            moodModeService: moodModeService,
+            onHUDNotice: { [weak self] icon, title, subtitle in
+                self?.dynamicHUDController.showNotice(icon: icon, title: title, subtitle: subtitle)
+            }
+        )
+
         audioDuckService.attach(
             playbackState: playbackState,
             router: playbackRouter,
@@ -303,6 +313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             trackMemory: trackMemoryService,
             bookmarkService: trackBookmarkService,
             moodModeService: moodModeService,
+            dayNightSchedule: dayNightScheduleService,
+            noiseMeter: ambientNoiseMeterService,
             playbackState: playbackState,
             settings: settings,
             onJumpToBookmark: { [weak self] title, artist, timestamp in

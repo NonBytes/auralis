@@ -101,6 +101,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>Auralis uses CoreAudio process audio capture to apply your 64-bit Parametric EQ, AutoEQ, Spatial Audio, and Loudness Normalization across YouTube Music, Spotify, Apple Music, custom apps, or all macOS audio.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Auralis uses Automation to display now-playing track info, synced lyrics, and playback controls when Spotify or Apple Music is active.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Optional and only used when you click Measure Room Noise to estimate ambient noise level in memory and suggest EQ or Night Mode settings. Audio is never recorded, saved, or uploaded.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

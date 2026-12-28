@@ -718,6 +718,14 @@ enum ISO226LoudnessContour {
     static let minPhon: Double = 45.0
     static let maxPhon: Double = 83.0
 
+    /// Maps playback volume percentage (0...100%) to an effective ISO 226 listening level in phon.
+    /// 100% maps to the flat 83 phon reference; lower volumes smoothly compensate bass and treble.
+    static func phonForVolume(_ volumePercent: Double) -> Double {
+        guard volumePercent.isFinite else { return referencePhon }
+        let clamped = min(max(volumePercent, 0.0), 100.0)
+        return minPhon + (clamped / 100.0) * (referencePhon - minPhon)
+    }
+
     /// Compiles ISO 226:2003-inspired low-volume equal-loudness compensation into 64-bit biquad stages
     /// plus conservative anti-clip preamp trim. At 83 phon (reference level) it returns flat/bypass.
     static func compile(levelPhon: Double, sampleRate: Double) -> (stages: [BiquadCoefficients], preampLinear: Double) {
@@ -750,6 +758,91 @@ enum ISO226LoudnessContour {
 
         // Conservative headroom trim keeps boosted quiet playback clean without tripping the limiter
         let preampDB = -min((subBassGainDB + midBassGainDB * 0.45) * 0.65, 9.0)
+        return (stages, pow(10.0, preampDB / 20.0))
+    }
+}
+
+// MARK: - Listening Room & Ergonomics Condition (Manual, Zero-Telemetry)
+
+enum RoomCondition: String, Codable, CaseIterable, Identifiable, Sendable {
+    case neutral
+    case quietNight
+    case noisyDay
+    case acDry
+    case warmRelax
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .neutral: return "Neutral"
+        case .quietNight: return "Quiet Night"
+        case .noisyDay: return "Noisy Day"
+        case .acDry: return "AC / Cool"
+        case .warmRelax: return "Warm / Relax"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .neutral: return "Neutral"
+        case .quietNight: return "Night"
+        case .noisyDay: return "Noisy"
+        case .acDry: return "AC"
+        case .warmRelax: return "Relax"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .neutral: return "circle.dashed"
+        case .quietNight: return "moon.stars.fill"
+        case .noisyDay: return "bus.fill"
+        case .acDry: return "snowflake"
+        case .warmRelax: return "cup.and.saucer.fill"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .neutral: return "Flat / bypass"
+        case .quietNight: return "+3.2 dB @ 100 Hz • -2.8 dB @ 4k • -2.2 dB highs"
+        case .noisyDay: return "+3.0 dB @ 95 Hz • +1.5 dB @ 3.2k • +1.2 dB highs"
+        case .acDry: return "+2.4 dB body @ 180 Hz • -2.6 dB @ 5.2 kHz"
+        case .warmRelax: return "+2.8 dB @ 140 Hz • -3.6 dB @ 3.8k • -3.2 dB highs"
+        }
+    }
+
+    /// Compiles up to 3 musical, clearly audible 64-bit biquad stages with anti-clip preamp trim.
+    func compile(sampleRate: Double) -> (stages: [BiquadCoefficients], preampLinear: Double) {
+        let sr = max(sampleRate, 8_000)
+        var stages: [BiquadCoefficients] = []
+        let preampDB: Double
+
+        switch self {
+        case .neutral:
+            return ([], 1.0)
+        case .quietNight:
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .lowShelf, frequency: min(100.0, sr * 0.45), gain: 3.2, q: 0.68), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .peaking, frequency: min(4_000.0, sr * 0.45), gain: -2.8, q: 0.80), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .highShelf, frequency: min(9_500.0, sr * 0.46), gain: -2.2, q: 0.68), sampleRate: sr))
+            preampDB = -2.0
+        case .noisyDay:
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .lowShelf, frequency: min(95.0, sr * 0.45), gain: 3.0, q: 0.70), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .peaking, frequency: min(3_200.0, sr * 0.45), gain: 1.5, q: 0.65), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .highShelf, frequency: min(9_500.0, sr * 0.46), gain: 1.2, q: 0.70), sampleRate: sr))
+            preampDB = -2.0
+        case .acDry:
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .peaking, frequency: min(180.0, sr * 0.45), gain: 2.4, q: 0.72), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .peaking, frequency: min(5_200.0, sr * 0.45), gain: -2.6, q: 0.90), sampleRate: sr))
+            preampDB = -1.6
+        case .warmRelax:
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .lowShelf, frequency: min(140.0, sr * 0.45), gain: 2.8, q: 0.68), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .peaking, frequency: min(3_800.0, sr * 0.45), gain: -3.6, q: 0.75), sampleRate: sr))
+            stages.append(BiquadCoefficients.compute(band: PEQBand(enabled: true, type: .highShelf, frequency: min(8_500.0, sr * 0.46), gain: -3.2, q: 0.65), sampleRate: sr))
+            preampDB = -1.8
+        }
+
         return (stages, pow(10.0, preampDB / 20.0))
     }
 }

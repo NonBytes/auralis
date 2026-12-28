@@ -642,6 +642,7 @@ final class RealTimeDSPKernel: @unchecked Sendable {
         msebSettings: MSEBSettings = .neutral,
         iso226Enabled: Bool = false,
         iso226LevelPhon: Double = ISO226LoudnessContour.referencePhon,
+        roomCondition: RoomCondition = .neutral,
         aaFilterMode: AntialiasingFilterMode = .off,
         limiterCeilingMode: LimiterCeilingMode = .db05,
         deEsserAmount: Double = 0.0,
@@ -844,6 +845,14 @@ final class RealTimeDSPKernel: @unchecked Sendable {
             let iso = ISO226LoudnessContour.compile(levelPhon: iso226LevelPhon, sampleRate: sr)
             extraPreamp *= iso.preampLinear
             for c in iso.stages where extraCount < Self.maxExtraStages {
+                pendingExtraCoeffs[extraCount] = c
+                extraCount += 1
+            }
+        }
+        if roomCondition != .neutral {
+            let room = roomCondition.compile(sampleRate: sr)
+            extraPreamp *= room.preampLinear
+            for c in room.stages where extraCount < Self.maxExtraStages {
                 pendingExtraCoeffs[extraCount] = c
                 extraCount += 1
             }
@@ -2147,6 +2156,8 @@ final class NativeAudioDSPService: ObservableObject {
     /// 64-bit software gain / mute applied strictly while viewing the TIDAL tab (0.0 dB = Unity bypass).
     @Published private(set) var tidalDSPGainDB: Double = 0.0
     @Published private(set) var tidalDSPMuted: Bool = false
+    /// Effective ISO 226 listening level in phon (either manual slider or live volume-linked value).
+    @Published private(set) var effectiveISO226Phon: Double = ISO226LoudnessContour.referencePhon
 
     func setTidalDSPGain(db: Double) {
         guard db.isFinite else { return }
@@ -2279,6 +2290,7 @@ final class NativeAudioDSPService: ObservableObject {
             || settings.tpdfDitherMode != .off
             || (settings.msebEnabled && !settings.msebSettings.isNeutral)
             || settings.iso226Enabled
+            || settings.roomCondition != .neutral
             || settings.aaFilterMode != .off
             || settings.deEsserAmount >= 0.01
             || settings.subBassExciterAmount >= 0.01
@@ -2303,6 +2315,9 @@ final class NativeAudioDSPService: ObservableObject {
         self.peqStore = peqStore
         self.settings = settings
         self.playbackState = playbackState
+        self.effectiveISO226Phon = settings.iso226VolumeLinked
+            ? ISO226LoudnessContour.phonForVolume(playbackState.volume)
+            : settings.iso226LevelPhon
 
         if let outInfo = defaultOutputDeviceInfo() {
             self.currentOutputDeviceUID = outInfo.uid
@@ -2752,8 +2767,8 @@ final class NativeAudioDSPService: ObservableObject {
         Publishers.CombineLatest4(
             settings.$iso226Enabled,
             settings.$iso226LevelPhon,
-            settings.$deEsserAmount,
-            settings.$subBassExciterAmount
+            settings.$iso226VolumeLinked,
+            settings.$roomCondition
         )
         .dropFirst()
         .receive(on: DispatchQueue.main)
@@ -2763,6 +2778,28 @@ final class NativeAudioDSPService: ObservableObject {
             self.pushDSPParameters()
         }
         .store(in: &cancellables)
+
+        Publishers.CombineLatest(
+            settings.$deEsserAmount,
+            settings.$subBassExciterAmount
+        )
+        .dropFirst()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _ in
+            guard let self else { return }
+            self.reconcilePipeline()
+            self.pushDSPParameters()
+        }
+        .store(in: &cancellables)
+
+        playbackState.$volume
+            .removeDuplicates { abs($0 - $1) < 1.5 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.settings.iso226Enabled, self.settings.iso226VolumeLinked else { return }
+                self.pushDSPParameters()
+            }
+            .store(in: &cancellables)
 
         settings.$limiterCeilingMode
             .dropFirst()
@@ -2843,6 +2880,13 @@ final class NativeAudioDSPService: ObservableObject {
             processTapTrimDB = trimDB
         }
 
+        let effectivePhon = settings.iso226VolumeLinked
+            ? ISO226LoudnessContour.phonForVolume(playbackState.volume)
+            : settings.iso226LevelPhon
+        if abs(effectiveISO226Phon - effectivePhon) >= 0.4 {
+            effectiveISO226Phon = effectivePhon
+        }
+
         func applyParams(to target: RealTimeDSPKernel, trim: Double, sampleRate: Double) {
             target.updateParameters(
                 peqEnabled: activePEQEnabled,
@@ -2863,7 +2907,8 @@ final class NativeAudioDSPService: ObservableObject {
                 msebEnabled: settings.msebEnabled,
                 msebSettings: settings.msebSettings,
                 iso226Enabled: settings.iso226Enabled,
-                iso226LevelPhon: settings.iso226LevelPhon,
+                iso226LevelPhon: effectivePhon,
+                roomCondition: settings.roomCondition,
                 aaFilterMode: settings.aaFilterMode,
                 limiterCeilingMode: settings.limiterCeilingMode,
                 deEsserAmount: settings.deEsserAmount,

@@ -12,6 +12,9 @@ struct MoodMode: Codable, Identifiable, Equatable {
     var crossfeedMode: CrossfeedMode
     var ambientSceneID: String?
     var ambientLevels: [String: Double]? = nil
+    var roomCondition: RoomCondition? = nil
+    var safeExposureMinutes: Int? = nil
+    var iso226VolumeLinked: Bool? = nil
     var isBuiltIn: Bool = false
 
     static let builtIns: [MoodMode] = [
@@ -35,6 +38,21 @@ struct MoodMode: Codable, Identifiable, Equatable {
             spatialMode: .off,
             crossfeedMode: .light,
             ambientSceneID: "cozy-night",
+            roomCondition: .quietNight,
+            iso226VolumeLinked: true,
+            isBuiltIn: true
+        ),
+        MoodMode(
+            id: "anti-fatigue",
+            name: "Anti-Fatigue",
+            icon: "ear.badge.checkmark",
+            eqPresetName: "Warm",
+            nightModeEnabled: false,
+            spatialMode: .off,
+            crossfeedMode: .light,
+            ambientSceneID: nil,
+            roomCondition: .warmRelax,
+            safeExposureMinutes: 35,
             isBuiltIn: true
         ),
         MoodMode(
@@ -111,6 +129,14 @@ final class MoodModeService: ObservableObject {
         settings.nightModeEnabled = mood.nightModeEnabled
         settings.spatialAudioMode = mood.spatialMode
         settings.crossfeedMode = mood.crossfeedMode
+        settings.roomCondition = mood.roomCondition ?? .neutral
+        if let mins = mood.safeExposureMinutes {
+            settings.safeExposureMinutes = min(max(mins, 15), 120)
+        }
+        if let linked = mood.iso226VolumeLinked {
+            settings.iso226VolumeLinked = linked
+            if linked { settings.iso226Enabled = true }
+        }
 
         if let presetName = mood.eqPresetName {
             if let simple = SimpleEQPreset.all.first(where: { $0.name.localizedCaseInsensitiveContains(presetName) }) {
@@ -143,6 +169,9 @@ final class MoodModeService: ObservableObject {
         var summary: [String] = []
         if let eq = mood.eqPresetName { summary.append(eq) }
         if mood.nightModeEnabled { summary.append("Night Mode") }
+        if let rc = mood.roomCondition, rc != .neutral { summary.append(rc.shortLabel) }
+        if mood.iso226VolumeLinked == true { summary.append("Auto ISO-226") }
+        if let mins = mood.safeExposureMinutes { summary.append("Rest \(mins)m") }
         if mood.spatialMode != .off { summary.append(mood.spatialMode.displayName) }
         if let sid = mood.ambientSceneID,
            let sName = AmbientScene.presets.first(where: { $0.id == sid })?.name {
@@ -184,6 +213,9 @@ final class MoodModeService: ObservableObject {
             crossfeedMode: settings.crossfeedMode,
             ambientSceneID: nil,
             ambientLevels: capturedLevels,
+            roomCondition: settings.roomCondition,
+            safeExposureMinutes: settings.safeExposureMinutes,
+            iso226VolumeLinked: settings.iso226VolumeLinked,
             isBuiltIn: false
         )
         customMoods.append(mood)

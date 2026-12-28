@@ -385,7 +385,7 @@ final class PEQAndDSPTests: XCTestCase {
         XCTAssertEqual(merged.trackMemories?.first?.volumeOverride, 75)
         XCTAssertEqual(merged.bookmarks?.count, 2)
         XCTAssertEqual(merged.customAmbientPresets?.count, 1)
-        XCTAssertEqual(MoodMode.builtIns.count, 4)
+        XCTAssertEqual(MoodMode.builtIns.count, 5)
     }
 
     func testURLSchemeParsingAllRoutes() {
@@ -1079,5 +1079,63 @@ final class PEQAndDSPTests: XCTestCase {
         let snapDecoded = try JSONDecoder().decode(PEQSnapshotEntry.self, from: snapData)
         XCTAssertEqual(snapDecoded.label, "Test Snap")
         XCTAssertEqual(snapDecoded.slotC.name, eqProfile.name)
+    }
+
+    func testListeningErgonomicsScheduleAndNoiseMeter() throws {
+        // 1. Volume-linked ISO 226 mapping
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(100), ISO226LoudnessContour.maxPhon, accuracy: 0.001)
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(0), ISO226LoudnessContour.minPhon, accuracy: 0.001)
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(50), 64.0, accuracy: 0.001)
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(-25), ISO226LoudnessContour.minPhon, accuracy: 0.001)
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(150), ISO226LoudnessContour.maxPhon, accuracy: 0.001)
+        XCTAssertEqual(ISO226LoudnessContour.phonForVolume(.nan), ISO226LoudnessContour.referencePhon, accuracy: 0.001)
+
+        // 2. RoomCondition DSP compilation (neutral bypass, all others <= 3 finite stages + anti-clip preamp)
+        let neutral = RoomCondition.neutral.compile(sampleRate: 48_000)
+        XCTAssertTrue(neutral.stages.isEmpty)
+        XCTAssertEqual(neutral.preampLinear, 1.0, accuracy: 0.0001)
+        for cond in RoomCondition.allCases where cond != .neutral {
+            let compiled = cond.compile(sampleRate: 48_000)
+            XCTAssertFalse(compiled.stages.isEmpty)
+            XCTAssertLessThanOrEqual(compiled.stages.count, 3)
+            XCTAssertTrue(compiled.preampLinear.isFinite && compiled.preampLinear > 0.5 && compiled.preampLinear <= 1.0)
+        }
+
+        // 3. Day/Night window wrap-around and same-day checks
+        XCTAssertTrue(DayNightScheduleService.isNightWindow(hour: 22, startHour: 22, endHour: 7))
+        XCTAssertTrue(DayNightScheduleService.isNightWindow(hour: 3, startHour: 22, endHour: 7))
+        XCTAssertFalse(DayNightScheduleService.isNightWindow(hour: 7, startHour: 22, endHour: 7))
+        XCTAssertFalse(DayNightScheduleService.isNightWindow(hour: 15, startHour: 22, endHour: 7))
+        XCTAssertTrue(DayNightScheduleService.isNightWindow(hour: 14, startHour: 13, endHour: 17))
+        XCTAssertFalse(DayNightScheduleService.isNightWindow(hour: 17, startHour: 13, endHour: 17))
+        XCTAssertFalse(DayNightScheduleService.isNightWindow(hour: 10, startHour: 10, endHour: 10))
+
+        // 4. AmbientNoiseMeterService classification buckets
+        let quiet = AmbientNoiseMeterService.classify(averageDBFS: -62.0)
+        XCTAssertEqual(quiet.suggestedCondition, .quietNight)
+        XCTAssertTrue(quiet.suggestedNightMode)
+
+        let moderate = AmbientNoiseMeterService.classify(averageDBFS: -48.0)
+        XCTAssertEqual(moderate.suggestedCondition, .neutral)
+        XCTAssertFalse(moderate.suggestedNightMode)
+
+        let noisy = AmbientNoiseMeterService.classify(averageDBFS: -35.0)
+        XCTAssertEqual(noisy.suggestedCondition, .noisyDay)
+
+        let veryNoisy = AmbientNoiseMeterService.classify(averageDBFS: -18.0)
+        XCTAssertEqual(veryNoisy.suggestedCondition, .noisyDay)
+        XCTAssertEqual(veryNoisy.label, "Very Noisy")
+
+        let nanSafe = AmbientNoiseMeterService.classify(averageDBFS: .nan)
+        XCTAssertEqual(nanSafe.averageDBFS, -60.0, accuracy: 0.001)
+
+        // 5. Anti-Fatigue & Late Night built-in moods
+        let antiFatigue = try XCTUnwrap(MoodMode.builtIns.first(where: { $0.id == "anti-fatigue" }))
+        XCTAssertEqual(antiFatigue.roomCondition, .warmRelax)
+        XCTAssertEqual(antiFatigue.safeExposureMinutes, 35)
+
+        let lateNight = try XCTUnwrap(MoodMode.builtIns.first(where: { $0.id == "late-night" }))
+        XCTAssertEqual(lateNight.roomCondition, .quietNight)
+        XCTAssertEqual(lateNight.iso226VolumeLinked, true)
     }
 }

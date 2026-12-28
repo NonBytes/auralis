@@ -20,7 +20,11 @@ final class SafeListeningService: ObservableObject {
     private var coolDownSeconds: Double = 0
     private var cancellables = Set<AnyCancellable>()
 
-    static let exposureAlertThresholdSeconds: Double = 3600 // 60 min continuous loud listening
+    static let defaultExposureMinutes: Int = 60
+
+    var exposureThresholdSeconds: Double {
+        Double(min(max(settings.safeExposureMinutes, 15), 120)) * 60.0
+    }
 
     nonisolated static func isLikelyHeadphoneDevice(name: String) -> Bool {
         let lower = name.lowercased()
@@ -119,10 +123,10 @@ final class SafeListeningService: ObservableObject {
         if loudNow {
             loudExposureSeconds += deltaSeconds
             coolDownSeconds = 0
-            if loudExposureSeconds >= Self.exposureAlertThresholdSeconds,
+            if loudExposureSeconds >= exposureThresholdSeconds,
                Date().timeIntervalSince(lastAlertAt) >= 1800 {
                 lastAlertAt = Date()
-                onHUDNotice("ear.trianglebadge.exclamationmark", "Safe Listening Reminder", "\(exposureMinutes) min at ≥80% — consider lowering volume or resting ears")
+                onHUDNotice("ear.trianglebadge.exclamationmark", "Safe Listening Reminder", "\(exposureMinutes) min at ≥80% (limit \(settings.safeExposureMinutes)m) — consider lowering volume or resting ears")
             }
         } else {
             coolDownSeconds += deltaSeconds
